@@ -85,24 +85,6 @@ class RunRecord:
     truncated: bool = False
 
 
-@dataclass(frozen=True)
-class Metrics:
-    """One run's metrics, computed from a replayed transition record."""
-
-    # Instances still in the pending state at the end of the observation period.
-    pending_count_at_end: int
-    # Resource name -> time-weighted average of (allocated / capacity) over active nodes.
-    allocation_rate: dict[str, float]
-    # Resource name -> time integral (resource-seconds) of the cluster's free amount of
-    # that resource during intervals where a pending task's request fits the cluster's
-    # aggregate free resources but fits no single node (experiment.md 3.4).
-    unplaceable_free: dict[str, float]
-    # Fraction of instances with wait data whose pending dwell time was nonzero.
-    # None when no instance ever had wait data (round1 review, correctness IMO),
-    # distinct from a measured fraction of exactly 0.0.
-    nonzero_wait_fraction: float | None
-
-
 def _parsed_resources(raw: dict[str, str] | None) -> dict[str, float]:
     return {k: parse_quantity(v) for k, v in (raw or {}).items()}
 
@@ -263,133 +245,6 @@ def _is_fragmentation_blocked(world: _World, free_sum: dict[str, float], free_ma
     return False
 
 
-class _MetricsAccumulator:
-    """Integrates compute_metrics' two time-weighted metrics (allocation
-    rate, unplaceable free resources) one interval at a time, so the caller
-    never has to keep every past world state alive at once (round1 review,
-    Critical: a full-history list of deep-copied worlds used tens of GB at
-    openb's scale)."""
-
-    def __init__(self) -> None:
-        self._alloc_weighted: dict[str, float] = {}
-        self._alloc_duration: dict[str, float] = {}
-        self._measured_resources: set[str] = set()
-        self._unplaceable_free_weighted: dict[str, float] = {}
-
-    def add_interval(self, world: _World, duration: float) -> None:
-        if duration <= 0:
-            return
-        resources = world.resource_names()
-        self._measured_resources |= resources
-        free_sum, free_max = _resource_free_aggregates(world, resources)
-
-        for r in resources:
-            cap = world.capacity_total(r)
-            if cap > 0:
-                self._alloc_weighted[r] = self._alloc_weighted.get(r, 0.0) + (world.allocated_total(r) / cap) * duration
-                self._alloc_duration[r] = self._alloc_duration.get(r, 0.0) + duration
-
-        if _is_fragmentation_blocked(world, free_sum, free_max):
-            for r in resources:
-                self._unplaceable_free_weighted[r] = self._unplaceable_free_weighted.get(r, 0.0) + free_sum[r] * duration
-
-    def allocation_rate(self) -> dict[str, float]:
-        return {r: self._alloc_weighted[r] / self._alloc_duration[r] for r in self._alloc_weighted if self._alloc_duration.get(r, 0.0) > 0}
-
-    def unplaceable_free(self) -> dict[str, float]:
-        """One entry per resource this run actually watched for at least one
-        interval, 0.0 for the ones that never hit fragmentation.
-
-        Fragmentation only writes a key while it is happening, so a sparse dict
-        cannot tell "watched this resource the whole run and it was never
-        fragmented" (a measured 0) apart from "never watched this resource"
-        (round3 review, correctness Must 1: both the diff and the per-run table
-        read a missing key as "not measured", which dropped scenario 6's
-        置けない空き資源の量 from the ρ = 1.1 diff whenever one scheduler
-        happened not to fragment, and made the whole column "n/a" at ρ = 0.5).
-        Filling in the watched resources here keeps "key missing" meaning one
-        thing — this run had no interval in which the resource existed — for
-        every reader downstream.
-        """
-        return {r: self._unplaceable_free_weighted.get(r, 0.0) for r in self._measured_resources}
-
-
-def _censor_still_pending_waits(world: _World, observation_end: float) -> tuple[int, int]:
-    """Counts one right-censored wait (observation_end - pending_since) for every
-    instance still pending when the record ends, instead of leaving them out
-    of nonzero_wait_fraction's denominator (round1 review, Must: excluding
-    them made a scheduler that leaves more tasks stuck pending look like it
-    has a *smaller* nonzero-wait fraction — the opposite of what actually
-    happened).
-    Returns (count added, count with a nonzero wait) for the caller to fold
-    into its own totals.
-    """
-    added = 0
-    nonzero = 0
-    for instance_id, start in world.pending_since.items():
-        if world.instance_status.get(instance_id) != "pending":
-            continue  # deleted while still unassigned: not a censored wait
-        wait = max(0.0, observation_end - start)
-        added += 1
-        if wait > 0:
-            nonzero += 1
-    return added, nonzero
-
-
-def compute_metrics(transitions: Sequence[Transition]) -> Metrics:
-    """Computes one run's metrics from its transition record (aggregate.py's
-    time-integrated metrics, experiment.md 3.4)."""
-    ordered = sorted(transitions, key=lambda t: (parse_time(t.time), t.seq))
-    if not ordered:
-        return Metrics(
-            pending_count_at_end=0,
-            allocation_rate={},
-            unplaceable_free={},
-            nonzero_wait_fraction=None,
-        )
-
-    nonzero_wait_count = 0
-    wait_count_total = 0
-
-    def on_wait(wait: float) -> None:
-        nonlocal nonzero_wait_count, wait_count_total
-        wait_count_total += 1
-        if wait > 0:
-            nonzero_wait_count += 1
-
-    world = _World()
-    accumulator = _MetricsAccumulator()
-
-    i = 0
-    n = len(ordered)
-    prev_time: float | None = None
-    while i < n:
-        t_val = parse_time(ordered[i].time)
-        if prev_time is not None:
-            accumulator.add_interval(world, t_val - prev_time)
-        j = i
-        while j < n and ordered[j].time == ordered[i].time:
-            world.apply(ordered[j], t_val, on_wait=on_wait)
-            j += 1
-        prev_time = t_val
-        i = j
-
-    observation_end = prev_time if prev_time is not None else 0.0
-    censored_added, censored_nonzero = _censor_still_pending_waits(world, observation_end)
-    wait_count_total += censored_added
-    nonzero_wait_count += censored_nonzero
-
-    pending_count_at_end = sum(1 for status in world.instance_status.values() if status == "pending")
-    nonzero_wait_fraction = nonzero_wait_count / wait_count_total if wait_count_total > 0 else None
-
-    return Metrics(
-        pending_count_at_end=pending_count_at_end,
-        allocation_rate=accumulator.allocation_rate(),
-        unplaceable_free=accumulator.unplaceable_free(),
-        nonzero_wait_fraction=nonzero_wait_fraction,
-    )
-
-
 @dataclass(frozen=True)
 class DiffResult:
     """A - B for one metric, across input versions (decisions.md).
@@ -432,170 +287,8 @@ def bootstrap_diff(per_version_diffs: Sequence[float], *, seed: int, iterations:
     return DiffResult(raw=None, ci=(float(low), float(high)))
 
 
-@dataclass(frozen=True)
-class VersionAverage:
-    """One (input version, scheduler)'s metrics, averaged over its iterations.
-
-    U04.md's Implementation Decisions ("差の求め方") decide to bootstrap the
-    diff across input *versions*, but leave open how to fold one version's
-    *iterations* into the single value that diff is computed from. Averaging
-    them is this implementation's own reading of that decision, not a
-    quotation from decisions.md or U04.md (round1 review, maintainability
-    Must: an earlier version of this docstring quoted "反復の平均をその版の値と
-    する" as if it were spec text, but no such sentence exists in either
-    document).
-    """
-
-    pending_count_at_end: float
-    allocation_rate: dict[str, float]
-    unplaceable_free: dict[str, float]
-    nonzero_wait_fraction: float | None
-
-
 def _mean(values: list[float]) -> float:
     return sum(values) / len(values)
-
-
-def _mean_optional(values: list[float | None]) -> float | None:
-    """Averages the non-None values, skipping iterations with no data for this
-    metric (Metrics.nonzero_wait_fraction can be None).
-    None if every iteration had no data."""
-    present = [v for v in values if v is not None]
-    return _mean(present) if present else None
-
-
-def average_metrics(iterations: list[Metrics]) -> VersionAverage:
-    """Averages one (version, scheduler)'s per-iteration Metrics into a VersionAverage.
-
-    A resource averages only over the iterations that actually measured it
-    (round2 review, correctness Must): an iteration whose record has no key
-    for a resource — because it registered no node with that resource, or
-    (units/U04.md "着手時に決めること") had zero transitions at all — is
-    excluded from that resource's average rather than folded in as a
-    measured 0, the same "not measured, not zero" treatment
-    nonzero_wait_fraction already gets via _mean_optional.
-
-    A missing key is the *only* sign of "not measured" this relies on, which
-    is why _MetricsAccumulator.unplaceable_free fills in a 0.0 for every
-    resource a run watched (round3 review, correctness Must 1). An iteration
-    that watched a resource and saw no fragmentation therefore still counts
-    towards that resource's denominator.
-    """
-    resources = {r for m in iterations for r in set(m.allocation_rate) | set(m.unplaceable_free)}
-
-    allocation_rate = {}
-    unplaceable_free = {}
-    for r in resources:
-        avg_alloc = _mean_optional([m.allocation_rate.get(r) for m in iterations])
-        if avg_alloc is not None:
-            allocation_rate[r] = avg_alloc
-        avg_free = _mean_optional([m.unplaceable_free.get(r) for m in iterations])
-        if avg_free is not None:
-            unplaceable_free[r] = avg_free
-
-    return VersionAverage(
-        pending_count_at_end=_mean([m.pending_count_at_end for m in iterations]),
-        allocation_rate=allocation_rate,
-        unplaceable_free=unplaceable_free,
-        nonzero_wait_fraction=_mean_optional([m.nonzero_wait_fraction for m in iterations]),
-    )
-
-
-@dataclass(frozen=True)
-class _VersionKey:
-    trace_name: str
-    trace_version: str
-    input_seed: str
-
-
-def _version_key(h: RunHeader) -> _VersionKey:
-    return _VersionKey(h.trace_name, h.trace_version, h.input_seed)
-
-
-@dataclass(frozen=True)
-class RhoSection:
-    """One ρ's worth of runs, grouped for display and diffing (units/U04.md)."""
-
-    rho: float
-    runs: list[tuple[RunRecord, Metrics]]
-    # Every distinct scheduler profile found at this ρ, sorted. Kept even when
-    # there are not exactly two, so the report can say which profiles it found
-    # instead of silently dropping the diff section (round1 review, Must).
-    found_schedulers: tuple[str, ...]
-    # The two scheduler profiles found at this ρ, in diff order (a - b). None
-    # when found_schedulers does not have exactly two entries.
-    scheduler_order: tuple[str, str] | None
-    diffs: dict[str, DiffResult]
-
-
-def _scalar_pairs(a: VersionAverage, b: VersionAverage):
-    """Yields (metric key, a's value, b's value) for every metric both sides
-    actually measured.
-
-    Per-resource metrics use the intersection of a's and b's keys, not the
-    union with a 0.0 default (round2 review, correctness Must): a key
-    present on one side but absent on the other means that side never
-    measured it (e.g. its record had zero transitions — units/U04.md
-    "着手時に決めること"), which must not be diffed against a default of 0 as
-    if it had been measured and was exactly zero.
-
-    This is only sound because a missing key really does mean "not measured"
-    by the time it gets here: _MetricsAccumulator.unplaceable_free fills in a
-    measured 0.0 for every resource a run watched (round3 review, correctness
-    Must 1), and run() drops records with no transitions at all (Must 2), so
-    the intersection never silently discards a real 0.
-    """
-    yield "pending_count_at_end", a.pending_count_at_end, b.pending_count_at_end
-    if a.nonzero_wait_fraction is not None and b.nonzero_wait_fraction is not None:
-        yield "nonzero_wait_fraction", a.nonzero_wait_fraction, b.nonzero_wait_fraction
-    for r in sorted(set(a.allocation_rate) & set(b.allocation_rate)):
-        yield f"allocation_rate:{r}", a.allocation_rate[r], b.allocation_rate[r]
-    for r in sorted(set(a.unplaceable_free) & set(b.unplaceable_free)):
-        yield f"unplaceable_free:{r}", a.unplaceable_free[r], b.unplaceable_free[r]
-
-
-def _diffs_for_group(group: list[tuple[RunRecord, Metrics]], a: str, b: str, seed: int) -> dict[str, DiffResult]:
-    by_version: dict[_VersionKey, dict[str, list[Metrics]]] = {}
-    for record, metrics in group:
-        vk = _version_key(record.header)
-        by_version.setdefault(vk, {}).setdefault(record.header.scheduler_profile, []).append(metrics)
-
-    per_metric_diffs: dict[str, list[float]] = {}
-    for by_scheduler in by_version.values():
-        if a not in by_scheduler or b not in by_scheduler:
-            continue
-        avg_a = average_metrics(by_scheduler[a])
-        avg_b = average_metrics(by_scheduler[b])
-        for key, va, vb in _scalar_pairs(avg_a, avg_b):
-            per_metric_diffs.setdefault(key, []).append(va - vb)
-
-    return {key: bootstrap_diff(diffs, seed=seed) for key, diffs in per_metric_diffs.items()}
-
-
-def build_rho_sections(records: Sequence[RunRecord], *, seed: int) -> list[RhoSection]:
-    """Groups records by ρ and, within each ρ, computes the diff between its two
-    scheduler profiles across input versions (decisions.md)."""
-    runs = [(r, compute_metrics(r.transitions)) for r in records]
-    by_rho: dict[float, list[tuple[RunRecord, Metrics]]] = {}
-    for run in runs:
-        by_rho.setdefault(run[0].header.rho, []).append(run)
-
-    sections = []
-    for rho in sorted(by_rho):
-        group = by_rho[rho]
-        found_schedulers = tuple(sorted({r.header.scheduler_profile for r, _ in group}))
-        scheduler_order = (found_schedulers[0], found_schedulers[1]) if len(found_schedulers) == 2 else None
-        diffs = _diffs_for_group(group, *scheduler_order, seed) if scheduler_order else {}
-        sections.append(
-            RhoSection(
-                rho=rho,
-                runs=group,
-                found_schedulers=found_schedulers,
-                scheduler_order=scheduler_order,
-                diffs=diffs,
-            )
-        )
-    return sections
 
 
 def _format_diff(diff: DiffResult) -> str:
@@ -606,78 +299,6 @@ def _format_diff(diff: DiffResult) -> str:
 
 def _format_optional(value: float | None, digits: int = 4) -> str:
     return "n/a" if value is None else f"{value:.{digits}f}"
-
-
-def _render_per_run_table(section: RhoSection) -> list[str]:
-    resources = sorted({r for _, m in section.runs for r in set(m.allocation_rate) | set(m.unplaceable_free)})
-    lines = ["### 実行ごとのメトリクス", ""]
-    header_cols = ["scheduler", "iteration", "pending_count_at_end", "nonzero_wait_fraction"]
-    header_cols += [f"allocation_rate:{r}" for r in resources] + [f"unplaceable_free:{r}" for r in resources]
-    lines.append("| " + " | ".join(header_cols) + " |")
-    lines.append("| " + " | ".join("---" for _ in header_cols) + " |")
-    for record, metrics in section.runs:
-        row = [
-            record.header.scheduler_profile,
-            str(record.header.iteration),
-            str(metrics.pending_count_at_end),
-            _format_optional(metrics.nonzero_wait_fraction),
-        ]
-        # .get(r) (not .get(r, 0.0)): a resource this run's record never saw
-        # (no node registered with it) is "n/a", not a measured 0 (round2
-        # review, correctness IMO, round1 leftover). A resource the run did
-        # watch always has a key — unplaceable_free included, even with no
-        # fragmentation — so this prints "n/a" only for genuinely unmeasured
-        # resources (round3 review, correctness Must 1).
-        row += [_format_optional(metrics.allocation_rate.get(r)) for r in resources]
-        row += [_format_optional(metrics.unplaceable_free.get(r)) for r in resources]
-        lines.append("| " + " | ".join(row) + " |")
-    lines.append("")
-    return lines
-
-
-def _render_diff_section(section: RhoSection) -> list[str]:
-    lines = ["### スケジューラの差", ""]
-    if not section.scheduler_order:
-        lines.append(
-            f"この ρ では {len(section.found_schedulers)} 個のスケジューラのプロファイルが"
-            f"見つかった: {', '.join(section.found_schedulers) or '(なし)'}。"
-            "差は、プロファイルがちょうど2つのときだけ計算する。"
-        )
-        lines.append("")
-        return lines
-
-    a, b = section.scheduler_order
-    lines.append(f"{a} − {b}")
-    lines.append("")
-    if section.diffs:
-        lines.append("| metric | diff |")
-        lines.append("| --- | --- |")
-        for key in sorted(section.diffs):
-            lines.append(f"| {key} | {_format_diff(section.diffs[key])} |")
-    else:
-        # round2 review, Must: scheduler_order can be set (exactly two
-        # profiles found at this ρ) while diffs is still empty, when the
-        # two profiles never coexist within the same input version
-        # (_diffs_for_group's per-version continue fires every time). A
-        # header with no rows would hide that reason from the reader.
-        lines.append(f"{a} と {b} がどの入力の版でもそろわず、差を計算できなかった。")
-    lines.append("")
-    return lines
-
-
-def render_rho_markdown(section: RhoSection) -> str:
-    """Renders one ρ's section of the report: a per-run metrics table and the
-    diff between the two schedulers found at this ρ.
-
-    Each independently-varying piece (round2 review, maintainability IMO: this
-    used to be a single ~100-line function mixing all of them) is its own
-    `_render_*_section` helper returning its own lines; this function only
-    calls them in order and joins the result.
-    """
-    lines = [f"## ρ = {section.rho}", ""]
-    lines += _render_per_run_table(section)
-    lines += _render_diff_section(section)
-    return "\n".join(lines)
 
 
 class FileReportWriter:
@@ -696,28 +317,6 @@ class FileReportWriter:
         path = self.output_dir / relpath
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
-
-
-def write_report(records: Sequence[RunRecord], writer, *, seed: int) -> None:
-    """Builds and writes the aggregated report: one section per ρ."""
-    sections = build_rho_sections(records, seed=seed)
-    lines = [
-        "# 集計報告",
-        "",
-        # round2 review, correctness IMO: unplaceable_free is a per-resource-max
-        # approximation (_is_fragmentation_blocked), not an exact "does any single
-        # node satisfy this request" check; it can under-count (never over-count)
-        # fragmentation spanning more than one resource at once.
-        (
-            "`unplaceable_free`（置けない空き資源の量）は、資源ごとの空きの最大値で判定する近似であり、"
-            "資源ごとには空きがあっても同じノードにまとまっていない場合の断片化を見落とすことがある"
-            "（実際より小さく出る方向にのみ外れる）。"
-        ),
-        "",
-    ]
-    for section in sections:
-        lines.append(render_rho_markdown(section))
-    writer.write_text("report.md", "\n".join(lines))
 
 
 def _parse_args(argv: list[str]):
@@ -1256,13 +855,19 @@ def _render_limitations() -> list[str]:
     return [
         "## 結果の限界",
         "",
-        "- この実験は判定（当たり外れの統計的な検定）を行わない。版と反復がそれぞれ1つずつで、"
-        "信頼区間を出せないため（上の「予測」を参照）。",
-        "- Tetrisの再実装は、本文§3.2〜3.4からの拡張を含む: a − ε·pを最大化する形で符号を解釈し、"
-        "GPUをCPU・メモリと並ぶ1つの資源としてノードの空きの合計に含めている。公平性のつまみ"
-        "（f）とDAGのbarrierは使わず、ディスク・ネットワーク・リモート資源のペナルティは扱わない。",
-        "- 縮めたクラスタ（openbの約1/20、ノードの形ごとの割合を保って縮めたもの）の上で動かしている。"
-        "元の1213台のクラスタでの結果とは異なりうる。",
+        (
+            "- この実験は判定（当たり外れの統計的な検定）を行わない。版と反復がそれぞれ1つずつで、"
+            "信頼区間を出せないため（上の「予測」を参照）。"
+        ),
+        (
+            "- Tetrisの再実装は、本文§3.2〜3.4からの拡張を含む: a − ε·pを最大化する形で符号を解釈し、"
+            "GPUをCPU・メモリと並ぶ1つの資源としてノードの空きの合計に含めている。公平性のつまみ"
+            "（f）とDAGのbarrierは使わず、ディスク・ネットワーク・リモート資源のペナルティは扱わない。"
+        ),
+        (
+            "- 縮めたクラスタ（openbの約1/20、ノードの形ごとの割合を保って縮めたもの）の上で動かしている。"
+            "元の1213台のクラスタでの結果とは異なりうる。"
+        ),
         "",
     ]
 
