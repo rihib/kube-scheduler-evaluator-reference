@@ -6,6 +6,9 @@ import (
 
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/kubernetes/pkg/scheduler/framework"
 )
 
 func containersWithCPU(milliCPU int64) []v1.Container {
@@ -58,5 +61,90 @@ func TestRequestFromAnnotations_RejectsMalformedMilliGPU(t *testing.T) {
 	})
 	if err == nil {
 		t.Errorf("RequestFromAnnotations(gpu-milli=%q) = nil error, want an error", "not-a-number")
+	}
+}
+
+// gpuNodeInfo builds the framework.NodeInfo a GPU node of gpuCount GPUs holding pods
+// looks like to a plugin: the GPU count as the Allocatable scalar resource
+// nodeStateFromNodeInfo reads (scenarios/clusterdata's buildInputVersionNode sets it
+// the same way), plus enough CPU that the CPU side never decides a test's outcome.
+func gpuNodeInfo(nodeName string, gpuCount int64, pods ...*v1.Pod) *framework.NodeInfo {
+	nodeInfo := framework.NewNodeInfo(pods...)
+	nodeInfo.SetNode(&v1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: nodeName},
+		Status: v1.NodeStatus{Allocatable: v1.ResourceList{
+			v1.ResourceCPU:                      *resource.NewMilliQuantity(100000, resource.DecimalSI),
+			v1.ResourceName(CountAnnotationKey): *resource.NewQuantity(gpuCount, resource.DecimalSI),
+		}},
+	})
+	return nodeInfo
+}
+
+func gpuPod(name string, uid types.UID, annotations map[string]string) *v1.Pod {
+	return &v1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: name, UID: uid, Annotations: annotations},
+		Spec:       v1.PodSpec{Containers: containersWithCPU(1000)},
+	}
+}
+
+// kube-scheduler が assume しただけの Pod（まだ Bind が走っておらず、GPU の番号が
+// 自分の annotation に見えない）の GPU の割り当ては、Reserve が記録した pending の
+// 表から空きに反映される。これが反映されないと、次の Pod が同じ空きを二重に割り
+// 当てられる（round1 レビューの correctness Must）。
+func TestNodeStateFromNodeInfo_CountsAPendingAllocationAgainstTheNodesFreeGPU(t *testing.T) {
+	pod := gpuPod("assumed", "uid-assumed", nil)
+	pending := newPendingGPUAllocations()
+	pending.set("node-0", pod.UID, []int{1}, 400)
+
+	node, err := nodeStateFromNodeInfo(gpuNodeInfo("node-0", 2, pod), pending)
+	if err != nil {
+		t.Fatalf("nodeStateFromNodeInfo error = %v, want nil", err)
+	}
+	if want := []int64{1000, 600}; node.GPUFreeMilli[0] != want[0] || node.GPUFreeMilli[1] != want[1] {
+		t.Errorf("GPUFreeMilli = %v, want %v (the pending 400 milli on GPU 1 is already spoken for)", node.GPUFreeMilli, want)
+	}
+}
+
+// Bind が書いた GPU の番号が Pod の annotation に見えたら、その Pod の pending の
+// 項目は落ちる（round2 レビューの test Must）。pending は annotation が見えるまでの
+// 代役なので、見えた時点より前に落とすと二重割り当ての窓が開き、落とさないままだと
+// 表が実行時間に比例して育ち続ける。
+func TestNodeStateFromNodeInfo_DropsAPendingAllocationOnceItIsVisibleOnTheAnnotation(t *testing.T) {
+	pod := gpuPod("bound", "uid-bound", map[string]string{
+		IndexAnnotationKey: "1",
+		MilliAnnotationKey: "400",
+	})
+	pending := newPendingGPUAllocations()
+	pending.set("node-0", pod.UID, []int{1}, 400)
+
+	node, err := nodeStateFromNodeInfo(gpuNodeInfo("node-0", 2, pod), pending)
+	if err != nil {
+		t.Fatalf("nodeStateFromNodeInfo error = %v, want nil", err)
+	}
+	if _, ok := pending.get("node-0", pod.UID); ok {
+		t.Errorf("pending still holds an entry for %s, want it dropped now that its GPU index is on the pod's own annotation", pod.UID)
+	}
+	if want := []int64{1000, 600}; node.GPUFreeMilli[0] != want[0] || node.GPUFreeMilli[1] != want[1] {
+		t.Errorf("GPUFreeMilli = %v, want %v (the pod's 400 milli counted once, off its annotation)", node.GPUFreeMilli, want)
+	}
+}
+
+// ノードに居なくなった Pod（完了して消えた、ほかのノードに置き直された）の
+// pending の項目も落ちる（round2 レビューの test Must）。Bind の直後に消す PostBind
+// を外した代わりに、この掃除が表の大きさを「今そのノードに居る Pod」に抑える。
+func TestNodeStateFromNodeInfo_DropsAPendingAllocationForAPodThatLeftTheNode(t *testing.T) {
+	staying := gpuPod("staying", "uid-staying", nil)
+	pending := newPendingGPUAllocations()
+	pending.set("node-0", staying.UID, []int{0}, 400)
+	pending.set("node-0", "uid-gone", []int{1}, 400)
+
+	if _, err := nodeStateFromNodeInfo(gpuNodeInfo("node-0", 2, staying), pending); err != nil {
+		t.Fatalf("nodeStateFromNodeInfo error = %v, want nil", err)
+	}
+	if _, ok := pending.get("node-0", "uid-gone"); ok {
+		t.Errorf("pending still holds an entry for uid-gone, want it dropped: that pod is no longer on node-0")
+	}
+	if _, ok := pending.get("node-0", staying.UID); !ok {
+		t.Errorf("pending no longer holds an entry for %s, want it kept: that pod is on node-0 with no GPU index on its own annotation yet", staying.UID)
 	}
 }
