@@ -268,6 +268,113 @@ func TestRun_FGDPlacesGPUPodAndCompletesIt(t *testing.T) {
 	}
 }
 
+// gpuIndexesUsed collects, from a run's transitions, the set of "gpu-N" keys that
+// appear in any allocated_resource transition's after map (round1 レビューの
+// correctness Must・test Must: GPU の二重割り当てが無いこと、GPU 共有の経路が
+// 通ることを確かめるのに使う).
+func gpuIndexesUsed(transitions []map[string]any) map[string]int {
+	counts := map[string]int{}
+	for _, tr := range transitions {
+		if tr["state"] != "allocated_resource" {
+			continue
+		}
+		after, ok := tr["after"].(map[string]any)
+		if !ok {
+			continue
+		}
+		for key := range after {
+			if strings.HasPrefix(key, "gpu-") {
+				counts[key]++
+			}
+		}
+	}
+	return counts
+}
+
+// 1枚に満たない要求を持つ2つのPodが同じ創建時刻（投入の間隔0）で同時に届くと
+// （round1 レビューの correctness Must: kube-scheduler は assume の直後に
+// binding を別の goroutine へ投げ、2つ目の Pod の Filter/Reserve が1つ目の Bind
+// より先に走りうる）、1つ目の Pod の GPU の割り当てがまだ annotation に見えない
+// まま2つ目の Pod を置くことになる。ノードに GPU が2枚あり、どちらの Pod も
+// milli=600（2つ合わせると1000を超える）を要求するので、2つの Pod が同じ GPU に
+// 二重に割り当てられていないか（どちらも "gpu-0" になっていないか）で、二重割り
+// 当てが起きていないことを確かめられる。
+func TestRun_FGDDoesNotDoubleAllocateGPUWhenPodsArriveTogether(t *testing.T) {
+	nodesPath := writeTempCSV(t, "nodes.csv", "sn,cpu_milli,memory_mib,gpu,model\n"+
+		"openb-node-0000,32000,262144,2,V100M16\n")
+	podsPath := writeTempCSV(t, runTestPodsFile, "name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu_spec,qos,pod_phase,creation_time,deletion_time,scheduled_time\n"+
+		"openb-pod-gpu-a,1000,1024,1,600,,LS,Running,0,1000,0\n"+
+		"openb-pod-gpu-b,1000,1024,1,600,,LS,Running,0,1000,0\n"+
+		"openb-pod-anchor,1000,1024,0,0,,LS,Running,100,1100,100\n")
+	store := &fakeRecordStore{}
+
+	var stderr bytes.Buffer
+	code := run([]string{
+		"--nodes=" + nodesPath,
+		"--pods=" + podsPath,
+		"--seed=1",
+		"--shrink=1.0",
+		"--rho=0.03",
+		"--iterations=1",
+	}, &stderr, store.factory, func() (string, error) { return "fake-reference-commit", nil })
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	if len(store.runs) != 1 {
+		t.Fatalf("run count = %d, want 1", len(store.runs))
+	}
+
+	gpuKeys := gpuIndexesUsed(store.runs[0].transitions)
+	if len(gpuKeys) != 2 {
+		t.Fatalf("GPU keys used = %v, want exactly 2 distinct keys (one per pod, 600+600 milli does not fit on one GPU)", gpuKeys)
+	}
+	for key, count := range gpuKeys {
+		if count != 1 {
+			t.Errorf("GPU key %q was allocated %d times, want 1 (both pods landed on it, overcommitting it: 600+600 > 1000)", key, count)
+		}
+	}
+}
+
+// 2枚以上を要求するPod（num_gpu=2, gpu_milli=1000）が、配線（Filter/Reserve/Bind
+// の annotation の書き込みと読み戻し）を通してもGPU 1枚ごとに正しく記録される
+// ことを確かめる（round1 レビューの test Must: whole-GPU の経路が統合テストで
+// 一度も通っていなかった）。
+func TestRun_FGDPlacesWholeGPURequestOnTwoCards(t *testing.T) {
+	nodesPath := writeTempCSV(t, "nodes.csv", "sn,cpu_milli,memory_mib,gpu,model\n"+
+		"openb-node-0000,32000,262144,2,V100M16\n")
+	podsPath := writeTempCSV(t, runTestPodsFile, "name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu_spec,qos,pod_phase,creation_time,deletion_time,scheduled_time\n"+
+		"openb-pod-gpu-whole,1000,1024,2,1000,,LS,Running,0,1000,0\n"+
+		"openb-pod-cpu,1000,1024,0,0,,LS,Running,30,1030,30\n")
+	store := &fakeRecordStore{}
+
+	var stderr bytes.Buffer
+	code := run([]string{
+		"--nodes=" + nodesPath,
+		"--pods=" + podsPath,
+		"--seed=1",
+		"--shrink=1.0",
+		"--rho=0.03",
+		"--iterations=1",
+	}, &stderr, store.factory, func() (string, error) { return "fake-reference-commit", nil })
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	if len(store.runs) != 1 {
+		t.Fatalf("run count = %d, want 1", len(store.runs))
+	}
+
+	gpuKeys := gpuIndexesUsed(store.runs[0].transitions)
+	if len(gpuKeys) != 2 {
+		t.Fatalf("GPU keys used = %v, want exactly 2 distinct keys (one pod asking for 2 whole GPUs)", gpuKeys)
+	}
+	if _, ok := gpuKeys["gpu-0"]; !ok {
+		t.Errorf("GPU keys used = %v, want gpu-0 among them (idle GPUs are taken in ascending order)", gpuKeys)
+	}
+	if _, ok := gpuKeys["gpu-1"]; !ok {
+		t.Errorf("GPU keys used = %v, want gpu-1 among them (idle GPUs are taken in ascending order)", gpuKeys)
+	}
+}
+
 // openb のノードの一覧は GPU の無いノードも含むが、このコマンドが作る入力の
 // 版は GPU のあるノードだけのクラスタである（spec.md の決まり8、units/U02.md の
 // 「GPU のあるノードの一覧（1213台）」）。GPU の無い大きなノードと GPU のある
