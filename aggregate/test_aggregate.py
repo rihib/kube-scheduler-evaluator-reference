@@ -902,6 +902,47 @@ def test_compute_experiment_metrics_never_puts_a_gpu_resource_in_unplaceable_fre
     assert metrics.unplaceable_free.get("cpu", 0.0) > 0.0
 
 
+def test_compute_experiment_metrics_used_node_count_drops_when_a_used_node_is_deregistered() -> None:
+    # round2レビュー、test Must 6: 使われたノードの数は足し引きで保つので、
+    # 割り当てのあるノードが登録解除された時点で1台減らなければならない
+    # (減らさなければ、そのノードは消えたあともずっと「使われている」ことに
+    # なり、報告の中心の値が静かに過大になる)。
+    # 投入期間は[0,20]。t=0にnode-1が使われ(1台)、t=10でnode-1が登録解除
+    # される(0台) -> 時間平均 = (1*10 + 0*10) / 20 = 0.5。減らさなければ1.0。
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"cpu": "10", "gpu-0": "1000"})
+    b.register_node(0, "node-2", {"cpu": "10", "gpu-0": "1000"})
+    b.create_task(0, "task-1", "instance-1", cpu="1")
+    b.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1", "gpu-0": "500"})
+    b.deregister_node(10, "node-1")
+    b.create_task(20, "task-2", "instance-2", cpu="0")  # 投入期間の終わり
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.used_node_count == pytest.approx(0.5)
+
+
+def test_compute_experiment_metrics_unallocatable_gpu_fraction_drops_a_deregistered_nodes_allocation() -> None:
+    # round2レビュー、test Must 6: GPUの容量と割り当ての合計も足し引きで保つ
+    # ので、割り当てのあるノードが登録解除された時点で、容量と割り当ての
+    # 両方からそのノードの分が引かれなければならない。
+    # 投入期間は[0,20]。t=0は容量2000・割り当て500 -> 不可割当=0.75が10秒。
+    # t=10でnode-1(割り当て500)が消え、容量1000・割り当て0 -> 1.0が10秒。
+    # 時間平均 = (0.75*10 + 1.0*10) / 20 = 0.875。割り当てを引き忘れると
+    # t=10以降が(1 - 500/1000)=0.5になり、時間平均は0.625になる。
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"cpu": "10", "gpu-0": "1000"})
+    b.register_node(0, "node-2", {"cpu": "10", "gpu-0": "1000"})
+    b.create_task(0, "task-1", "instance-1", cpu="1")
+    b.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1", "gpu-0": "500"})
+    b.deregister_node(10, "node-1")
+    b.create_task(20, "task-2", "instance-2", cpu="0")  # 投入期間の終わり
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.unallocatable_gpu_fraction == pytest.approx(0.875)
+
+
 def test_compute_experiment_metrics_used_node_count_is_not_stuck_by_floating_point_residue() -> None:
     # round1レビュー、correctness Must: node_allocatedはfloatの加減算で
     # 更新される。0.1(=100m)を足して0.2(=200m)を足し、0.1・0.2の順で引くと
