@@ -721,12 +721,19 @@ def submission_period(transitions: Sequence[Transition]) -> tuple[float, float] 
     return min(times), max(times)
 
 
-def _time_weighted_average(samples: Sequence[tuple[float, float]], window: tuple[float, float]) -> float | None:
-    """Averages a step function over window, weighted by overlap duration:
-    samples is a set of (time, value) points, each value holding from its own
-    time until the next sample's time (and the last sample's value holding
-    through window's end). None when samples is empty or window is empty
-    (end <= start)."""
+def _time_integral(samples: Sequence[tuple[float, float]], window: tuple[float, float]) -> float | None:
+    """Integrates a step function over window: samples is a set of (time,
+    value) points, each value holding from its own time until the next
+    sample's time (and the last sample's value holding through window's end).
+    The result's unit is the value's unit times seconds. None when samples is
+    empty or window is empty (end <= start).
+
+    Separate from _time_weighted_average because the two metrics' own
+    definitions differ in exactly this way (round3 review, correctness Must):
+    GLOSSARY.md defines 置けない空き資源の量 as an integral ("資源ごとの空きの
+    合計を時間で積分した量"), while spec.md decision 11's load metrics are
+    averages over the submission period.
+    """
     if not samples:
         return None
     start, end = window
@@ -739,6 +746,17 @@ def _time_weighted_average(samples: Sequence[tuple[float, float]], window: tuple
         lo, hi = max(t0, start), min(t1, end)
         if hi > lo:
             total += v0 * (hi - lo)
+    return total
+
+
+def _time_weighted_average(samples: Sequence[tuple[float, float]], window: tuple[float, float]) -> float | None:
+    """Averages a step function over window, weighted by overlap duration (the
+    _time_integral over window, divided by window's own length). None when
+    samples is empty or window is empty (end <= start)."""
+    total = _time_integral(samples, window)
+    if total is None:
+        return None
+    start, end = window
     return total / (end - start)
 
 
@@ -752,7 +770,12 @@ class ExperimentMetrics:
     its own run had nothing to measure it from (spec.md decision 11's
     submission-period metrics need at least one create_task; JCT/makespan
     need at least one completion; 待機時間 needs at least one instance that
-    started)."""
+    started).
+
+    unplaceable_free is GLOSSARY.md's 置けない空き資源の量 per resource: an
+    integral over the submission period, so its unit is the resource's own
+    amount times seconds (cores·s for cpu, bytes·s for memory), unlike every
+    other field here."""
 
     unallocatable_gpu_fraction: float | None
     used_node_count: float | None
@@ -772,11 +795,13 @@ def compute_experiment_metrics(
     """Computes one run's ExperimentMetrics (spec.md decision 12) from its
     transition record and fragrate's fragmentation time series.
 
-    spec.md decision 11 splits the metrics by which period they are averaged
-    over: unallocatable_gpu_fraction, used_node_count, fragmentation_rate,
-    pending_gpu_request_milli and unplaceable_free are time-weighted averages
-    restricted to the submission_period (ρ is defined over that period, so
-    the load metrics must be too); JCT and makespan need the full run (they
+    spec.md decision 11 splits the metrics by which period they cover:
+    unallocatable_gpu_fraction, used_node_count, fragmentation_rate and
+    pending_gpu_request_milli are time-weighted averages restricted to the
+    submission_period (ρ is defined over that period, so the load metrics
+    must be too); unplaceable_free covers the same period but is an integral
+    rather than an average, because that is how GLOSSARY.md defines it (see
+    ExperimentMetrics); JCT and makespan need the full run (they
     are only defined once every Pod has completed); wait_time_mean is a plain
     mean over every instance that was actually placed (an instance never
     placed has no 最初の配置の時刻 to subtract from, so it is excluded — not
@@ -867,8 +892,15 @@ def compute_experiment_metrics(
 
     unallocatable_gpu_fraction = _time_weighted_average(gpu_fraction_samples, window) if window else None
     used_node_count = _time_weighted_average(used_node_samples, window) if window else None
+    # 置けない空き資源の量 is an integral, not an average (round3 review,
+    # correctness Must): GLOSSARY.md defines it as "…資源ごとの空きの合計を時間
+    # で積分した量", so its unit is the resource's own amount times seconds
+    # (parse_quantity's base units: cores·s for cpu, bytes·s for memory).
+    # Dividing by the window's length, the way the load metrics above do,
+    # reported a number 1/(投入期間の長さ) of the defined one under the
+    # defined name.
     unplaceable_free = (
-        {r: avg for r in unplaceable_samples if (avg := _time_weighted_average(unplaceable_samples[r], window)) is not None} if window else {}
+        {r: total for r in unplaceable_samples if (total := _time_integral(unplaceable_samples[r], window)) is not None} if window else {}
     )
 
     # A row with no free GPU at all contributes a rate of 0, not no sample
@@ -947,7 +979,7 @@ def _render_metrics_table(fgd: ExperimentMetrics, tetris: ExperimentMetrics, *, 
         a, b = fgd.unplaceable_free.get(r), tetris.unplaceable_free.get(r)
         diff = _diff_or_none(a, b, seed=seed)
         lines.append(
-            f"| 置けない空き資源の量:{r} | 共通 | {_format_optional(a)} | {_format_optional(b)} | {_format_diff(diff) if diff else 'n/a'} |"
+            f"| 置けない空き資源の量:{r}(資源の量×秒) | 共通 | {_format_optional(a)} | {_format_optional(b)} | {_format_diff(diff) if diff else 'n/a'} |"
         )
     lines.append("")
     return lines
@@ -1024,6 +1056,10 @@ def _render_limitations() -> list[str]:
         (
             "- 縮めたクラスタ（openbの約1/20、ノードの形ごとの割合を保って縮めたもの）の上で動かしている。"
             "元の1213台のクラスタでの結果とは異なりうる。"
+        ),
+        (
+            "- 「置けない空き資源の量」は用語集の定義どおり、投入期間について時間で積分した量で、"
+            "単位は資源の量×秒（cpuはコア×秒、memoryはバイト×秒）。ほかの指標のような時間平均ではない。"
         ),
         (
             "- 「置けない空き資源の量」はcpu・memoryについてだけ求めている。待機中のPodのGPUの要求"
