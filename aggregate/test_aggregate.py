@@ -1322,5 +1322,317 @@ def test_run_fails_when_records_dir_is_missing(tmp_path: Path) -> None:
     assert code == 1
 
 
+# --- parse_fragmentation_csv ---
+
+
+def test_parse_fragmentation_csv_parses_every_row() -> None:
+    text = (
+        "time,fragmentation_amount_milli,gpu_free_milli,pending_gpu_request_milli\n"
+        "2024-01-01T00:00:00.000000000Z,500,1000,500\n"
+        "2024-01-01T00:00:10.000000000Z,250,500,0\n"
+    )
+
+    rows = aggregate.parse_fragmentation_csv(text)
+
+    assert len(rows) == 2
+    assert rows[0].time == "2024-01-01T00:00:00.000000000Z"
+    assert rows[0].fragmentation_amount_milli == pytest.approx(500.0)
+    assert rows[0].gpu_free_milli == pytest.approx(1000.0)
+    assert rows[0].pending_gpu_request_milli == pytest.approx(500.0)
+    assert rows[1].pending_gpu_request_milli == pytest.approx(0.0)
+
+
+# --- submission_period ---
+
+
+def test_submission_period_spans_first_to_last_create_task() -> None:
+    b = RecordBuilder()
+    b.create_task(0, "task-1", "instance-1")
+    b.create_task(5, "task-2", "instance-2")
+    b.create_task(20, "task-3", "instance-3")
+
+    period = aggregate.submission_period(b.transitions)
+
+    assert period == (0.0, 20.0)
+
+
+def test_submission_period_is_none_without_any_create_task() -> None:
+    assert aggregate.submission_period([]) is None
+
+
+# --- compute_experiment_metrics ---
+
+
+def _frag_row(time_sec: int, amount: float, free: float, pending: float) -> aggregate.FragmentationRow:
+    return aggregate.FragmentationRow(
+        time=f"2024-01-01T00:00:{time_sec:02d}.000000000Z",
+        fragmentation_amount_milli=amount,
+        gpu_free_milli=free,
+        pending_gpu_request_milli=pending,
+    )
+
+
+def test_compute_experiment_metrics_averages_unallocatable_gpu_fraction_over_submission_period() -> None:
+    # 投入期間は[0,20]。ノードは1GPU(1000)、t=0は全て空き(不可割当=1.0)、
+    # t=10からt=20(投入期間の終わり)まで半分使用(不可割当=0.5)。
+    # 時間平均 = (1.0*10 + 0.5*10) / 20 = 0.75。
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"gpu-0": "1"})
+    b.create_task(0, "task-1", "instance-1", gpu="500m")
+    b.create_task(20, "task-2", "instance-2")  # 投入期間の終わりを示す
+    b.bind(10, "task-1", "instance-1", "node-1", {"gpu-0": "500m"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.unallocatable_gpu_fraction == pytest.approx(0.75)
+
+
+def test_compute_experiment_metrics_averages_used_node_count_over_submission_period() -> None:
+    # 投入期間は[0,20]。t=0はどのノードも未使用(0台)、t=10からノード1台が使用される。
+    # 時間平均 = (0*10 + 1*10) / 20 = 0.5。
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"cpu": "10"})
+    b.create_task(0, "task-1", "instance-1", cpu="1")
+    b.create_task(20, "task-2", "instance-2")
+    b.bind(10, "task-1", "instance-1", "node-1", {"cpu": "1"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.used_node_count == pytest.approx(0.5)
+
+
+def test_compute_experiment_metrics_averages_fragmentation_rate_from_the_time_series() -> None:
+    # 断片化率の時系列(fragrateコマンドの出力を模す)から、投入期間[0,20]での
+    # 比の時間平均を求める: t=0でamount/free=500/1000=0.5が10秒、
+    # t=10でamount/free=250/500=0.5が残り10秒 -> 時間平均は0.5。
+    b = RecordBuilder()
+    b.create_task(0, "task-1", "instance-1")
+    b.create_task(20, "task-2", "instance-2")
+    rows = [_frag_row(0, 500, 1000, 500), _frag_row(10, 250, 500, 0)]
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, rows)
+
+    assert metrics.fragmentation_rate == pytest.approx(0.5)
+    # 待機中のGPU要求も同じ時系列から時間平均される: (500*10 + 0*10) / 20 = 250。
+    assert metrics.pending_gpu_request_milli == pytest.approx(250.0)
+
+
+def test_compute_experiment_metrics_is_none_for_gpu_metrics_without_a_fragmentation_series() -> None:
+    b = RecordBuilder()
+    b.create_task(0, "task-1", "instance-1")
+    b.create_task(10, "task-2", "instance-2")
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.fragmentation_rate is None
+    assert metrics.pending_gpu_request_milli is None
+
+
+def test_compute_experiment_metrics_computes_wait_time_mean_over_placed_instances_only() -> None:
+    # instance-2はまだ配置されていないので、待機時間が定義できず除く
+    # (「最初の配置の時刻 − 投入の時刻」は配置があってはじめて求まる)。
+    b = RecordBuilder()
+    b.create_task(0, "task-1", "instance-1")
+    b.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    b.create_task(0, "task-2", "instance-2")  # 配置されないまま
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.wait_time_mean == pytest.approx(5.0)
+
+
+def test_compute_experiment_metrics_computes_jct_mean_and_median() -> None:
+    b = RecordBuilder()
+    b.create_task(0, "task-1", "instance-1")
+    b.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    b.complete(10, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    b.create_task(0, "task-2", "instance-2")
+    b.bind(0, "task-2", "instance-2", "node-1", {"cpu": "1"})
+    b.complete(30, "task-2", "instance-2", "node-1", {"cpu": "1"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.jct_mean == pytest.approx(20.0)
+    assert metrics.jct_median == pytest.approx(20.0)
+
+
+def test_compute_experiment_metrics_computes_makespan_from_first_submission_to_last_completion() -> None:
+    b = RecordBuilder()
+    b.create_task(0, "task-1", "instance-1")
+    b.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    b.complete(10, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    b.create_task(5, "task-2", "instance-2")
+    b.bind(5, "task-2", "instance-2", "node-1", {"cpu": "1"})
+    b.complete(50, "task-2", "instance-2", "node-1", {"cpu": "1"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.makespan == pytest.approx(50.0)
+
+
+def test_compute_experiment_metrics_restricts_unplaceable_free_to_the_submission_period() -> None:
+    # 投入期間は[0,10]。断片化(置けない空き資源)はt=20(投入期間の外)でだけ起きる
+    # ので、投入期間に限ればunplaceable_freeは0になる。
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"cpu": "5"})
+    b.register_node(0, "node-2", {"cpu": "5"})
+    b.create_task(0, "task-1", "instance-1", cpu="1")
+    b.create_task(10, "task-2", "instance-2", cpu="1")  # 投入期間の終わり
+    b.create_task(20, "task-3", "instance-3", cpu="8")  # 投入期間の外で断片化
+    b.create_task(30, "task-4", "instance-4", cpu="0")  # 観測の終わりを示す
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.unplaceable_free.get("cpu", 0.0) == pytest.approx(0.0)
+
+
+# --- render_experiment_report / write_experiment_report ---
+
+
+def _experiment_metrics(**overrides) -> aggregate.ExperimentMetrics:
+    base = {
+        "unallocatable_gpu_fraction": 0.3,
+        "used_node_count": 2.0,
+        "pending_gpu_request_milli": 100.0,
+        "fragmentation_rate": 0.1,
+        "wait_time_mean": 5.0,
+        "jct_mean": 20.0,
+        "jct_median": 18.0,
+        "makespan": 1000.0,
+        "unplaceable_free": {"cpu": 0.0},
+    }
+    base.update(overrides)
+    return aggregate.ExperimentMetrics(**base)
+
+
+def test_render_experiment_report_includes_two_columns_and_origin_for_every_decision12_metric() -> None:
+    fgd = _experiment_metrics(unallocatable_gpu_fraction=0.3, fragmentation_rate=0.2, jct_mean=30.0, makespan=1000.0)
+    tetris = _experiment_metrics(unallocatable_gpu_fraction=0.1, fragmentation_rate=0.05, jct_mean=10.0, makespan=1000.0)
+
+    report = aggregate.render_experiment_report(fgd, tetris, seed=0)
+
+    for label in ["割り当てられないGPUの割合", "使われたノードの数", "待機しているPodのGPUの要求の合計", "断片化率"]:
+        assert "FGD" in report and label in report
+    for label in ["JCTの平均", "JCTの中央値", "makespan"]:
+        assert label in report
+    assert "待機時間" in report
+    # 各指標がFGD論文/Tetris論文/共通のどれかが分かる(decisions.mdの決まり12)。
+    assert report.count("FGDの論文") >= 1
+    assert report.count("Tetrisの論文") >= 1
+    assert report.count("共通") >= 1
+
+
+def test_render_experiment_report_includes_predictions_with_direction_and_magnitude() -> None:
+    fgd = _experiment_metrics(unallocatable_gpu_fraction=0.1, fragmentation_rate=0.05, jct_mean=10.0, makespan=1000.0)
+    tetris = _experiment_metrics(unallocatable_gpu_fraction=0.3, fragmentation_rate=0.2, jct_mean=30.0, makespan=1000.0)
+
+    report = aggregate.render_experiment_report(fgd, tetris, seed=0)
+
+    predictions = report.split("## 予測")[1]
+    assert "P1" in predictions and "P2" in predictions and "P3" in predictions
+    # P1: FGDの方が小さい(0.1-0.3 = -0.2)。
+    assert "-0.2000" in predictions
+    # 判定していないことと理由。
+    assert "版" in predictions and "反復" in predictions and "判定" in predictions
+
+
+def test_render_experiment_report_includes_limitations_section() -> None:
+    fgd = _experiment_metrics()
+    tetris = _experiment_metrics()
+
+    report = aggregate.render_experiment_report(fgd, tetris, seed=0)
+
+    limitations = report.split("## 結果の限界")[1]
+    assert "Tetris" in limitations
+    assert "縮めた" in limitations
+
+
+class FakeExperimentWriter:
+    def __init__(self) -> None:
+        self.texts: dict[str, str] = {}
+
+    def write_text(self, relpath: str, content: str) -> None:
+        self.texts[relpath] = content
+
+
+def test_write_experiment_report_writes_the_rendered_report() -> None:
+    fgd = _experiment_metrics()
+    tetris = _experiment_metrics()
+    writer = FakeExperimentWriter()
+
+    aggregate.write_experiment_report(fgd, tetris, writer, seed=0)
+
+    assert "report.md" in writer.texts
+    assert "## 予測" in writer.texts["report.md"]
+
+
+# --- run (the CLI entry, rewired for U07's experiment report) ---
+
+
+def _fgd_tetris_records_texts() -> list[tuple[Path, str]]:
+    fgd = RecordBuilder()
+    fgd.create_task(0, "task-1", "instance-1")
+    fgd.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    tetris = RecordBuilder()
+    tetris.create_task(0, "task-1", "instance-1")
+    tetris.bind(2, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    return [
+        (Path("fgd.jsonl"), _run_record_text("FGD", 1.0, fgd)),
+        (Path("tetris.jsonl"), _run_record_text("Tetris", 1.0, tetris)),
+    ]
+
+
+def test_run_builds_the_experiment_report_from_fgd_and_tetris_records() -> None:
+    texts = _fgd_tetris_records_texts()
+    writer = FakeExperimentWriter()
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--seed", "0"],
+        read_record_texts=lambda _: texts,
+        writer_factory=lambda _: writer,
+    )
+
+    assert code == 0
+    assert "## 予測" in writer.texts["report.md"]
+
+
+def test_run_fails_when_the_records_are_not_exactly_one_fgd_and_one_tetris() -> None:
+    fgd = RecordBuilder()
+    fgd.create_task(0, "task-1", "instance-1")
+    texts = [
+        (Path("fgd-1.jsonl"), _run_record_text("FGD", 1.0, fgd)),
+        (Path("fgd-2.jsonl"), _run_record_text("FGD", 1.0, fgd)),
+    ]
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused"],
+        read_record_texts=lambda _: texts,
+        writer_factory=lambda _: FakeExperimentWriter(),
+    )
+
+    assert code == 1
+
+
+@pytest.mark.integration
+def test_run_writes_the_experiment_report_to_a_real_output_dir(tmp_path: Path) -> None:
+    records_dir = tmp_path / "records"
+    records_dir.mkdir()
+    output_dir = tmp_path / "out"
+    fgd = RecordBuilder()
+    fgd.create_task(0, "task-1", "instance-1")
+    fgd.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    tetris = RecordBuilder()
+    tetris.create_task(0, "task-1", "instance-1")
+    tetris.bind(2, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    (records_dir / "fgd.jsonl").write_text(_run_record_text("FGD", 1.0, fgd))
+    (records_dir / "tetris.jsonl").write_text(_run_record_text("Tetris", 1.0, tetris))
+
+    code = aggregate.run(["--records-dir", str(records_dir), "--output-dir", str(output_dir)])
+
+    assert code == 0
+    report = (output_dir / "report.md").read_text(encoding="utf-8")
+    assert "## 予測" in report
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
