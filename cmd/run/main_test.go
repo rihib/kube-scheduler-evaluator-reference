@@ -115,6 +115,7 @@ type fakeRecordStore struct {
 type fakeRun struct {
 	header          map[string]any
 	transitionLines int
+	transitions     []map[string]any
 }
 
 func (s *fakeRecordStore) factory(evaluator.RecordRunInfo) (evaluator.RecordWriter, error) {
@@ -145,6 +146,7 @@ func (w *fakeRecordWriter) WriteLine(v any) error {
 		return nil
 	}
 	w.run.transitionLines++
+	w.run.transitions = append(w.run.transitions, m)
 	return nil
 }
 
@@ -212,6 +214,57 @@ func TestRun_WritesOneRunPerIteration(t *testing.T) {
 		if r.transitionLines == 0 {
 			t.Errorf("run with header %v recorded no transitions", r.header)
 		}
+	}
+}
+
+// GPU を要求する Pod を含む入力を FGD で流すと（units/U05.md）、すべての Pod が
+// 完了し（instance_status が "completed" になる遷移が、Pod の数だけ記録される）、
+// FGD の plugin（scenarios/fgd の GPUShare/FGDScore）がその Pod に GPU の番号を割り
+// 当てる（allocated_resource の state_key が "gpu-" で始まる遷移が記録される）。
+func TestRun_FGDPlacesGPUPodAndCompletesIt(t *testing.T) {
+	nodesPath := writeTempCSV(t, "nodes.csv", "sn,cpu_milli,memory_mib,gpu,model\n"+
+		"openb-node-0000,32000,262144,2,V100M16\n")
+	podsPath := writeTempCSV(t, runTestPodsFile, "name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu_spec,qos,pod_phase,creation_time,deletion_time,scheduled_time\n"+
+		"openb-pod-gpu,1000,1024,1,300,,LS,Running,0,1000,0\n"+
+		"openb-pod-cpu,1000,1024,0,0,,LS,Running,30,1030,30\n")
+	store := &fakeRecordStore{}
+
+	var stderr bytes.Buffer
+	code := run([]string{
+		"--nodes=" + nodesPath,
+		"--pods=" + podsPath,
+		"--seed=1",
+		"--shrink=1.0",
+		"--rho=0.03",
+		"--iterations=1",
+	}, &stderr, store.factory, func() (string, error) { return "fake-reference-commit", nil })
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	if len(store.runs) != 1 {
+		t.Fatalf("run count = %d, want 1", len(store.runs))
+	}
+
+	var completed, gpuAllocated bool
+	for _, tr := range store.runs[0].transitions {
+		if tr["operation"] == "complete" && tr["state"] == "instance_status" && tr["after"] == "completed" {
+			completed = true
+		}
+		if tr["state"] == "allocated_resource" {
+			if after, ok := tr["after"].(map[string]any); ok {
+				for key := range after {
+					if strings.HasPrefix(key, "gpu-") {
+						gpuAllocated = true
+					}
+				}
+			}
+		}
+	}
+	if !completed {
+		t.Errorf("no transition recorded the GPU pod completing (operation=complete, state=instance_status, after=completed): %+v", store.runs[0].transitions)
+	}
+	if !gpuAllocated {
+		t.Errorf("no allocated_resource transition's after map has a \"gpu-\" key: FGD's plugin did not assign the pod a GPU index: %+v", store.runs[0].transitions)
 	}
 }
 
