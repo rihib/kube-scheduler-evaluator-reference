@@ -100,10 +100,7 @@ func requestFromPod(pod *v1.Pod) (Request, error) {
 // not bound yet carries no such annotation, so pending is consulted for it instead
 // (round1 レビューの correctness Must: without this, a Pod's GPU choice would be
 // invisible to a second Pod's Filter/Reserve/Score until the first Pod's asynchronous
-// Bind completes, letting the second Pod double-book the same GPU share). pending may
-// be nil (e.g. in tests that only care about already-annotated Pods), in which case a
-// Pod with no annotation is simply treated as using no GPU, the same as before this
-// table existed.
+// Bind completes, letting the second Pod double-book the same GPU share).
 //
 // Building that view is also what retires a pending entry (pending.keepOnly): a Pod
 // this sees carrying its own annotation, or no longer sees on the node at all, no
@@ -126,7 +123,7 @@ func nodeStateFromNodeInfo(nodeInfo *framework.NodeInfo, pending *pendingGPUAllo
 		if err != nil {
 			return NodeState{}, fmt.Errorf("fgd.nodeStateFromNodeInfo: node %s: %w", node.Name, err)
 		}
-		if indexes == nil && pending != nil {
+		if indexes == nil {
 			stillPending[podInfo.Pod.UID] = struct{}{}
 			if a, ok := pending.get(node.Name, podInfo.Pod.UID); ok {
 				indexes, milli = a.indexes, a.milli
@@ -139,13 +136,11 @@ func nodeStateFromNodeInfo(nodeInfo *framework.NodeInfo, pending *pendingGPUAllo
 			free[idx] -= milli
 		}
 	}
-	if pending != nil {
-		// This view of the node is also the one place where a pending entry can be
-		// seen to have stopped being pending (keepOnly's doc comment): every Pod whose
-		// GPU choice is now readable off its own annotation, and every Pod that is no
-		// longer on this node at all, is absent from stillPending.
-		pending.keepOnly(node.Name, stillPending)
-	}
+	// This view of the node is also the one place where a pending entry can be seen to
+	// have stopped being pending (keepOnly's doc comment): every Pod whose GPU choice is
+	// now readable off its own annotation, and every Pod that is no longer on this node
+	// at all, is absent from stillPending.
+	pending.keepOnly(node.Name, stillPending)
 	return NodeState{MilliCPUFree: cpuFree, GPUFreeMilli: free}, nil
 }
 
