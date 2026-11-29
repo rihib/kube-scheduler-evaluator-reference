@@ -93,9 +93,10 @@ func expectedNodesFromEvents(events []definition.Event) (map[string]expectedNode
 	return nodes, nil
 }
 
-// validate fails when header does not name the same input version as
-// expected, instead of letting a mismatched run quietly produce a
-// fragmentation series for the wrong input.
+// validate fails when the record (its header, then the nodes its lines
+// register) does not name the same input version as expected, instead of
+// letting a mismatched run quietly produce a fragmentation series for the
+// wrong input.
 func (e expectedInput) validate(header recordHeader, lines []transitionLine) error {
 	if header.Input.InputSeed != e.InputSeed {
 		return fmt.Errorf("record's input_seed %q does not match --seed %q", header.Input.InputSeed, e.InputSeed)

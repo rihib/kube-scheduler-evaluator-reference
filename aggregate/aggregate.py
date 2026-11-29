@@ -790,11 +790,11 @@ def compute_experiment_metrics(
     decisions.md's annotation-based GPU-sharing scheme only ever puts it on
     the Pod template's own annotations — so a GPU resource's "blocked" state
     would really be CPU/memory's blocked state relabeled with a GPU's name.
-    Restricting the resources checked here to the ones that actually appear
-    in some pending task's own request (always cpu/memory, never gpu-N) keeps
-    that mislabeling from happening, and also keeps this loop from rescanning
-    every GPU-indexed resource on every node for a check that resource could
-    never fail (see the "結果の限界" this report writes).
+    Restricting the resources checked here to the ones that appear in some
+    task's own request (tracked_resources below: always cpu/memory, never
+    gpu-N) keeps that mislabeling from happening, and also keeps this loop
+    from rescanning every GPU-indexed resource on every node for a check that
+    resource could never fail (see the "結果の限界" this report writes).
     """
     window = submission_period(transitions)
     ordered = sorted(transitions, key=lambda t: (parse_time(t.time), t.seq))
