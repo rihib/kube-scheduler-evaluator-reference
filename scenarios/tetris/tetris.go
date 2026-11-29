@@ -226,12 +226,16 @@ func median(durations []time.Duration) time.Duration {
 }
 
 // chooseGPUIndexes picks which of node's GPUs req would be placed at (units/U06.md's
-// "何枚目に置くか"), the same two-shape rule FGD's GPU-sharing Filter/Reserve use for
-// picking a GPU (scenarios/fgd's ScoreAndGPUIndexes): a request sharing a GPU
-// (GPUCount == 1 and GPUMilli < gpuCapacityMilli) is best-fit — the GPU with the
-// smallest sufficient free share, ties keeping the lowest index tried first; any other
-// request (GPUCount > 1, or GPUMilli == gpuCapacityMilli) takes the GPUCount
-// lowest-indexed fully idle GPUs. ok is false if node cannot supply what req asks for.
+// "何枚目に置くか"). Which of the two branches below applies is decided by the same
+// two-shape split FGD's GPU-sharing Filter/Reserve use (the gpuCapacityMilli
+// threshold), but the shared branch's own pick is not FGD's: scenarios/fgd's
+// ScoreAndGPUIndexes scores candidates by fragmentation against a Distribution, while
+// this follows spec.md's 決まり 5 ("FGD の論文の基準手法" — the paper's baseline, a
+// different thing from FGD's own implementation): best-fit, the GPU with the smallest
+// sufficient free share, ties keeping the lowest index tried first. Any other request
+// (GPUCount > 1, or GPUMilli == gpuCapacityMilli) takes the GPUCount lowest-indexed
+// fully idle GPUs — the one part the two shapes agree on. ok is false if node cannot
+// supply what req asks for.
 func chooseGPUIndexes(node definition.Node, req definition.Request) (indexes []int, ok bool) {
 	if req.GPUCount == 0 {
 		return nil, true
