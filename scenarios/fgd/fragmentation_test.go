@@ -82,6 +82,26 @@ func TestFragmentationAmount_GPUTypeMismatchCountsWholeGPUFree(t *testing.T) {
 	}
 }
 
+// CPU は足りるが、単体で要求を満たす GPU が無いクラス（Q2LackGpu）も、GPU の
+// 空きの合計がそのまま断片化に数えられる。CPU 不足（Q1LackBoth）と混ざると
+// 見分けがつかないので、CPU は十分な状態で確かめる。
+func TestFragmentationAmount_Q2LackGpuCountsWholeGPUFreeWhenCPUIsEnough(t *testing.T) {
+	node := NodeState{
+		MilliCPUFree: 100000,
+		GPUFreeMilli: []int64{200, 300},
+	}
+	dist := Distribution{
+		// CPU は足りる(100000>=1000)が、要求(500)を単体で満たすGPUが無い
+		// (200, 300 のどちらも500未満): Q2LackGpu。
+		{Request: Request{MilliCPU: 1000, MilliGPU: 500, GPUCount: 1}, Weight: 1.0},
+	}
+
+	got := FragmentationAmount(node, dist)
+	if !approxEqualDelta(got, 500, 1e-9) {
+		t.Errorf("FragmentationAmount() = %v, want 500 (whole GPU free counted: no single GPU is big enough, even though CPU is enough)", got)
+	}
+}
+
 // CPU も GPU も不足するクラス（Q1LackBoth）も、GPU の空きの合計がそのまま断片化に
 // 数えられる。複数のクラスは重み付きで積み上がる。
 func TestFragmentationAmount_SumsAcrossMultipleClasses(t *testing.T) {
