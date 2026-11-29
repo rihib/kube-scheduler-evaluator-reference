@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	v1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/kubernetes/pkg/scheduler/framework"
 )
 
@@ -103,6 +104,10 @@ func requestFromPod(pod *v1.Pod) (Request, error) {
 // be nil (e.g. in tests that only care about already-annotated Pods), in which case a
 // Pod with no annotation is simply treated as using no GPU, the same as before this
 // table existed.
+//
+// Building that view is also what retires a pending entry (pending.keepOnly): a Pod
+// this sees carrying its own annotation, or no longer sees on the node at all, no
+// longer needs standing in for.
 func nodeStateFromNodeInfo(nodeInfo *framework.NodeInfo, pending *pendingGPUAllocations) (NodeState, error) {
 	node := nodeInfo.Node()
 	cpuFree := nodeInfo.Allocatable.MilliCPU - nodeInfo.Requested.MilliCPU
@@ -115,12 +120,14 @@ func nodeStateFromNodeInfo(nodeInfo *framework.NodeInfo, pending *pendingGPUAllo
 	for i := range free {
 		free[i] = gpuCapacityMilli
 	}
+	stillPending := make(map[types.UID]struct{})
 	for _, podInfo := range nodeInfo.Pods {
 		indexes, milli, err := gpuAllocationOf(podInfo.Pod)
 		if err != nil {
 			return NodeState{}, fmt.Errorf("fgd.nodeStateFromNodeInfo: node %s: %w", node.Name, err)
 		}
 		if indexes == nil && pending != nil {
+			stillPending[podInfo.Pod.UID] = struct{}{}
 			if a, ok := pending.get(node.Name, podInfo.Pod.UID); ok {
 				indexes, milli = a.indexes, a.milli
 			}
@@ -131,6 +138,13 @@ func nodeStateFromNodeInfo(nodeInfo *framework.NodeInfo, pending *pendingGPUAllo
 			}
 			free[idx] -= milli
 		}
+	}
+	if pending != nil {
+		// This view of the node is also the one place where a pending entry can be
+		// seen to have stopped being pending (keepOnly's doc comment): every Pod whose
+		// GPU choice is now readable off its own annotation, and every Pod that is no
+		// longer on this node at all, is absent from stillPending.
+		pending.keepOnly(node.Name, stillPending)
 	}
 	return NodeState{MilliCPUFree: cpuFree, GPUFreeMilli: free}, nil
 }

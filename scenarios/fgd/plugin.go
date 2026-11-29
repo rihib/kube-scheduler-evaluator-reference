@@ -26,7 +26,6 @@ type gpuSharePlugin struct {
 var _ framework.FilterPlugin = &gpuSharePlugin{}
 var _ framework.ReservePlugin = &gpuSharePlugin{}
 var _ framework.BindPlugin = &gpuSharePlugin{}
-var _ framework.PostBindPlugin = &gpuSharePlugin{}
 
 func (p *gpuSharePlugin) Name() string { return GPUShareName }
 
@@ -128,7 +127,10 @@ func (p *gpuSharePlugin) Reserve(_ context.Context, state *framework.CycleState,
 
 // Unreserve undoes Reserve's pending.set: this Pod's GPU choice is abandoned (a later
 // plugin's Reserve failed, or this Pod is being rescheduled), so it must stop being
-// counted against the node's free GPU share.
+// counted against the node's free GPU share. pending.keepOnly would retire the same
+// entry on its own (the abandoned Pod is forgotten from kube-scheduler's cache, so the
+// next look at that node no longer finds it), but only whenever that next look happens;
+// here the framework says the choice is abandoned, so there is nothing to wait for.
 func (p *gpuSharePlugin) Unreserve(_ context.Context, _ *framework.CycleState, pod *v1.Pod, nodeName string) {
 	p.pending.delete(nodeName, pod.UID)
 }
@@ -161,13 +163,6 @@ func (p *gpuSharePlugin) Bind(ctx context.Context, state *framework.CycleState, 
 		return framework.AsStatus(err)
 	}
 	return nil
-}
-
-// PostBind removes pod's entry from pending: gpuAllocationOf can now read the same
-// choice straight off the Pod's own annotations (just written by Bind, above), so the
-// pending table no longer needs to stand in for it.
-func (p *gpuSharePlugin) PostBind(_ context.Context, _ *framework.CycleState, pod *v1.Pod, nodeName string) {
-	p.pending.delete(nodeName, pod.UID)
 }
 
 // fgdScorePlugin is this port of FGD's score plugin (public FGD implementation's
