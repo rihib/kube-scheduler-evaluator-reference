@@ -222,25 +222,9 @@ func gpuRequestsFromEvents(events []definition.Event) ([]fgd.Request, error) {
 		if !ok {
 			continue
 		}
-		var milliCPU int64
-		for _, c := range rs.Spec.Template.Spec.Containers {
-			milliCPU += c.Resources.Requests.Cpu().MilliValue()
-		}
-		req := fgd.Request{MilliCPU: milliCPU}
-		if milliRaw, ok := rs.Spec.Template.Annotations[fgd.MilliAnnotationKey]; ok {
-			milli, err := strconv.ParseInt(milliRaw, 10, 64)
-			if err != nil {
-				return nil, fmt.Errorf("gpuRequestsFromEvents: pod %s: invalid %s annotation %q: %w", rs.Name, fgd.MilliAnnotationKey, milliRaw, err)
-			}
-			req.MilliGPU = milli
-			req.GPUCount = 1
-			if countRaw, ok := rs.Spec.Template.Annotations[fgd.CountAnnotationKey]; ok {
-				count, err := strconv.Atoi(countRaw)
-				if err != nil {
-					return nil, fmt.Errorf("gpuRequestsFromEvents: pod %s: invalid %s annotation %q: %w", rs.Name, fgd.CountAnnotationKey, countRaw, err)
-				}
-				req.GPUCount = count
-			}
+		req, err := fgd.RequestFromAnnotations(rs.Spec.Template.Spec.Containers, rs.Spec.Template.Annotations)
+		if err != nil {
+			return nil, fmt.Errorf("gpuRequestsFromEvents: pod %s: %w", rs.Name, err)
 		}
 		requests = append(requests, req)
 	}
