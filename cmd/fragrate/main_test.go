@@ -498,6 +498,44 @@ func TestRun_RemovesDeregisteredNodesFromFreeGPU(t *testing.T) {
 	}
 }
 
+// 割り当てのあるノードが登録解除されると、容量も割り当ても一緒に消える
+// (round2レビュー、test Must: 登録解除を使うテストの記録には assign_node が
+// 無く、「割り当てを持つノードの登録解除」が一度も通っていなかった)。
+// 容量だけを消して割り当てを残すと、空きGPUが負(0-500)に振れる。
+const deregisterUsedNodeRecordText = `{"input":{"input_seed":"1","rho":0.5,"trace_version":"pods"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"openb-node-0000","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
+{"time":"2024-01-01T00:00:05.000000000Z","seq":3,"operation":"assign_node","component_id":"instance-1","task_id":"task-1","state":"assigned_node","after":"openb-node-0000"}
+{"time":"2024-01-01T00:00:05.000000000Z","seq":4,"operation":"assign_node","component_id":"openb-node-0000","task_id":"task-1","state":"allocated_resource","state_key":"instance-1","after":{"gpu-0":"500"}}
+{"time":"2024-01-01T00:00:05.000000000Z","seq":5,"operation":"start","component_id":"instance-1","task_id":"task-1","state":"instance_status","before":"pending","after":"running"}
+{"time":"2024-01-01T00:00:10.000000000Z","seq":6,"operation":"deregister_node","component_id":"openb-node-0000","state":"node_information","before":true,"after":null}
+`
+
+func TestRun_RemovesAUsedNodesAllocationWhenItIsDeregistered(t *testing.T) {
+	code, outputPath, stderr := runFragrate(t, fragrateNodesCSV, fragrateOnePodCSV, deregisterUsedNodeRecordText, "0.5")
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	content, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("failed to read %s: %v", outputPath, err)
+	}
+	lines := strings.Split(strings.TrimRight(string(content), "\n"), "\n")
+	if len(lines) != 4 { // header + t=0,5,10
+		t.Fatalf("output has %d line(s), want 4:\n%s", len(lines), content)
+	}
+	// t=5: 500がbindされ、空きは500(断片化は0.5*500=250)。
+	if !strings.HasSuffix(lines[2], ",250,500,0") {
+		t.Errorf("row 2 (t=5) = %q, want it to end with ,250,500,0", lines[2])
+	}
+	// t=10: 割り当てを持ったまま登録解除され、断片化も空きGPUも0になる。
+	// 割り当てだけが残れば空きが-500になり、容量だけが残れば500のままになる。
+	if !strings.HasSuffix(lines[3], ",0,0,0") {
+		t.Errorf("row 3 (t=10, after deregister) = %q, want it to end with ,0,0,0", lines[3])
+	}
+}
+
 // 配置される前にdeleteされたPod(startを経ない)は、それ以降
 // pendingInstancesに残らず、待機中のGPU要求にも入らない。
 const deleteBeforeStartRecordText = `{"input":{"input_seed":"1","rho":0.3,"trace_version":"pods"}}
