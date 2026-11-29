@@ -61,14 +61,21 @@ func run(args []string, stderr io.Writer) int {
 		return 1
 	}
 
+	expectedNodes, err := expectedNodesFromEvents(events)
+	if err != nil {
+		fmt.Fprintf(stderr, "fragrate: %v\n", err)
+		return 1
+	}
+
 	// traceVersion is derived from --pods the same way cmd/run derives it for
 	// the record's own header (cmd/run/main.go), so the two sides compare
 	// the same string.
 	traceVersion := strings.TrimSuffix(filepath.Base(fs.podsPath), ".csv")
-	expected := expectedHeader{
+	expected := expectedInput{
 		InputSeed:    strconv.FormatInt(fs.seed, 10),
 		Rho:          fs.rho,
 		TraceVersion: traceVersion,
+		Nodes:        expectedNodes,
 	}
 
 	rows, err := buildFragmentationSeries(string(recordText), requests, expected)

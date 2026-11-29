@@ -38,11 +38,15 @@ func recordHeaderLine(rho string) string {
 // milliそのもの)にそろえている。1000=1枚分、500=半分（round1レビュー、
 // correctnessのMust: Kubernetesの数量記法("500m"等)で書くと、本番の記録とは
 // 違う書き方になり、q.MilliValue()での1000倍の取り違えがテストで検知できない）。
+// ノードの名前と容量は、fragrateNodesCSV から --shrink=1.0 で組み立てた入力の
+// 版そのものにそろえている（round2レビュー、correctness Must: fragrate は
+// 記録が登録する GPU ノードを --nodes と照合するので、テストの記録も本番と
+// 同じく入力の版のノードを登録する）。cpu の "1" は 1000 milli。
 const recordText = `{"input":{"input_seed":"1","rho":0.5,"trace_version":"pods"}}
-{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"node-1","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"openb-node-0000","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
 {"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
-{"time":"2024-01-01T00:00:10.000000000Z","seq":3,"operation":"assign_node","component_id":"instance-1","task_id":"task-1","state":"assigned_node","after":"node-1"}
-{"time":"2024-01-01T00:00:10.000000000Z","seq":4,"operation":"assign_node","component_id":"node-1","task_id":"task-1","state":"allocated_resource","state_key":"instance-1","after":{"cpu":"0","gpu-0":"500"}}
+{"time":"2024-01-01T00:00:10.000000000Z","seq":3,"operation":"assign_node","component_id":"instance-1","task_id":"task-1","state":"assigned_node","after":"openb-node-0000"}
+{"time":"2024-01-01T00:00:10.000000000Z","seq":4,"operation":"assign_node","component_id":"openb-node-0000","task_id":"task-1","state":"allocated_resource","state_key":"instance-1","after":{"cpu":"0","gpu-0":"500"}}
 {"time":"2024-01-01T00:00:10.000000000Z","seq":5,"operation":"start","component_id":"instance-1","task_id":"task-1","state":"instance_status","before":"pending","after":"running"}
 `
 
@@ -175,13 +179,13 @@ func TestRun_FailsWhenNodesCSVGivesANodeADifferentGPUCountThanTheRecord(t *testi
 // Podが完了してreleaseされると、GPUの空きが元に戻る（割り当てを戻し忘れる
 // バグがあれば、t=15でも空きが500のままになる）。
 const releaseRecordText = `{"input":{"input_seed":"1","rho":0.5,"trace_version":"pods"}}
-{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"node-1","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"openb-node-0000","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
 {"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
-{"time":"2024-01-01T00:00:05.000000000Z","seq":3,"operation":"assign_node","component_id":"instance-1","task_id":"task-1","state":"assigned_node","after":"node-1"}
-{"time":"2024-01-01T00:00:05.000000000Z","seq":4,"operation":"assign_node","component_id":"node-1","task_id":"task-1","state":"allocated_resource","state_key":"instance-1","after":{"gpu-0":"500"}}
+{"time":"2024-01-01T00:00:05.000000000Z","seq":3,"operation":"assign_node","component_id":"instance-1","task_id":"task-1","state":"assigned_node","after":"openb-node-0000"}
+{"time":"2024-01-01T00:00:05.000000000Z","seq":4,"operation":"assign_node","component_id":"openb-node-0000","task_id":"task-1","state":"allocated_resource","state_key":"instance-1","after":{"gpu-0":"500"}}
 {"time":"2024-01-01T00:00:05.000000000Z","seq":5,"operation":"start","component_id":"instance-1","task_id":"task-1","state":"instance_status","before":"pending","after":"running"}
 {"time":"2024-01-01T00:00:15.000000000Z","seq":6,"operation":"complete","component_id":"instance-1","task_id":"task-1","state":"instance_status","before":"running","after":"completed"}
-{"time":"2024-01-01T00:00:15.000000000Z","seq":7,"operation":"release","component_id":"node-1","task_id":"task-1","state":"allocated_resource","state_key":"instance-1","before":{"gpu-0":"500"},"after":null}
+{"time":"2024-01-01T00:00:15.000000000Z","seq":7,"operation":"release","component_id":"openb-node-0000","task_id":"task-1","state":"allocated_resource","state_key":"instance-1","before":{"gpu-0":"500"},"after":null}
 `
 
 func TestRun_TracksReleaseFreeingGPU(t *testing.T) {
@@ -214,11 +218,12 @@ func TestRun_TracksReleaseFreeingGPU(t *testing.T) {
 }
 
 // GPUの無いノード(resource_capacityにgpu-*キーが無い)は、断片化・空きGPUの
-// 計算から除かれる。node-2のcpu容量(5コア=5000m)がgpu_free_milliに混ざって
-// いないことまで確かめる。
+// 計算から除かれる。no-gpu-nodeのcpu容量(5コア=5000m)がgpu_free_milliに
+// 混ざっていないことまで確かめる。--nodes との照合はGPUノードだけを見るので
+// (validateNodes)、入力の版に無いGPUの無いノードが記録にあっても失敗しない。
 const noGPUNodeRecordText = `{"input":{"input_seed":"1","rho":0.5,"trace_version":"pods"}}
-{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"node-1","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
-{"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"register_node","component_id":"node-2","state":"resource_capacity","after":{"cpu":"5"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"openb-node-0000","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"register_node","component_id":"no-gpu-node","state":"resource_capacity","after":{"cpu":"5"}}
 {"time":"2024-01-01T00:00:00.000000000Z","seq":3,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
 {"time":"2024-01-01T00:00:10.000000000Z","seq":4,"operation":"create_task","component_id":"instance-2","task_id":"task-2","state":"instance_status","after":"pending"}
 `
@@ -237,11 +242,12 @@ func TestRun_SkipsNodeWithoutAnyGPUResource(t *testing.T) {
 	if len(lines) != 3 { // header + t=0,10
 		t.Fatalf("output has %d line(s), want 3:\n%s", len(lines), content)
 	}
-	// node-2のcpu=5(5000m)はgpu_free_milliに混ざらないので、node-1だけの
-	// gpu-0(1000)が両方の時点で続く。frag=500はfragrateOnePodCSVの分布
-	// (半分のGPU共有クラスとCPUだけのクラス、重み0.5ずつ)と同じ計算。
+	// no-gpu-nodeのcpu=5(5000m)はgpu_free_milliに混ざらないので、
+	// openb-node-0000だけのgpu-0(1000)が両方の時点で続く。frag=500は
+	// fragrateOnePodCSVの分布(半分のGPU共有クラスとCPUだけのクラス、
+	// 重み0.5ずつ)と同じ計算。
 	if !strings.HasSuffix(lines[1], ",500,1000,500") {
-		t.Errorf("row 1 (t=0) = %q, want it to end with ,500,1000,500 (node-2's cpu must not leak into gpu_free_milli)", lines[1])
+		t.Errorf("row 1 (t=0) = %q, want it to end with ,500,1000,500 (the non-GPU node's cpu must not leak into gpu_free_milli)", lines[1])
 	}
 	if !strings.HasSuffix(lines[2], ",500,1000,500") {
 		t.Errorf("row 2 (t=10) = %q, want it to end with ,500,1000,500", lines[2])
@@ -258,11 +264,11 @@ const multiPodOrderingPodsCSV = "name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu
 	"openb-pod-0001,0,1,1,700,,LS,Running,10,20,10\n"
 
 const multiPodOrderingRecordText = `{"input":{"input_seed":"1","rho":0.3,"trace_version":"pods"}}
-{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"node-1","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"openb-node-0000","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
 {"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
 {"time":"2024-01-01T00:00:10.000000000Z","seq":3,"operation":"create_task","component_id":"instance-2","task_id":"task-2","state":"instance_status","after":"pending"}
-{"time":"2024-01-01T00:00:10.000000000Z","seq":4,"operation":"assign_node","component_id":"instance-1","task_id":"task-1","state":"assigned_node","after":"node-1"}
-{"time":"2024-01-01T00:00:10.000000000Z","seq":5,"operation":"assign_node","component_id":"node-1","task_id":"task-1","state":"allocated_resource","state_key":"instance-1","after":{"gpu-0":"300"}}
+{"time":"2024-01-01T00:00:10.000000000Z","seq":4,"operation":"assign_node","component_id":"instance-1","task_id":"task-1","state":"assigned_node","after":"openb-node-0000"}
+{"time":"2024-01-01T00:00:10.000000000Z","seq":5,"operation":"assign_node","component_id":"openb-node-0000","task_id":"task-1","state":"allocated_resource","state_key":"instance-1","after":{"gpu-0":"300"}}
 {"time":"2024-01-01T00:00:10.000000000Z","seq":6,"operation":"start","component_id":"instance-1","task_id":"task-1","state":"instance_status","before":"pending","after":"running"}
 `
 
@@ -313,9 +319,10 @@ func TestRun_FailsWhenRecordHasAMalformedLine(t *testing.T) {
 // buildFragmentationSeries がエラーを返す(対応付けの前提が崩れた経路。
 // handoffの「置いた仮定」が崩れたときの経路でもある)。
 const tooManyCreateTasksRecordText = `{"input":{"input_seed":"1","rho":0.5,"trace_version":"pods"}}
-{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
-{"time":"2024-01-01T00:00:10.000000000Z","seq":2,"operation":"create_task","component_id":"instance-2","task_id":"task-2","state":"instance_status","after":"pending"}
-{"time":"2024-01-01T00:00:20.000000000Z","seq":3,"operation":"create_task","component_id":"instance-3","task_id":"task-3","state":"instance_status","after":"pending"}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"openb-node-0000","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
+{"time":"2024-01-01T00:00:10.000000000Z","seq":3,"operation":"create_task","component_id":"instance-2","task_id":"task-2","state":"instance_status","after":"pending"}
+{"time":"2024-01-01T00:00:20.000000000Z","seq":4,"operation":"create_task","component_id":"instance-3","task_id":"task-3","state":"instance_status","after":"pending"}
 `
 
 func TestRun_FailsWhenRecordHasMoreCreateTasksThanRequests(t *testing.T) {
@@ -326,22 +333,30 @@ func TestRun_FailsWhenRecordHasMoreCreateTasksThanRequests(t *testing.T) {
 	if code == 0 {
 		t.Fatalf("exit code = 0, want nonzero")
 	}
-	if stderr == "" {
-		t.Errorf("stderr is empty, want an error message")
+	// ノードや入力の版の照合で落ちたのではなく、対応付けの前提が崩れたことで
+	// 落ちたことを確かめる。
+	if !strings.Contains(stderr, "requests") {
+		t.Errorf("stderr = %q, want it to say the record has more create_task transitions than requests", stderr)
 	}
 }
 
 // 2台以上のGPUノードがあるとき、断片化の量と空きGPUはノードをまたいで合計
 // される(上書きや二重計算になっていない)。
-const twoGPUNodesRecordText = `{"input":{"input_seed":"1","rho":0.5,"trace_version":"pods"}}
-{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"node-1","state":"resource_capacity","after":{"gpu-0":"1000"}}
-{"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"register_node","component_id":"node-2","state":"resource_capacity","after":{"gpu-0":"1000"}}
+// GPUノードが2台ある入力の版。2台分の容量があるとρの上限が0.25まで下がるので、
+// この記録と--rhoは0.2でそろえる。
+const fragrateTwoNodesCSV = "sn,cpu_milli,memory_mib,gpu,model\n" +
+	"openb-node-0000,1000,1048576,1,V100M16\n" +
+	"openb-node-0001,1000,1048576,1,V100M16\n"
+
+const twoGPUNodesRecordText = `{"input":{"input_seed":"1","rho":0.2,"trace_version":"pods"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"openb-node-0000","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"register_node","component_id":"openb-node-0001","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
 {"time":"2024-01-01T00:00:00.000000000Z","seq":3,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
 {"time":"2024-01-01T00:00:00.000000000Z","seq":4,"operation":"create_task","component_id":"instance-2","task_id":"task-2","state":"instance_status","after":"pending"}
 `
 
 func TestRun_SumsFragmentationAndFreeGPUAcrossMultipleGPUNodes(t *testing.T) {
-	code, outputPath, stderr := runFragrate(t, fragrateNodesCSV, fragrateOnePodCSV, twoGPUNodesRecordText, "0.5")
+	code, outputPath, stderr := runFragrate(t, fragrateTwoNodesCSV, fragrateOnePodCSV, twoGPUNodesRecordText, "0.2")
 
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
@@ -365,9 +380,9 @@ func TestRun_SumsFragmentationAndFreeGPUAcrossMultipleGPUNodes(t *testing.T) {
 // ノードが登録解除(deregister_node)されると、それ以降の時点ではそのノードの
 // 容量がgpu_free_milliに残らない。
 const deregisterNodeRecordText = `{"input":{"input_seed":"1","rho":0.5,"trace_version":"pods"}}
-{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"node-1","state":"resource_capacity","after":{"gpu-0":"1000"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"openb-node-0000","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
 {"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
-{"time":"2024-01-01T00:00:05.000000000Z","seq":3,"operation":"deregister_node","component_id":"node-1","state":"node_information","before":true,"after":null}
+{"time":"2024-01-01T00:00:05.000000000Z","seq":3,"operation":"deregister_node","component_id":"openb-node-0000","state":"node_information","before":true,"after":null}
 {"time":"2024-01-01T00:00:05.000000000Z","seq":4,"operation":"create_task","component_id":"instance-2","task_id":"task-2","state":"instance_status","after":"pending"}
 `
 
@@ -399,9 +414,10 @@ func TestRun_RemovesDeregisteredNodesFromFreeGPU(t *testing.T) {
 // 配置される前にdeleteされたPod(startを経ない)は、それ以降
 // pendingInstancesに残らず、待機中のGPU要求にも入らない。
 const deleteBeforeStartRecordText = `{"input":{"input_seed":"1","rho":0.3,"trace_version":"pods"}}
-{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
-{"time":"2024-01-01T00:00:10.000000000Z","seq":2,"operation":"create_task","component_id":"instance-2","task_id":"task-2","state":"instance_status","after":"pending"}
-{"time":"2024-01-01T00:00:15.000000000Z","seq":3,"operation":"delete","component_id":"instance-1","task_id":"task-1","state":"instance_status","before":"pending","after":"deleted"}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"openb-node-0000","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
+{"time":"2024-01-01T00:00:10.000000000Z","seq":3,"operation":"create_task","component_id":"instance-2","task_id":"task-2","state":"instance_status","after":"pending"}
+{"time":"2024-01-01T00:00:15.000000000Z","seq":4,"operation":"delete","component_id":"instance-1","task_id":"task-1","state":"instance_status","before":"pending","after":"deleted"}
 `
 
 func TestRun_RemovesDeletedPendingInstanceFromPendingGPURequest(t *testing.T) {
@@ -438,10 +454,11 @@ func TestRun_RemovesDeletedPendingInstanceFromPendingGPURequest(t *testing.T) {
 // 系統的に過小になる)。recreateされたinstanceも、新しいrequestを消費せず
 // (同じtaskのまま)待機中のGPU要求に数えられることを確かめる。
 const recreateRecordText = `{"input":{"input_seed":"1","rho":0.5,"trace_version":"pods"}}
-{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
-{"time":"2024-01-01T00:00:05.000000000Z","seq":2,"operation":"delete","component_id":"instance-1","task_id":"task-1","state":"instance_status","before":"pending","after":"deleted"}
-{"time":"2024-01-01T00:00:05.000000000Z","seq":3,"operation":"recreate","component_id":"instance-1b","task_id":"task-1","state":"instance_status","after":"pending"}
-{"time":"2024-01-01T00:00:10.000000000Z","seq":4,"operation":"create_task","component_id":"instance-2","task_id":"task-2","state":"instance_status","after":"pending"}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"openb-node-0000","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
+{"time":"2024-01-01T00:00:05.000000000Z","seq":3,"operation":"delete","component_id":"instance-1","task_id":"task-1","state":"instance_status","before":"pending","after":"deleted"}
+{"time":"2024-01-01T00:00:05.000000000Z","seq":4,"operation":"recreate","component_id":"instance-1b","task_id":"task-1","state":"instance_status","after":"pending"}
+{"time":"2024-01-01T00:00:10.000000000Z","seq":5,"operation":"create_task","component_id":"instance-2","task_id":"task-2","state":"instance_status","after":"pending"}
 `
 
 func TestRun_CountsARecreatedInstanceAsPendingWithoutConsumingANewRequest(t *testing.T) {
