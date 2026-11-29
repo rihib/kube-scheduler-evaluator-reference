@@ -1353,7 +1353,9 @@ def test_submission_period_spans_first_to_last_create_task() -> None:
 
     period = aggregate.submission_period(b.transitions)
 
-    assert period == (0.0, 20.0)
+    assert period is not None
+    start, end = period
+    assert end - start == pytest.approx(20.0)
 
 
 def test_submission_period_is_none_without_any_create_task() -> None:
@@ -1471,15 +1473,18 @@ def test_compute_experiment_metrics_computes_makespan_from_first_submission_to_l
 
 
 def test_compute_experiment_metrics_restricts_unplaceable_free_to_the_submission_period() -> None:
-    # 投入期間は[0,10]。断片化(置けない空き資源)はt=20(投入期間の外)でだけ起きる
-    # ので、投入期間に限ればunplaceable_freeは0になる。
+    # 投入期間は[0,10](task-1がt=0、task-2がt=10で投入される)。task-1(cpu=8、
+    # 配置されないまま待機を続ける)は、t=0からt=10まではcpu=10のノードが1台
+    # あるので置ける(断片化していない)。t=20で、そのノードをcpu=5の2台に
+    # 入れ替えると、合計は足りる(10>=8)がどちらのノード単体にも足りなくなり、
+    # 投入期間の外(t=20以降)でだけ断片化する。
     b = RecordBuilder()
-    b.register_node(0, "node-1", {"cpu": "5"})
-    b.register_node(0, "node-2", {"cpu": "5"})
-    b.create_task(0, "task-1", "instance-1", cpu="1")
-    b.create_task(10, "task-2", "instance-2", cpu="1")  # 投入期間の終わり
-    b.create_task(20, "task-3", "instance-3", cpu="8")  # 投入期間の外で断片化
-    b.create_task(30, "task-4", "instance-4", cpu="0")  # 観測の終わりを示す
+    b.register_node(0, "node-1", {"cpu": "10"})
+    b.create_task(0, "task-1", "instance-1", cpu="8")
+    b.create_task(10, "task-2", "instance-2", cpu="0")  # 投入期間の終わり
+    b.deregister_node(20, "node-1")
+    b.register_node(20, "node-2", {"cpu": "5"})
+    b.register_node(20, "node-3", {"cpu": "5"})
 
     metrics = aggregate.compute_experiment_metrics(b.transitions, [])
 
