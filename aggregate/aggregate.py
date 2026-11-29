@@ -989,6 +989,11 @@ def _render_limitations() -> list[str]:
             "- 縮めたクラスタ（openbの約1/20、ノードの形ごとの割合を保って縮めたもの）の上で動かしている。"
             "元の1213台のクラスタでの結果とは異なりうる。"
         ),
+        (
+            "- 「置けない空き資源の量」はcpu・memoryについてだけ求めている。待機中のPodのGPUの要求"
+            "（gpu-milli/gpu-count）は、評価器の記録のtask_immutable.resource_requestには乗らない"
+            "（Pod templateのannotationにしか無いため）ので、GPUについての置けない空き資源は求めていない。"
+        ),
         "",
     ]
 

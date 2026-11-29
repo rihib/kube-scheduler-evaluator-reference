@@ -929,6 +929,8 @@ def test_render_experiment_report_includes_limitations_section() -> None:
     limitations = report.split("## 結果の限界")[1]
     assert "Tetris" in limitations
     assert "縮めた" in limitations
+    # unplaceable_freeがGPUを求めていないことの明記(round1レビュー、correctness Must)。
+    assert "GPU" in limitations
 
 
 class FakeExperimentWriter:
