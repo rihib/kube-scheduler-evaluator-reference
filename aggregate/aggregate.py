@@ -89,9 +89,31 @@ def _parsed_resources(raw: dict[str, str] | None) -> dict[str, float]:
     return {k: parse_quantity(v) for k, v in (raw or {}).items()}
 
 
+_GPU_RESOURCE_KEY_RE = re.compile(r"^gpu-\d+$")
+
+
+def _gpu_sum(resources: dict[str, float]) -> float:
+    """Sums only resources' GPU-indexed entries (keys matching
+    _GPU_RESOURCE_KEY_RE, e.g. "gpu-0"), for incrementally maintaining
+    _World's running GPU totals."""
+    return sum(v for r, v in resources.items() if _GPU_RESOURCE_KEY_RE.match(r))
+
+
 class _World:
     """Mutable reconstruction of the cluster's state as of one point in virtual
-    time, built by replaying a run's transitions in order."""
+    time, built by replaying a run's transitions in order.
+
+    GPU totals, the used-node count, and the set of currently-pending
+    instances are maintained incrementally here (updated by the handler that
+    changes them) rather than recomputed by scanning every node or every
+    instance ever created each time a caller asks (round1 review,
+    correctness/performance Must): at openb's scale (U08) a full scan of
+    `instance_status` — which only ever grows, to the trace's total Pod count,
+    and never shrinks — on every one of ~15,000+ time points made
+    compute_experiment_metrics' replay loop O(time points x Pods), too slow
+    to finish; the same loop also rescanned every node's resources from
+    scratch each time point.
+    """
 
     def __init__(self) -> None:
         self.node_capacity: dict[str, dict[str, float]] = {}
@@ -102,6 +124,21 @@ class _World:
         self.instance_allocation: dict[str, tuple[str, dict[str, float]]] = {}
         self.task_request: dict[str, dict[str, float]] = {}
         self.pending_since: dict[str, float] = {}
+        # pending_instances is the live set _apply_create_task_or_recreate/
+        # _apply_start/_apply_complete/_apply_delete keep up to date, instead
+        # of pending_task_requests() filtering instance_status from scratch.
+        self.pending_instances: set[str] = set()
+        self._gpu_capacity_total = 0.0
+        self._gpu_allocated_total = 0.0
+        # _node_instance_count is exact integer bookkeeping (round1 review,
+        # correctness Must): _used_node_count used to sum node_allocated's
+        # float amounts and test for > 0, but release's float subtraction
+        # (aggregate.py's own add/subtract of parsed quantities) leaves a
+        # nonzero residue on about a quarter of openb's Pods (whose cpu_milli
+        # is not a multiple of a power of two), which this bookkeeping is
+        # immune to because it counts *instances*, not resource amounts.
+        self._node_instance_count: dict[str, int] = {}
+        self._used_node_count = 0
 
     def apply(self, tr: Transition, time_val: float, on_wait=None) -> None:
         # Dispatches on operation name (round1 review, maintainability IMO: the
@@ -113,13 +150,25 @@ class _World:
             handler(self, tr, time_val, on_wait)
 
     def _apply_register_node(self, tr: Transition, time_val: float, on_wait) -> None:
-        if tr.state == StateResourceCapacity:
-            self.node_capacity[tr.component_id] = _parsed_resources(tr.after)
-            self.node_allocated.setdefault(tr.component_id, {})
+        if tr.state != StateResourceCapacity:
+            return
+        old = self.node_capacity.get(tr.component_id)
+        if old is not None:
+            self._gpu_capacity_total -= _gpu_sum(old)
+        new = _parsed_resources(tr.after)
+        self.node_capacity[tr.component_id] = new
+        self._gpu_capacity_total += _gpu_sum(new)
+        self.node_allocated.setdefault(tr.component_id, {})
 
     def _apply_deregister_node(self, tr: Transition, time_val: float, on_wait) -> None:
-        self.node_capacity.pop(tr.component_id, None)
-        self.node_allocated.pop(tr.component_id, None)
+        old_capacity = self.node_capacity.pop(tr.component_id, None)
+        if old_capacity is not None:
+            self._gpu_capacity_total -= _gpu_sum(old_capacity)
+        old_allocated = self.node_allocated.pop(tr.component_id, None)
+        if old_allocated is not None:
+            self._gpu_allocated_total -= _gpu_sum(old_allocated)
+        if self._node_instance_count.pop(tr.component_id, 0) > 0:
+            self._used_node_count -= 1
 
     def _apply_create_task_or_recreate(self, tr: Transition, time_val: float, on_wait) -> None:
         if tr.state != StateInstanceStatus:
@@ -127,6 +176,7 @@ class _World:
         self.instance_status[tr.component_id] = "pending"
         self.instance_task[tr.component_id] = tr.task_id
         self.pending_since[tr.component_id] = time_val
+        self.pending_instances.add(tr.component_id)
         if tr.task_immutable:
             self.task_request[tr.task_id] = _parsed_resources(tr.task_immutable.get("resource_request"))
 
@@ -140,20 +190,28 @@ class _World:
             for r, v in alloc.items():
                 allocated[r] = allocated.get(r, 0.0) + v
             self.instance_allocation[instance_id] = (node_id, alloc)
+            self._gpu_allocated_total += _gpu_sum(alloc)
+            count = self._node_instance_count.get(node_id, 0) + 1
+            self._node_instance_count[node_id] = count
+            if count == 1:
+                self._used_node_count += 1
 
     def _apply_start(self, tr: Transition, time_val: float, on_wait) -> None:
         instance_id = tr.component_id
         self.instance_status[instance_id] = "running"
+        self.pending_instances.discard(instance_id)
         start = self.pending_since.pop(instance_id, None)
         if start is not None and on_wait is not None:
             on_wait(time_val - start)
 
     def _apply_complete(self, tr: Transition, time_val: float, on_wait) -> None:
         self.instance_status[tr.component_id] = "completed"
+        self.pending_instances.discard(tr.component_id)
 
     def _apply_delete(self, tr: Transition, time_val: float, on_wait) -> None:
         if tr.state == StateInstanceStatus:
             self.instance_status[tr.component_id] = "deleted"
+            self.pending_instances.discard(tr.component_id)
         elif tr.state == StateAssignedNode:
             self.instance_node[tr.component_id] = None
 
@@ -165,6 +223,11 @@ class _World:
             allocated = self.node_allocated.setdefault(node_id, {})
             for r, v in alloc.items():
                 allocated[r] = allocated.get(r, 0.0) - v
+            self._gpu_allocated_total -= _gpu_sum(alloc)
+            count = self._node_instance_count.get(node_id, 0) - 1
+            self._node_instance_count[node_id] = count
+            if count == 0:
+                self._used_node_count -= 1
 
     _HANDLERS: ClassVar = {
         OpRegisterNode: _apply_register_node,
@@ -177,6 +240,17 @@ class _World:
         OpDelete: _apply_delete,
         OpRelease: _apply_release,
     }
+
+    def gpu_totals(self) -> tuple[float, float]:
+        """The cluster's total GPU capacity and allocated amount, maintained
+        incrementally (O(1)) rather than rescanned from every node, for
+        割り当てられないGPUの割合."""
+        return self._gpu_capacity_total, self._gpu_allocated_total
+
+    def used_node_count(self) -> int:
+        """使われたノードの数: ノードのうち、割り当てのあるPodが1つ以上あるもの
+        (decisions.md「集計と報告」), maintained incrementally (O(1))."""
+        return self._used_node_count
 
     def resource_names(self) -> set[str]:
         names: set[str] = set()
@@ -197,10 +271,16 @@ class _World:
         }
 
     def pending_task_requests(self) -> list[dict[str, float]]:
+        """Every currently-pending instance's task request, read off the live
+        pending_instances set (round1 review, performance Must) instead of
+        filtering instance_status — which keeps every instance this run has
+        ever created, so a from-scratch filter costs O(every instance ever
+        created) each time this is called, not O(instances pending right
+        now)."""
         return [
             self.task_request.get(task_id, {})
-            for instance_id, status in self.instance_status.items()
-            if status == "pending" and (task_id := self.instance_task.get(instance_id)) is not None
+            for instance_id in self.pending_instances
+            if (task_id := self.instance_task.get(instance_id)) is not None
         ]
 
 
@@ -220,9 +300,14 @@ def _resource_free_aggregates(world: _World, resources: set[str]) -> tuple[dict[
     return free_sum, free_max
 
 
-def _is_fragmentation_blocked(world: _World, free_sum: dict[str, float], free_max: dict[str, float]) -> bool:
+def _is_fragmentation_blocked(pending_requests: Sequence[dict[str, float]], free_sum: dict[str, float], free_max: dict[str, float]) -> bool:
     """True if some pending task's request fits the cluster's aggregate free
     resources but fits no single node (experiment.md 3.4's 置けない空き資源の量).
+
+    Takes the caller's own pending_requests (world.pending_task_requests())
+    rather than world itself, so a caller that already computed it once this
+    time point (e.g. to derive which resources even need checking) does not
+    pay for a second pass over the live pending set.
 
     Checks each required resource's own max independently rather than scanning
     every node to find one that satisfies all of a task's resources at once
@@ -233,7 +318,7 @@ def _is_fragmentation_blocked(world: _World, free_sum: dict[str, float], free_ma
     resource whose own max is too small rules out every node on that resource
     alone.
     """
-    for request in world.pending_task_requests():
+    for request in pending_requests:
         if not any(amount > 0 for amount in request.values()):
             continue
         fits_aggregate = all(amount <= 0 or free_sum.get(r, 0.0) >= amount for r, amount in request.items())
@@ -424,6 +509,19 @@ def run(
             except OSError as e:
                 print(f"error: failed to read fragmentation series for {profile} from {path}: {e}", file=sys.stderr)
                 return 1
+            except (KeyError, ValueError) as e:
+                # A malformed CSV (a missing column, a value that is not a number):
+                # the same "name the file" treatment parse_record's own except gets
+                # above (round1 review, nits), instead of a bare traceback that does
+                # not say which fragmentation file was bad.
+                print(f"error: failed to parse fragmentation series for {profile} from {path}: {e}", file=sys.stderr)
+                return 1
+    else:
+        # Without --fragmentation-dir, fragmentation_rate and
+        # pending_gpu_request_milli are silently n/a in the report (round1
+        # review, nits): warn the same way a skipped record does, so a
+        # forgotten flag does not look like a clean run.
+        print("warning: --fragmentation-dir not given; fragmentation_rate and pending_gpu_request_milli will be n/a", file=sys.stderr)
 
     fgd_metrics = compute_experiment_metrics(fgd_records[0].transitions, fragmentation_by_profile[FGD_PROFILE])
     tetris_metrics = compute_experiment_metrics(tetris_records[0].transitions, fragmentation_by_profile[TETRIS_PROFILE])
@@ -578,8 +676,6 @@ def parse_time(value: str) -> float:
 # --- U07's experiment report: both papers' metrics, under their own definitions
 # (decisions.md "集計と報告", spec.md decisions 11/12) ---
 
-_GPU_RESOURCE_KEY_RE = re.compile(r"^gpu-\d+$")
-
 
 @dataclass(frozen=True)
 class FragmentationRow:
@@ -643,26 +739,6 @@ def _time_weighted_average(samples: Sequence[tuple[float, float]], window: tuple
     return total / (end - start)
 
 
-def _gpu_totals(world: _World) -> tuple[float, float]:
-    """The cluster's total GPU capacity and allocated amount, summed across
-    every node's per-GPU resources (keys matching _GPU_RESOURCE_KEY_RE, e.g.
-    "gpu-0"), for 割り当てられないGPUの割合."""
-    capacity = allocated = 0.0
-    for node_id, cap in world.node_capacity.items():
-        alloc = world.node_allocated.get(node_id, {})
-        for r, v in cap.items():
-            if _GPU_RESOURCE_KEY_RE.match(r):
-                capacity += v
-                allocated += alloc.get(r, 0.0)
-    return capacity, allocated
-
-
-def _used_node_count(world: _World) -> int:
-    """使われたノードの数: ノードのうち、割り当てのあるPodが1つ以上あるもの
-    (decisions.md「集計と報告」)。"""
-    return sum(1 for alloc in world.node_allocated.values() if any(v > 0 for v in alloc.values()))
-
-
 @dataclass(frozen=True)
 class ExperimentMetrics:
     """One run's metrics for U07's report (spec.md decision 12): FGD's paper
@@ -700,9 +776,22 @@ def compute_experiment_metrics(
     the load metrics must be too); JCT and makespan need the full run (they
     are only defined once every Pod has completed); wait_time_mean is a plain
     mean over every instance that was actually placed (an instance never
-    placed has no 最初の配置の時刻 to subtract from, so it is excluded, not
-    censored the way compute_metrics' nonzero_wait_fraction treats it — that
-    is a different metric, a fraction, not a mean of actual wait durations).
+    placed has no 最初の配置の時刻 to subtract from, so it is excluded — not
+    right-censored at the observation window's end the way a nonzero-wait
+    *fraction* metric would be; that would mix in a partial, in-progress wait
+    and distort this metric's actual-duration average).
+
+    unplaceable_free never gets a GPU entry (round1 review, correctness
+    Must): a pending task's own request (task_immutable.resource_request,
+    read off a Pod's container resources) never carries a GPU share at all —
+    decisions.md's annotation-based GPU-sharing scheme only ever puts it on
+    the Pod template's own annotations — so a GPU resource's "blocked" state
+    would really be CPU/memory's blocked state relabeled with a GPU's name.
+    Restricting the resources checked here to the ones that actually appear
+    in some pending task's own request (always cpu/memory, never gpu-N) keeps
+    that mislabeling from happening, and also keeps this loop from rescanning
+    every GPU-indexed resource on every node for a check that resource could
+    never fail (see the "結果の限界" this report writes).
     """
     window = submission_period(transitions)
     ordered = sorted(transitions, key=lambda t: (parse_time(t.time), t.seq))
@@ -731,14 +820,21 @@ def compute_experiment_metrics(
             world.apply(tr, t_val, on_wait=on_wait)
             j += 1
 
-        capacity, allocated = _gpu_totals(world)
+        capacity, allocated = world.gpu_totals()
         if capacity > 0:
             gpu_fraction_samples.append((t_val, 1.0 - allocated / capacity))
-        used_node_samples.append((t_val, float(_used_node_count(world))))
+        used_node_samples.append((t_val, float(world.used_node_count())))
 
-        resources = world.resource_names()
+        # Only the resources some pending task actually requests (always
+        # cpu/memory, never a gpu-N key — see this function's own docstring)
+        # are checked for "blocked": both correctness (a GPU resource must
+        # never appear in unplaceable_free) and performance (this is a much
+        # smaller set than world.resource_names(), which includes every
+        # GPU-indexed capacity entry every node carries).
+        pending_requests = world.pending_task_requests()
+        resources = {r for request in pending_requests for r in request}
         free_sum, free_max = _resource_free_aggregates(world, resources)
-        blocked = _is_fragmentation_blocked(world, free_sum, free_max)
+        blocked = _is_fragmentation_blocked(pending_requests, free_sum, free_max)
         for r in resources:
             unplaceable_samples.setdefault(r, []).append((t_val, free_sum[r] if blocked else 0.0))
 
@@ -821,6 +917,31 @@ def _render_metrics_table(fgd: ExperimentMetrics, tetris: ExperimentMetrics, *, 
     return lines
 
 
+def _diff_direction(diff: DiffResult) -> str:
+    """FGDの方が小さい/Tetrisの方が小さい/差が無いを、diffの値から決める。
+
+    diff.raw（版が1つのときの素の差）と diff.ci（版が複数のときのブート
+    ストラップ信頼区間）のどちらでも向きを決められるようにする（round1
+    レビュー、correctness nits: 以前は `diff.raw or 0` だけを見ており、
+    ci側が使われる（版が複数になる）と常に「差が無い」になっていた）。
+    ciは両端の符号がそろっているときだけ向きを決め、ゼロをまたぐときは
+    「差が無い」とする。
+    """
+    if diff.raw is not None:
+        value = diff.raw
+    elif diff.ci[0] > 0:
+        value = diff.ci[0]
+    elif diff.ci[1] < 0:
+        value = diff.ci[1]
+    else:
+        value = 0.0
+    if value < 0:
+        return "FGDの方が小さい"
+    if value > 0:
+        return "Tetrisの方が小さい"
+    return "差が無い"
+
+
 def _render_predictions(fgd: ExperimentMetrics, tetris: ExperimentMetrics, *, seed: int) -> list[str]:
     lines = ["## 予測", "", "流す前に書いた3つの予測（spec.mdの決まり13）と、結果の差（FGD − Tetris）の向きと大きさ。", ""]
 
@@ -829,8 +950,7 @@ def _render_predictions(fgd: ExperimentMetrics, tetris: ExperimentMetrics, *, se
         if diff is None:
             return f"- {label}: {claim} — n/a（どちらかの run でこの指標が求まらなかった）"
         value = _format_diff(diff)
-        direction = "FGDの方が小さい" if (diff.raw or 0) < 0 else ("Tetrisの方が小さい" if (diff.raw or 0) > 0 else "差が無い")
-        return f"- {label}: {claim} — 差 {value}（{direction}）"
+        return f"- {label}: {claim} — 差 {value}（{_diff_direction(diff)}）"
 
     lines.append(
         line(

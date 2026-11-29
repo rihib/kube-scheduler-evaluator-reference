@@ -827,6 +827,49 @@ def test_compute_experiment_metrics_restricts_unplaceable_free_to_the_submission
     assert metrics.unplaceable_free.get("cpu", 0.0) == pytest.approx(0.0)
 
 
+def test_compute_experiment_metrics_never_puts_a_gpu_resource_in_unplaceable_free() -> None:
+    # round1レビュー、correctness Must: 待機中のPodの要求(task_immutable.
+    # resource_request)にはGPUの要求が決して乗らない(Pod templateの
+    # annotationにしか無い)。cpuだけの要求で断片化(置けない空き資源)が起きた
+    # 時点でも、ノードがgpu-0を持っていても、unplaceable_freeにgpu-0の行が
+    # 出てはならない(GPU以外の判定でGPUの行が埋まる食い違いを防ぐ)。
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"cpu": "5", "gpu-0": "1000"})
+    b.register_node(0, "node-2", {"cpu": "5", "gpu-0": "1000"})
+    b.create_task(0, "task-1", "instance-1", cpu="8")  # どちらのノード単体にも足りない
+    b.create_task(10, "task-2", "instance-2", cpu="0")  # 投入期間の終わり
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert "gpu-0" not in metrics.unplaceable_free
+    assert metrics.unplaceable_free.get("cpu", 0.0) > 0.0
+
+
+def test_compute_experiment_metrics_used_node_count_is_not_stuck_by_floating_point_residue() -> None:
+    # round1レビュー、correctness Must: node_allocatedはfloatの加減算で
+    # 更新される。0.1(=100m)を足して0.2(=200m)を足し、0.1・0.2の順で引くと
+    # 浮動小数の誤差でわずかな残差が正のまま残る(0.1+0.2-0.1-0.2 != 0.0)。
+    # 使われたノードの数は、割り当てられたinstanceの個数(整数)で数えるので、
+    # 残差があってもt=5以降は「使われていない」と正しく判定される。
+    # もし資源の合計の符号で数えていれば、残差のせいでt=5以降もずっと
+    # 使われたまま(時間平均1.0)になってしまう。
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"cpu": "10"})
+    b.create_task(0, "task-1", "instance-1", cpu="100m")
+    b.bind(0, "task-1", "instance-1", "node-1", {"cpu": "100m"})
+    b.create_task(0, "task-2", "instance-2", cpu="200m")
+    b.bind(0, "task-2", "instance-2", "node-1", {"cpu": "200m"})
+    b.complete(5, "task-1", "instance-1", "node-1", {"cpu": "100m"})
+    b.complete(5, "task-2", "instance-2", "node-1", {"cpu": "200m"})
+    b.create_task(10, "task-3", "instance-3", cpu="0")  # 投入期間の終わり
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    # [0,5)は使われている(1)、[5,10)は使われていない(0): 時間平均0.5。
+    # 残差のせいで[5,10)も使われたままなら1.0になってしまう。
+    assert metrics.used_node_count == pytest.approx(0.5)
+
+
 # --- render_experiment_report / write_experiment_report ---
 
 
@@ -952,6 +995,120 @@ def test_run_fails_when_the_records_are_not_exactly_one_fgd_and_one_tetris() -> 
     )
 
     assert code == 1
+
+
+def _write_fragmentation_csv(dir_path: Path, profile: str, rows: list[tuple[str, float, float, float]]) -> None:
+    dir_path.mkdir(parents=True, exist_ok=True)
+    lines = ["time,fragmentation_amount_milli,gpu_free_milli,pending_gpu_request_milli"]
+    lines += [f"{t},{a},{f},{p}" for t, a, f, p in rows]
+    (dir_path / f"{profile}.csv").write_text("\n".join(lines) + "\n")
+
+
+# round1レビュー、test Must: --fragmentation-dirの読み込み・<profile>.csvの
+# 命名規約での対応付け・読み込み失敗時のエラー処理を、どのテストも通していなかった。
+def _fgd_tetris_records_texts_with_a_submission_window() -> list[tuple[Path, str]]:
+    # submission_period は最初と最後の create_task の時刻から決まるので、
+    # 投入期間に幅を持たせるため2つのcreate_taskを置く。
+    fgd = RecordBuilder()
+    fgd.create_task(0, "task-1", "instance-1")
+    fgd.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    fgd.create_task(10, "task-2", "instance-2")
+    tetris = RecordBuilder()
+    tetris.create_task(0, "task-1", "instance-1")
+    tetris.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    tetris.create_task(10, "task-2", "instance-2")
+    return [
+        (Path("fgd.jsonl"), _run_record_text("FGD", 1.0, fgd)),
+        (Path("tetris.jsonl"), _run_record_text("Tetris", 1.0, tetris)),
+    ]
+
+
+def test_run_includes_fragmentation_rate_from_fragmentation_dir(tmp_path: Path) -> None:
+    texts = _fgd_tetris_records_texts_with_a_submission_window()
+    fragmentation_dir = tmp_path / "fragmentation"
+    _write_fragmentation_csv(fragmentation_dir, "FGD", [("2024-01-01T00:00:00.000000000Z", 500, 1000, 0)])
+    _write_fragmentation_csv(fragmentation_dir, "Tetris", [("2024-01-01T00:00:00.000000000Z", 100, 1000, 0)])
+    writer = FakeExperimentWriter()
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--fragmentation-dir", str(fragmentation_dir)],
+        read_record_texts=lambda _: texts,
+        writer_factory=lambda _: writer,
+    )
+
+    assert code == 0
+    report = writer.texts["report.md"]
+    # FGDは0.5、Tetrisは0.1の断片化率が、n/aではなく実際の値として報告に乗る。
+    assert "0.5000" in report
+    assert "0.1000" in report
+
+
+def test_run_fails_when_a_fragmentation_file_is_missing(tmp_path: Path) -> None:
+    texts = _fgd_tetris_records_texts()
+    fragmentation_dir = tmp_path / "fragmentation"
+    fragmentation_dir.mkdir()
+    _write_fragmentation_csv(fragmentation_dir, "FGD", [("2024-01-01T00:00:00.000000000Z", 500, 1000, 0)])
+    # Tetris.csv を置かない。
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--fragmentation-dir", str(fragmentation_dir)],
+        read_record_texts=lambda _: texts,
+        writer_factory=lambda _: FakeExperimentWriter(),
+    )
+
+    assert code == 1
+
+
+def test_run_fails_when_a_fragmentation_file_is_malformed(tmp_path: Path) -> None:
+    texts = _fgd_tetris_records_texts()
+    fragmentation_dir = tmp_path / "fragmentation"
+    fragmentation_dir.mkdir()
+    _write_fragmentation_csv(fragmentation_dir, "FGD", [("2024-01-01T00:00:00.000000000Z", 500, 1000, 0)])
+    (fragmentation_dir / "Tetris.csv").write_text("not,the,right,columns\n1,2,3,4\n")
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--fragmentation-dir", str(fragmentation_dir)],
+        read_record_texts=lambda _: texts,
+        writer_factory=lambda _: FakeExperimentWriter(),
+    )
+
+    assert code == 1
+
+
+@pytest.mark.integration
+def test_run_includes_fragmentation_rate_from_a_real_fragmentation_dir(tmp_path: Path) -> None:
+    records_dir = tmp_path / "records"
+    records_dir.mkdir()
+    output_dir = tmp_path / "out"
+    fragmentation_dir = tmp_path / "fragmentation"
+    fgd = RecordBuilder()
+    fgd.create_task(0, "task-1", "instance-1")
+    fgd.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    fgd.create_task(10, "task-2", "instance-2")
+    tetris = RecordBuilder()
+    tetris.create_task(0, "task-1", "instance-1")
+    tetris.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    tetris.create_task(10, "task-2", "instance-2")
+    (records_dir / "fgd.jsonl").write_text(_run_record_text("FGD", 1.0, fgd))
+    (records_dir / "tetris.jsonl").write_text(_run_record_text("Tetris", 1.0, tetris))
+    _write_fragmentation_csv(fragmentation_dir, "FGD", [("2024-01-01T00:00:00.000000000Z", 500, 1000, 0)])
+    _write_fragmentation_csv(fragmentation_dir, "Tetris", [("2024-01-01T00:00:00.000000000Z", 100, 1000, 0)])
+
+    code = aggregate.run(
+        [
+            "--records-dir",
+            str(records_dir),
+            "--output-dir",
+            str(output_dir),
+            "--fragmentation-dir",
+            str(fragmentation_dir),
+        ]
+    )
+
+    assert code == 0
+    report = (output_dir / "report.md").read_text(encoding="utf-8")
+    assert "0.5000" in report
+    assert "0.1000" in report
 
 
 @pytest.mark.integration
