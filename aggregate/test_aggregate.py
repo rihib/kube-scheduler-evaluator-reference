@@ -1175,6 +1175,28 @@ def test_run_fails_when_a_fragmentation_file_is_malformed(tmp_path: Path) -> Non
     assert code == 1
 
 
+def test_run_fails_when_a_fragmentation_row_has_fewer_columns_than_the_header(tmp_path: Path) -> None:
+    # round2レビュー、correctness nits: 列が足りない行では csv.DictReader が
+    # 欠けた列を None で埋めるので float(None) の TypeError になり、
+    # 「どのファイルが壊れていたか」を言うexceptに入らずに素のtracebackで
+    # 落ちていた。
+    texts = _fgd_tetris_records_texts()
+    fragmentation_dir = tmp_path / "fragmentation"
+    fragmentation_dir.mkdir()
+    _write_fragmentation_csv(fragmentation_dir, "FGD", [("2024-01-01T00:00:00.000000000Z", 500, 1000, 0)])
+    (fragmentation_dir / "Tetris.csv").write_text(
+        "time,fragmentation_amount_milli,gpu_free_milli,pending_gpu_request_milli\n2024-01-01T00:00:00.000000000Z,500\n"
+    )
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--fragmentation-dir", str(fragmentation_dir)],
+        read_record_texts=lambda _: texts,
+        writer_factory=lambda _: FakeExperimentWriter(),
+    )
+
+    assert code == 1
+
+
 @pytest.mark.integration
 def test_run_includes_fragmentation_rate_from_a_real_fragmentation_dir(tmp_path: Path) -> None:
     records_dir = tmp_path / "records"
