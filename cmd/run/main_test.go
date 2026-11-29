@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -331,6 +332,98 @@ func TestRun_FGDDoesNotDoubleAllocateGPUWhenPodsArriveTogether(t *testing.T) {
 	for key, count := range gpuKeys {
 		if count != 1 {
 			t.Errorf("GPU key %q was allocated %d times, want 1 (both pods landed on it, overcommitting it: 600+600 > 1000)", key, count)
+		}
+	}
+}
+
+// peakGPUMilli replays a run's allocated_resource transitions in the order they were
+// recorded (assign_node adds what a Pod took, release gives it back) and reports, for
+// each "gpu-N" key, the largest share held on it at any one moment. 1枚の容量
+// （1000 milli）を超える値は、同じ GPU を二重に割り当てた証拠になり、1つの Pod の
+// 要求を超える値は、その GPU を複数の Pod が同時に使った（相乗りした）証拠になる。
+func peakGPUMilli(t *testing.T, transitions []map[string]any) map[string]int64 {
+	t.Helper()
+	held := map[string]int64{}
+	peak := map[string]int64{}
+	for _, tr := range transitions {
+		if tr["state"] != "allocated_resource" {
+			continue
+		}
+		sign := int64(1)
+		resources, ok := tr["after"].(map[string]any)
+		if !ok {
+			sign = -1
+			resources, ok = tr["before"].(map[string]any)
+		}
+		if !ok {
+			continue
+		}
+		for key, value := range resources {
+			if !strings.HasPrefix(key, "gpu-") {
+				continue
+			}
+			raw, ok := value.(string)
+			if !ok {
+				t.Fatalf("allocated_resource %q = %v (%T), want a string of milli", key, value, value)
+			}
+			milli, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil {
+				t.Fatalf("allocated_resource %q = %q, want a string of milli: %v", key, raw, err)
+			}
+			held[key] += sign * milli
+			if held[key] > peak[key] {
+				peak[key] = held[key]
+			}
+		}
+	}
+	return peak
+}
+
+// 同時に届く、1枚に満たない要求の Pod は、同じ物理 GPU に相乗りする（FGD の
+// "GPU share" そのものの振る舞い。round2 レビューの test Must: 2つ目の Pod が
+// 1つ目の確定済みの annotation を読み戻して残りの空きを求める経路が、どのテスト
+// でも通っていなかった）。
+//
+// GPU が1枚だけのノードに、milli=400 の Pod を3つ同時に投げる。2つまでなら
+// 1枚（1000 milli）に収まり、3つは収まらないので、1枚が同時に抱えた milli の
+// 最大（peakGPUMilli）は 800 でなければならない。400 なら2つ目の Pod が置かれて
+// おらず（空きの読み戻しが過小）、1200 なら3つとも置かれており（過大に見積もって
+// 同じ GPU を二重に割り当てた）、どちらでも落ちる。3つを同じ要求にしてあるのは、
+// Pod の到着の順がシードで入れ替わる（--seed が Pod の順序にも効く）ため、順に
+// 依らず同じ値になるようにするため。
+func TestRun_FGDSharesOneGPUBetweenTwoFractionalPods(t *testing.T) {
+	nodesPath := writeTempCSV(t, "nodes.csv", "sn,cpu_milli,memory_mib,gpu,model\n"+
+		"openb-node-0000,32000,262144,1,V100M16\n")
+	podsPath := writeTempCSV(t, runTestPodsFile, "name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu_spec,qos,pod_phase,creation_time,deletion_time,scheduled_time\n"+
+		"openb-pod-gpu-a,1000,1024,1,400,,LS,Running,0,1000,0\n"+
+		"openb-pod-gpu-b,1000,1024,1,400,,LS,Running,0,1000,0\n"+
+		"openb-pod-gpu-c,1000,1024,1,400,,LS,Running,0,1000,0\n"+
+		"openb-pod-anchor,1000,1024,0,0,,LS,Running,100,1100,100\n")
+	store := &fakeRecordStore{}
+
+	var stderr bytes.Buffer
+	code := run([]string{
+		"--nodes=" + nodesPath,
+		"--pods=" + podsPath,
+		"--seed=1",
+		"--shrink=1.0",
+		"--rho=0.03",
+		"--iterations=1",
+	}, &stderr, store.factory, func() (string, error) { return "fake-reference-commit", nil })
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	if len(store.runs) != 1 {
+		t.Fatalf("run count = %d, want 1", len(store.runs))
+	}
+
+	peak := peakGPUMilli(t, store.runs[0].transitions)
+	if got := peak["gpu-0"]; got != 800 {
+		t.Errorf("peak milli held on gpu-0 = %d, want 800 (two of the three milli=400 pods sharing the node's one GPU)", got)
+	}
+	for key, got := range peak {
+		if got > 1000 {
+			t.Errorf("peak milli held on %s = %d, want at most 1000 (one GPU's capacity): the same GPU was allocated twice", key, got)
 		}
 	}
 }
