@@ -796,6 +796,28 @@ def compute_experiment_metrics(
     window = submission_period(transitions)
     ordered = sorted(transitions, key=lambda t: (parse_time(t.time), t.seq))
 
+    # The resources 置けない空き資源の量 is reported for, fixed for the whole
+    # run rather than read off whichever Pods happen to be pending at one time
+    # point (round2 review, correctness Must): _time_weighted_average treats
+    # each sample's value as holding until the next sample, so a time point
+    # that adds no sample at all leaves the previous "blocked" amount standing
+    # for the rest of the window — the exact opposite of what a resolved
+    # blockage means — and a run whose Pods are never observed waiting would
+    # produce no rows for this metric at all.
+    #
+    # Taken off every task's own request (task_immutable.resource_request,
+    # always cpu/memory, never a gpu-N key), with any gpu-N key filtered out
+    # explicitly to keep this function's "unplaceable_free never gets a GPU
+    # entry" promise (see its docstring) true of the code and not just of the
+    # data.
+    tracked_resources = {
+        r
+        for tr in ordered
+        if tr.task_immutable
+        for r in (tr.task_immutable.get("resource_request") or {})
+        if not _GPU_RESOURCE_KEY_RE.match(r)
+    }
+
     world = _World()
     gpu_fraction_samples: list[tuple[float, float]] = []
     used_node_samples: list[tuple[float, float]] = []
@@ -825,17 +847,17 @@ def compute_experiment_metrics(
             gpu_fraction_samples.append((t_val, 1.0 - allocated / capacity))
         used_node_samples.append((t_val, float(world.used_node_count())))
 
-        # Only the resources some pending task actually requests (always
-        # cpu/memory, never a gpu-N key — see this function's own docstring)
-        # are checked for "blocked": both correctness (a GPU resource must
-        # never appear in unplaceable_free) and performance (this is a much
-        # smaller set than world.resource_names(), which includes every
-        # GPU-indexed capacity entry every node carries).
+        # Only tracked_resources are checked for "blocked": both correctness (a
+        # GPU resource must never appear in unplaceable_free) and performance
+        # (this is a much smaller set than world.resource_names(), which
+        # includes every GPU-indexed capacity entry every node carries). Every
+        # time point samples every one of them, 0 when nothing is blocked right
+        # now, so that the average is of the whole window and not of the
+        # moments that happened to have a pending Pod (see tracked_resources).
         pending_requests = world.pending_task_requests()
-        resources = {r for request in pending_requests for r in request}
-        free_sum, free_max = _resource_free_aggregates(world, resources)
+        free_sum, free_max = _resource_free_aggregates(world, tracked_resources)
         blocked = _is_fragmentation_blocked(pending_requests, free_sum, free_max)
-        for r in resources:
+        for r in tracked_resources:
             unplaceable_samples.setdefault(r, []).append((t_val, free_sum[r] if blocked else 0.0))
 
         i = j
