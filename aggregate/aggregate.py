@@ -509,11 +509,14 @@ def run(
             except OSError as e:
                 print(f"error: failed to read fragmentation series for {profile} from {path}: {e}", file=sys.stderr)
                 return 1
-            except (KeyError, ValueError) as e:
-                # A malformed CSV (a missing column, a value that is not a number):
-                # the same "name the file" treatment parse_record's own except gets
-                # above (round1 review, nits), instead of a bare traceback that does
-                # not say which fragmentation file was bad.
+            except (KeyError, TypeError, ValueError) as e:
+                # A malformed CSV (a missing column, a row with fewer columns
+                # than the header — csv.DictReader fills those in as None, so
+                # float() raises TypeError, not ValueError (round2 review,
+                # nits) — or a value that is not a number): the same "name the
+                # file" treatment parse_record's own except gets above (round1
+                # review, nits), instead of a bare traceback that does not say
+                # which fragmentation file was bad.
                 print(f"error: failed to parse fragmentation series for {profile} from {path}: {e}", file=sys.stderr)
                 return 1
     else:
