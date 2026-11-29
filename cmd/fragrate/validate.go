@@ -10,7 +10,8 @@ package main
 
 import (
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strconv"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
@@ -116,7 +117,7 @@ func (e expectedInput) validateNodes(lines []transitionLine) error {
 	if err != nil {
 		return err
 	}
-	for _, name := range sortedKeys(e.Nodes) {
+	for _, name := range slices.Sorted(maps.Keys(e.Nodes)) {
 		want := e.Nodes[name]
 		got, ok := registered[name]
 		if !ok {
@@ -129,21 +130,12 @@ func (e expectedInput) validateNodes(lines []transitionLine) error {
 			)
 		}
 	}
-	for _, name := range sortedKeys(registered) {
+	for _, name := range slices.Sorted(maps.Keys(registered)) {
 		if _, ok := e.Nodes[name]; !ok {
 			return fmt.Errorf("record registers GPU node %s, which --nodes (with --shrink/--seed) did not ask for", name)
 		}
 	}
 	return nil
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	names := make([]string, 0, len(m))
-	for name := range m {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
 }
 
 // registeredGPUNodes reads the GPU nodes lines' register_node transitions
