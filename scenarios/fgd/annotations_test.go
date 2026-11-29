@@ -114,6 +114,50 @@ func TestNodeState_CountsAPendingAllocationAgainstTheNodesFreeGPU(t *testing.T) 
 	}
 }
 
+// 同じ GPU 1 枚に複数の Pod が乗ったら（FGD の "GPU share"）、その GPU の空きは
+// 乗っている分の合計だけ減る（round3 レビューの test Must: 合算が単体で一度も
+// 確かめられていなかった）。
+func TestNodeState_SumsTheAllocationsOfTwoPodsSharingOneGPU(t *testing.T) {
+	small := gpuPod("small", "uid-small", map[string]string{
+		IndexAnnotationKey: "0",
+		MilliAnnotationKey: "300",
+	})
+	large := gpuPod("large", "uid-large", map[string]string{
+		IndexAnnotationKey: "0",
+		MilliAnnotationKey: "600",
+	})
+	pending := newPendingGPUAllocations()
+
+	node, err := pending.nodeState(gpuNodeInfo("node-0", 2, small, large))
+	if err != nil {
+		t.Fatalf("nodeState error = %v, want nil", err)
+	}
+	if free := gpuFree(t, node); free[0] != 100 || free[1] != 1000 {
+		t.Errorf("GPUFreeMilli = %v, want [100 1000] (300 + 600 milli taken on GPU 0)", free)
+	}
+}
+
+// 合算は、割り当ての出どころが混ざっていても成り立つ。これが FGD の GPU 共有が
+// 実際にたどる経路で、1 つ目の Pod は Bind 済みで annotation から、同じ GPU に
+// 乗ろうとした 2 つ目はまだ assume だけで pending の表から読まれる。
+func TestNodeState_SumsABoundAndAnAssumedPodSharingOneGPU(t *testing.T) {
+	bound := gpuPod("bound", "uid-bound", map[string]string{
+		IndexAnnotationKey: "0",
+		MilliAnnotationKey: "300",
+	})
+	assumed := gpuPod("assumed", "uid-assumed", nil)
+	pending := newPendingGPUAllocations()
+	pending.set("node-0", assumed.UID, []int{0}, 600)
+
+	node, err := pending.nodeState(gpuNodeInfo("node-0", 2, bound, assumed))
+	if err != nil {
+		t.Fatalf("nodeState error = %v, want nil", err)
+	}
+	if free := gpuFree(t, node); free[0] != 100 || free[1] != 1000 {
+		t.Errorf("GPUFreeMilli = %v, want [100 1000] (300 milli off an annotation plus 600 pending, both on GPU 0)", free)
+	}
+}
+
 // その割り当ては、掃除をする側（Score・Reserve が使う settledNodeState）から何度
 // 見ても引かれたままである。annotation に見える前に落とすと、その Pod の GPU の
 // 割り当てが annotation にも表にも無い状態になり、次の Pod が同じ GPU を二重に

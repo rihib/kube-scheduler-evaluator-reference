@@ -154,7 +154,7 @@ func (p *pendingGPUAllocations) nodeStateAndStillPending(nodeInfo *framework.Nod
 	for _, podInfo := range nodeInfo.Pods {
 		indexes, milli, err := gpuAllocationOf(podInfo.Pod)
 		if err != nil {
-			return NodeState{}, nil, fmt.Errorf("fgd.pendingGPUAllocations.nodeState: node %s: %w", node.Name, err)
+			return NodeState{}, nil, fmt.Errorf("fgd.pendingGPUAllocations: node %s: %w", node.Name, err)
 		}
 		if indexes == nil {
 			stillPending[podInfo.Pod.UID] = struct{}{}
@@ -164,7 +164,7 @@ func (p *pendingGPUAllocations) nodeStateAndStillPending(nodeInfo *framework.Nod
 		}
 		for _, idx := range indexes {
 			if idx < 0 || int64(idx) >= count {
-				return NodeState{}, nil, fmt.Errorf("fgd.pendingGPUAllocations.nodeState: node %s: pod %s/%s names GPU %d but the node has %d", node.Name, podInfo.Pod.Namespace, podInfo.Pod.Name, idx, count)
+				return NodeState{}, nil, fmt.Errorf("fgd.pendingGPUAllocations: node %s: pod %s/%s names GPU %d but the node has %d", node.Name, podInfo.Pod.Namespace, podInfo.Pod.Name, idx, count)
 			}
 			free[idx] -= milli
 		}
