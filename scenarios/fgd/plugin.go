@@ -9,18 +9,23 @@ import (
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	apiruntime "k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/kubernetes/pkg/scheduler"
 	schedulerapi "k8s.io/kubernetes/pkg/scheduler/apis/config"
 	schedulerlatest "k8s.io/kubernetes/pkg/scheduler/apis/config/latest"
 	"k8s.io/kubernetes/pkg/scheduler/framework"
+	"k8s.io/kubernetes/pkg/scheduler/framework/plugins/names"
 	frameworkruntime "k8s.io/kubernetes/pkg/scheduler/framework/runtime"
 )
 
-// GPU annotation keys (decisions.md "GPU の annotation の形"): the same keys
-// evaluator's internal/cluster/pod package uses (that package is internal to the
-// evaluator module and so cannot be imported from here; the string values are the
-// contract, shared by construction with scenarios/clusterdata's identical constants).
+// MilliAnnotationKey, CountAnnotationKey and IndexAnnotationKey name a Pod's GPU
+// request and placement (decisions.md "GPU の annotation の形"): the same keys
+// evaluator's internal/cluster/pod package uses for the Pod side (that package is
+// internal to the evaluator module and so cannot be imported from here; the string
+// values are the contract, shared by construction with scenarios/clusterdata's
+// identical constants). A Node's GPU count is not one of these Pod annotations: it is
+// a capacity/allocatable scalar resource under CountAnnotationKey's own name
+// (scenarios/clusterdata's buildInputVersionNode; nodeStateFromNodeInfo below reads
+// it off nodeInfo.Allocatable, not off the Node's annotations).
 const (
 	MilliAnnotationKey = "alibabacloud.com/gpu-milli"
 	CountAnnotationKey = "alibabacloud.com/gpu-count"
@@ -73,6 +78,14 @@ func profile(schedulerName string) (schedulerapi.KubeSchedulerProfile, error) {
 		Disabled: []schedulerapi.Plugin{{Name: "*"}},
 		Enabled:  []schedulerapi.Plugin{{Name: FGDScoreName, Weight: 1}},
 	}
+	// gpuSharePlugin.Bind replaces DefaultBinder (its doc comment): DefaultBinder is
+	// enabled via MultiPoint, so it must be named here to keep it out of the expanded
+	// Bind list, or both binders would run (the first one to succeed wins, silently
+	// leaving the other's work undone).
+	p.Plugins.Bind = schedulerapi.PluginSet{
+		Disabled: []schedulerapi.Plugin{{Name: names.DefaultBinder}},
+		Enabled:  []schedulerapi.Plugin{{Name: GPUShareName}},
+	}
 	return p, nil
 }
 
@@ -124,22 +137,21 @@ func requestFromPod(pod *v1.Pod) (Request, error) {
 // nodeStateFromNodeInfo builds the NodeState FGD's pure functions need out of
 // nodeInfo: free CPU from kube-scheduler's own Allocatable/Requested accounting (the
 // same figures the default NodeResourcesFit Filter uses, so this port's view of "free"
-// never disagrees with the Filter that actually enforces it), and, if node carries
-// CountAnnotationKey, the free share of each of its GPUs, computed from scratch each
-// call by subtracting every bound Pod's allocation (read back from its own
-// IndexAnnotationKey/MilliAnnotationKey annotations) from gpuCapacityMilli. A node with
-// no CountAnnotationKey annotation (not a GPU node) gets a nil GPUFreeMilli.
+// never disagrees with the Filter that actually enforces it), and, if the node's
+// Allocatable carries a CountAnnotationKey scalar resource (scenarios/clusterdata's
+// buildInputVersionNode sets it as a node capacity/allocatable entry, not an
+// annotation, precisely so this port can read it straight off nodeInfo.Allocatable
+// without any translation), the free share of each of its GPUs, computed from scratch
+// each call by subtracting every bound Pod's allocation (read back from its own
+// IndexAnnotationKey/MilliAnnotationKey annotations) from gpuCapacityMilli. A node
+// with no such scalar resource (not a GPU node) gets a nil GPUFreeMilli.
 func nodeStateFromNodeInfo(nodeInfo *framework.NodeInfo) (NodeState, error) {
 	node := nodeInfo.Node()
 	cpuFree := nodeInfo.Allocatable.MilliCPU - nodeInfo.Requested.MilliCPU
 
-	countRaw, ok := node.Annotations[CountAnnotationKey]
+	count, ok := nodeInfo.Allocatable.ScalarResources[v1.ResourceName(CountAnnotationKey)]
 	if !ok {
 		return NodeState{MilliCPUFree: cpuFree}, nil
-	}
-	count, err := strconv.Atoi(countRaw)
-	if err != nil || count < 0 {
-		return NodeState{}, fmt.Errorf("fgd.nodeStateFromNodeInfo: invalid %s annotation %q on node %s", CountAnnotationKey, countRaw, node.Name)
 	}
 	free := make([]int64, count)
 	for i := range free {
@@ -151,7 +163,7 @@ func nodeStateFromNodeInfo(nodeInfo *framework.NodeInfo) (NodeState, error) {
 			return NodeState{}, fmt.Errorf("fgd.nodeStateFromNodeInfo: node %s: %w", node.Name, err)
 		}
 		for _, idx := range indexes {
-			if idx < 0 || idx >= count {
+			if idx < 0 || int64(idx) >= count {
 				return NodeState{}, fmt.Errorf("fgd.nodeStateFromNodeInfo: node %s: pod %s/%s names GPU %d but the node has %d", node.Name, podInfo.Pod.Namespace, podInfo.Pod.Name, idx, count)
 			}
 			free[idx] -= milli
@@ -244,7 +256,28 @@ func fits(node NodeState, req Request) bool {
 	return idle >= req.GPUCount
 }
 
-func (p *gpuSharePlugin) Reserve(ctx context.Context, _ *framework.CycleState, pod *v1.Pod, nodeName string) *framework.Status {
+// gpuIndexesStateKey is where Reserve stashes its GPU choice in the scheduling
+// cycle's CycleState, for Bind to read back (Implementation Decisions "GPU の
+// annotation の形"/decisions.md's reactor comment: "gpu-index は、Binding の
+// annotation に入れ、書き込みを 1 回にする"). Reserve cannot write the Pod's
+// annotations itself: it runs inside kube-scheduler's synchronous scheduling cycle,
+// which this evaluator's event loop is itself waiting on, so a Patch call from there
+// back into the same (single-threaded, in-process) fake API server never returns.
+// Bind, by contrast, is where every plugin (including the in-tree DefaultBinder this
+// one replaces, see Plugins' Bind.Disabled) is expected to talk to the API server, and
+// evaluator's fake "pods/binding" reactor copies a Binding's own annotations onto the
+// Pod the same way a real kube-apiserver does — the one write this port needs.
+const gpuIndexesStateKey framework.StateKey = "fgd-gpu-indexes"
+
+// gpuIndexesStateData is the CycleState value gpuIndexesStateKey holds.
+type gpuIndexesStateData struct {
+	indexes []int
+	milli   int64
+}
+
+func (d *gpuIndexesStateData) Clone() framework.StateData { return d }
+
+func (p *gpuSharePlugin) Reserve(_ context.Context, state *framework.CycleState, pod *v1.Pod, nodeName string) *framework.Status {
 	req, err := requestFromPod(pod)
 	if err != nil {
 		return framework.AsStatus(err)
@@ -269,37 +302,45 @@ func (p *gpuSharePlugin) Reserve(ctx context.Context, _ *framework.CycleState, p
 		// silently skipping the Pod keeps that assumption checked.
 		return framework.AsStatus(fmt.Errorf("fgd.gpuSharePlugin.Reserve: node %s no longer fits the pod's request: %w", nodeName, err))
 	}
-	if err := p.annotateGPUIndexes(ctx, pod, gpuIndexes, req.MilliGPU); err != nil {
+	state.Write(gpuIndexesStateKey, &gpuIndexesStateData{indexes: gpuIndexes, milli: req.MilliGPU})
+	return nil
+}
+
+// Unreserve has nothing to undo: Reserve only writes to this cycle's own CycleState
+// (released with the cycle regardless), never to the API server.
+func (p *gpuSharePlugin) Unreserve(context.Context, *framework.CycleState, *v1.Pod, string) {}
+
+var _ framework.BindPlugin = &gpuSharePlugin{}
+
+// Bind binds pod to nodeName (public FGD implementation's SimonPlugin,
+// pkg/simulator/plugin/simon.go, plays the same role: a Bind plugin that both commits
+// the scheduling decision and, through it, the GPU allocation). It replaces
+// DefaultBinder in this port's profile (Plugins' Bind.Disabled), doing exactly what
+// DefaultBinder does — create a v1.Binding naming nodeName as the Pod's target — but
+// also carrying gpuIndexesStateKey's GPU choice (if Reserve wrote one) as the
+// Binding's own annotations, the one write this port makes to the Pod's GPU
+// allocation (gpuIndexesStateKey's doc comment).
+func (p *gpuSharePlugin) Bind(ctx context.Context, state *framework.CycleState, pod *v1.Pod, nodeName string) *framework.Status {
+	binding := &v1.Binding{
+		ObjectMeta: metav1.ObjectMeta{Namespace: pod.Namespace, Name: pod.Name, UID: pod.UID},
+		Target:     v1.ObjectReference{Kind: "Node", Name: nodeName},
+	}
+	if data, err := state.Read(gpuIndexesStateKey); err == nil {
+		gd := data.(*gpuIndexesStateData)
+		indexStrs := make([]string, len(gd.indexes))
+		for i, idx := range gd.indexes {
+			indexStrs[i] = strconv.Itoa(idx)
+		}
+		binding.Annotations = map[string]string{
+			IndexAnnotationKey: strings.Join(indexStrs, "-"),
+			MilliAnnotationKey: strconv.FormatInt(gd.milli, 10),
+		}
+	}
+	if err := p.handle.ClientSet().CoreV1().Pods(binding.Namespace).Bind(ctx, binding, metav1.CreateOptions{}); err != nil {
 		return framework.AsStatus(err)
 	}
 	return nil
 }
-
-func (p *gpuSharePlugin) annotateGPUIndexes(ctx context.Context, pod *v1.Pod, gpuIndexes []int, milli int64) error {
-	indexStrs := make([]string, len(gpuIndexes))
-	for i, idx := range gpuIndexes {
-		indexStrs[i] = strconv.Itoa(idx)
-	}
-	patch := fmt.Sprintf(
-		`{"metadata":{"annotations":{%q:%q,%q:%q}}}`,
-		IndexAnnotationKey, strings.Join(indexStrs, "-"),
-		MilliAnnotationKey, strconv.FormatInt(milli, 10),
-	)
-	_, err := p.handle.ClientSet().CoreV1().Pods(pod.Namespace).Patch(
-		ctx, pod.Name, types.StrategicMergePatchType, []byte(patch), metav1.PatchOptions{},
-	)
-	if err != nil {
-		return fmt.Errorf("fgd.gpuSharePlugin: failed to annotate pod %s/%s with its GPU allocation: %w", pod.Namespace, pod.Name, err)
-	}
-	return nil
-}
-
-// Unreserve does not undo annotateGPUIndexes' patch. In this port's profile
-// (Plugins), the only other Reserve plugin is VolumeBinding, which this experiment's
-// Pods never exercise (none use a PVC), so Unreserve is never actually called with an
-// annotation left to clean up; a future profile change that adds a Reserve plugin
-// able to fail after this one runs would need to revisit this.
-func (p *gpuSharePlugin) Unreserve(context.Context, *framework.CycleState, *v1.Pod, string) {}
 
 // fgdScorePlugin is this port of FGD's score plugin (public FGD implementation's
 // FGDScorePlugin, pkg/simulator/plugin/fgd_score.go).
