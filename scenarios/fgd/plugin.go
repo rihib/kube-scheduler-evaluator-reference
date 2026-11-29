@@ -12,8 +12,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/kubernetes/pkg/scheduler"
 	schedulerapi "k8s.io/kubernetes/pkg/scheduler/apis/config"
+	schedulerlatest "k8s.io/kubernetes/pkg/scheduler/apis/config/latest"
 	"k8s.io/kubernetes/pkg/scheduler/framework"
-	"k8s.io/kubernetes/pkg/scheduler/framework/plugins/names"
 	frameworkruntime "k8s.io/kubernetes/pkg/scheduler/framework/runtime"
 )
 
@@ -50,64 +50,42 @@ func Registry(dist Distribution) frameworkruntime.Registry {
 	}
 }
 
-// Plugins builds the KubeSchedulerProfile.Plugins this port runs with (decisions.md
-// "Score は FGD だけを有効にする。既定の Filter（CPU とメモリ）は残す"): every
-// in-tree plugin kube-scheduler enables by default, via MultiPoint, plus GPUShareName
-// at Filter and Reserve (so GPU-sharing fit-checking and bookkeeping runs alongside
-// the default Filters, instead of replacing them), and FGDScoreName as the only Score
-// plugin (every in-tree Score contribution is disabled with the "*" wildcard, then
-// FGDScoreName alone is enabled).
-//
-// This must be passed to scheduler.WithProfiles directly (not through a
-// v1.KubeSchedulerConfiguration file that would get its own defaulting/merging
-// applied): scheduler.New does not merge a given profile's PluginSets with any
-// built-in default, so this list is deliberately the same set getDefaultPlugins
-// (k8s.io/kubernetes/pkg/scheduler/apis/config/v1/default_plugins.go) names, not a
-// partial override of it.
-func Plugins() *schedulerapi.Plugins {
-	return &schedulerapi.Plugins{
-		MultiPoint: schedulerapi.PluginSet{
-			Enabled: []schedulerapi.Plugin{
-				{Name: names.SchedulingGates},
-				{Name: names.PrioritySort},
-				{Name: names.NodeUnschedulable},
-				{Name: names.NodeName},
-				{Name: names.TaintToleration, Weight: 3},
-				{Name: names.NodeAffinity, Weight: 2},
-				{Name: names.NodePorts},
-				{Name: names.NodeResourcesFit, Weight: 1},
-				{Name: names.VolumeRestrictions},
-				{Name: names.NodeVolumeLimits},
-				{Name: names.VolumeBinding},
-				{Name: names.VolumeZone},
-				{Name: names.PodTopologySpread, Weight: 2},
-				{Name: names.InterPodAffinity, Weight: 2},
-				{Name: names.DefaultPreemption},
-				{Name: names.NodeResourcesBalancedAllocation, Weight: 1},
-				{Name: names.ImageLocality, Weight: 1},
-				{Name: names.DefaultBinder},
-			},
-		},
-		Filter:  schedulerapi.PluginSet{Enabled: []schedulerapi.Plugin{{Name: GPUShareName}}},
-		Reserve: schedulerapi.PluginSet{Enabled: []schedulerapi.Plugin{{Name: GPUShareName}}},
-		Score: schedulerapi.PluginSet{
-			Disabled: []schedulerapi.Plugin{{Name: "*"}},
-			Enabled:  []schedulerapi.Plugin{{Name: FGDScoreName, Weight: 1}},
-		},
+// profile builds the KubeSchedulerProfile this port runs with (decisions.md "Score は
+// FGD だけを有効にする。既定の Filter（CPU とメモリ）は残す"): kube-scheduler's own
+// fully-defaulted default profile (schedulerlatest.Default, the same defaulting
+// cmd/kube-scheduler applies to a KubeSchedulerConfiguration file — including the
+// typed PluginConfig.Args every in-tree plugin that needs one requires, which
+// scheduler.New does not fill in on its own), with GPUShareName added at Filter and
+// Reserve (so GPU-sharing fit-checking and bookkeeping runs alongside the default
+// Filters, instead of replacing them) and Score replaced by FGDScoreName alone (every
+// in-tree Score contribution is disabled with the "*" wildcard, then FGDScoreName is
+// enabled).
+func profile(schedulerName string) (schedulerapi.KubeSchedulerProfile, error) {
+	cfg, err := schedulerlatest.Default()
+	if err != nil {
+		return schedulerapi.KubeSchedulerProfile{}, fmt.Errorf("fgd.profile: failed to build kube-scheduler's default configuration: %w", err)
 	}
+	p := cfg.Profiles[0]
+	p.SchedulerName = schedulerName
+	p.Plugins.Filter.Enabled = append(p.Plugins.Filter.Enabled, schedulerapi.Plugin{Name: GPUShareName})
+	p.Plugins.Reserve.Enabled = append(p.Plugins.Reserve.Enabled, schedulerapi.Plugin{Name: GPUShareName})
+	p.Plugins.Score = schedulerapi.PluginSet{
+		Disabled: []schedulerapi.Plugin{{Name: "*"}},
+		Enabled:  []schedulerapi.Plugin{{Name: FGDScoreName, Weight: 1}},
+	}
+	return p, nil
 }
 
 // SchedulerOptions returns the registry and scheduler.Options that run FGD under
 // kube-scheduler on schedulerName (Implementation Decisions "FGD の移植"), for
 // definition.NewScenario's registry and opts parameters (units/U04.md
 // KubeSchedulerSpec).
-func SchedulerOptions(schedulerName string, dist Distribution) (frameworkruntime.Registry, []scheduler.Option) {
-	return Registry(dist), []scheduler.Option{
-		scheduler.WithProfiles(schedulerapi.KubeSchedulerProfile{
-			SchedulerName: schedulerName,
-			Plugins:       Plugins(),
-		}),
+func SchedulerOptions(schedulerName string, dist Distribution) (frameworkruntime.Registry, []scheduler.Option, error) {
+	p, err := profile(schedulerName)
+	if err != nil {
+		return nil, nil, err
 	}
+	return Registry(dist), []scheduler.Option{scheduler.WithProfiles(p)}, nil
 }
 
 // requestFromPod reads a Pod's resource request the way FGD's fragmentation and score

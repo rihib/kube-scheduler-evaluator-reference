@@ -204,10 +204,10 @@ func TestRun_WritesOneRunPerIteration(t *testing.T) {
 		if sched == nil {
 			t.Fatalf("header is missing scheduler: %v", r.header)
 		}
-		// このコマンドは scheduler.Option を渡さないので、動くのは既定の
-		// kube-scheduler のプロファイルだけである。
-		if got, _ := sched["profile"].(string); got != "default kube-scheduler profile" {
-			t.Errorf("scheduler.profile = %q, want %q", got, "default kube-scheduler profile")
+		// units/U05.md: このコマンドは FGD の 1 本だけを流す
+		// （Tetris は units/U06.md で 2 本目として足す）。
+		if got, _ := sched["profile"].(string); got != fgdSchedulerProfile {
+			t.Errorf("scheduler.profile = %q, want %q", got, fgdSchedulerProfile)
 		}
 		if r.transitionLines == 0 {
 			t.Errorf("run with header %v recorded no transitions", r.header)

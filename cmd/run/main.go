@@ -1,15 +1,14 @@
-// Command run builds one openb input version and runs it through the
-// evaluator, writing a transition record (experiment1-pilot's units/U03.md) whose header
-// identifies the input version and scheduler profile that produced it.
-// It is the common part of "実行をまとめて動かす部分" (units/U01.md): building
-// one input version, running the default kube-scheduler profile against it
-// the requested number of iterations, and writing each run's record.
+// Command run builds one openb input version and runs it through the evaluator with
+// FGD (units/U05.md; Tetris follows as a second run, units/U06.md), writing each run's
+// transition record (experiment1-pilot's units/U03.md), whose header identifies the
+// input version and which scheduler produced it, and printing how long the run took
+// (units/U05.md "1 本ごとにかかった時間を表示する").
 //
-// A new experiment that needs to run a specific scheduler profile (FGD,
-// Tetris, ...) or compare several of them replaces this command with its own
-// (units/U01.md "ρ の定義、クラスタの縮め方、GPU の表し方を変えるのは、後の
-// 単位で行う" — likewise for which scheduler(s) to run); this command only
-// keeps the plumbing every such command needs working.
+// It replaces the single-kube-scheduler-profile "run" this package held through
+// U01-U04 (units/U05.md's Implementation Decisions "予備実験の実行のコマンドを
+// 置き換える"); the plumbing that command kept working (building one input version,
+// repeating a run the requested number of iterations, writing each run's record) is
+// unchanged here.
 package main
 
 import (
@@ -24,9 +23,13 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"time"
+
+	appsv1 "k8s.io/api/apps/v1"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/consts"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 )
@@ -37,16 +40,18 @@ import (
 // command only runs against the openb trace.
 const traceName = "openb"
 
-// schedulerProfile describes, for the transition record's header
+// fgdSchedulerProfile describes, for the transition record's header
 // (experiment1-pilot's units/U03.md: "スケジューラの情報は、profile の設定で
-// ある"), the scheduler this command runs. It is a constant rather than a
-// flag because the command passes no scheduler.Option (see run), so the only
-// profile it can ever run is kube-scheduler's default one: a flag could only
-// make the header disagree with what actually ran, and aggregate/aggregate.py
-// groups runs by this string to diff one scheduler against another. A command
-// that runs a specific profile (FGD, Tetris, ...) takes this description from
-// the code that configures that profile.
-const schedulerProfile = "default kube-scheduler profile"
+// ある"), the FGD run (units/U05.md). aggregate/aggregate.py groups runs by this
+// string to diff one scheduler against another (Tetris, added in units/U06.md, gets
+// its own description).
+const fgdSchedulerProfile = "FGD"
+
+// schedulerName is the kube-scheduler profile name every input version's Pods ask for
+// (scenarios/clusterdata's buildJobBase passes this same name as its Pods'
+// schedulerName), so the FGD profile (fgd.SchedulerOptions) must claim it too, or
+// kube-scheduler would leave every Pod waiting for a profile that never answers.
+const schedulerName = "default-scheduler"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stderr, nil, nil))
@@ -148,7 +153,7 @@ func run(
 		ReferenceCommit:  refCommit,
 		InputSeed:        strconv.FormatInt(*seed, 10),
 		Rho:              *targetRho,
-		SchedulerProfile: schedulerProfile,
+		SchedulerProfile: fgdSchedulerProfile,
 	}
 
 	// evaluator.WithRecordWriterFactory takes priority over
@@ -160,6 +165,24 @@ func run(
 		cfgOpts = append(cfgOpts, evaluator.WithRecordWriterFactory(recordWriterFactory))
 	}
 
+	// FGD's arrival task distribution (units/U05.md "到着するタスクの分布は、
+	// 入力の版の Pod の一覧から、実行の前に 1 回だけ求める") is built once from
+	// this input version's own Pods, shared by every iteration's scheduler
+	// (fgd.SchedulerOptions' registry constructs a fresh plugin instance per run,
+	// definition.KubeSchedulerSpec's own doc comment on Registry: "実行ごとに
+	// スケジューラが作り直される", but all of them consult the same distribution).
+	requests, err := gpuRequestsFromEvents(events)
+	if err != nil {
+		fmt.Fprintf(stderr, "run: %v\n", err)
+		return 1
+	}
+	dist := fgd.BuildDistribution(requests)
+	registry, schedOpts, err := fgd.SchedulerOptions(schedulerName, dist)
+	if err != nil {
+		fmt.Fprintf(stderr, "run: %v\n", err)
+		return 1
+	}
+
 	eval, err := evaluator.New(
 		evaluator.WithConfig(
 			consts.UserID, consts.KubeconfigPath, consts.EtcdPrefix, consts.EtcdURL,
@@ -168,18 +191,60 @@ func run(
 			cfgOpts...,
 		),
 		evaluator.WithMetricStores(),
-		// No scheduler.Option is passed, so the scenario runs the default
-		// kube-scheduler profile; a command that needs a specific profile
-		// (FGD, Tetris, ...) builds its own scenario with scheduler.WithProfiles
-		// instead of this one (units/U01.md).
-		evaluator.WithScenario(scenarioID(*targetRho), *iterations, eventsGenerator(events), nil, identity),
+		evaluator.WithScenario(scenarioID(*targetRho), *iterations, eventsGenerator(events), registry, identity, schedOpts...),
 	)
 	if err != nil {
 		fmt.Fprintf(stderr, "run: %v\n", err)
 		return 1
 	}
 
-	return eval.Run(context.Background())
+	start := time.Now()
+	code := eval.Run(context.Background())
+	// units/U05.md "1 本ごとにかかった時間を表示する": a spec that scales this
+	// experiment up (to the full openb trace, or more iterations) uses this to
+	// estimate how long a larger run would take.
+	fmt.Fprintf(stderr, "run: %s took %s\n", fgdSchedulerProfile, time.Since(start))
+	return code
+}
+
+// gpuRequestsFromEvents reads every Pod this input version submits as an
+// fgd.Request, out of the Create events whose Object is a Pod's ReplicaSet
+// (scenarios/clusterdata's buildInputVersionJob: one ReplicaSet per Pod, replicas 1).
+// Node events (the input version's other kind) carry no such Request and are skipped.
+// clusterdata.BuildInputVersion writes the GPU annotations it reads here itself
+// (fmt.Sprintf("%d", ...)), so a malformed one is this command's own bug, not bad
+// input to recover from; it fails the whole run rather than silently treating the Pod
+// as asking for no GPU.
+func gpuRequestsFromEvents(events []definition.Event) ([]fgd.Request, error) {
+	var requests []fgd.Request
+	for _, e := range events {
+		rs, ok := e.Object().(*appsv1.ReplicaSet)
+		if !ok {
+			continue
+		}
+		var milliCPU int64
+		for _, c := range rs.Spec.Template.Spec.Containers {
+			milliCPU += c.Resources.Requests.Cpu().MilliValue()
+		}
+		req := fgd.Request{MilliCPU: milliCPU}
+		if milliRaw, ok := rs.Spec.Template.Annotations[fgd.MilliAnnotationKey]; ok {
+			milli, err := strconv.ParseInt(milliRaw, 10, 64)
+			if err != nil {
+				return nil, fmt.Errorf("gpuRequestsFromEvents: pod %s: invalid %s annotation %q: %w", rs.Name, fgd.MilliAnnotationKey, milliRaw, err)
+			}
+			req.MilliGPU = milli
+			req.GPUCount = 1
+			if countRaw, ok := rs.Spec.Template.Annotations[fgd.CountAnnotationKey]; ok {
+				count, err := strconv.Atoi(countRaw)
+				if err != nil {
+					return nil, fmt.Errorf("gpuRequestsFromEvents: pod %s: invalid %s annotation %q: %w", rs.Name, fgd.CountAnnotationKey, countRaw, err)
+				}
+				req.GPUCount = count
+			}
+		}
+		requests = append(requests, req)
+	}
+	return requests, nil
 }
 
 // eventsGenerator adapts a precomputed event slice (clusterdata.BuildInputVersion's
