@@ -351,3 +351,65 @@ func TestSchedule_BreaksATieByEarlierSubmissionOrder(t *testing.T) {
 		t.Errorf("placed %v, want the earlier-submitted pod (tied scores break by submission order)", got)
 	}
 }
+
+// TestSchedule_EstimatesDurationByShapeIgnoringMemory covers spec.md's 決まり 4: the
+// "same shape" a completion's duration is grouped by is (CPU, GPU の割合, GPU の枚数)
+// only — memory does not take part. Two completions whose MilliCPU/GPUMilli/GPUCount
+// match candidate C but whose MemoryBytes differs from C's (and from each other) must
+// still count toward C's own-shape median; grouping by the full definition.Request
+// (MemoryBytes included) would instead miss both and fall back to the median across
+// every completion, including two unrelated decoys, which is a very different number
+// and flips which of two candidates wins.
+func TestSchedule_EstimatesDurationByShapeIgnoringMemory(t *testing.T) {
+	node := definition.Node{
+		Name: "n",
+		// MemoryBytes capacity/free is large relative to the requests' tiny memory
+		// values (1, 2, 10, 77 bytes) so definition.Node.Place's memory fit check
+		// passes and alignment's own memory term stays negligible, keeping this test
+		// about the shape key (ignoring memory), not about memory's own weight.
+		Capacity: definition.Resources{MilliCPU: 1000, MemoryBytes: 1_000_000},
+		Free:     definition.Resources{MilliCPU: 1000, MemoryBytes: 1_000_000},
+		FreePods: 10,
+	}
+	// C's own exact Request never appears among the completions (its MemoryBytes, 10,
+	// matches none of sameShapeA/B's 1 and 2): grouping by shape (ignoring memory) must
+	// still use sameShapeA/B's duration (median 1s), not the "all completions" fallback.
+	reqC := definition.Request{MilliCPU: 500, MemoryBytes: 10}
+	sameShapeA := definition.Request{MilliCPU: 500, MemoryBytes: 1}
+	sameShapeB := definition.Request{MilliCPU: 500, MemoryBytes: 2}
+	// E's own exact shape does appear among the completions, so its estimate is the
+	// same 2s under either grouping — a stable point of comparison.
+	reqE := definition.Request{MilliCPU: 200, MemoryBytes: 77}
+
+	s := definition.ClusterState{
+		Nodes: []definition.Node{node},
+		Pending: []definition.PendingPod{
+			{Key: podKey("c"), Request: reqC},
+			{Key: podKey("e"), Request: reqE},
+		},
+		Completed: []definition.CompletedPod{
+			completedOf(sameShapeA, 1*time.Second),
+			completedOf(sameShapeB, 1*time.Second),
+			completedOf(reqE, 2*time.Second),
+			// Decoys of an unrelated shape: enough of them, at 1000s each, that the
+			// "all completions" median (6 durations: 1,1,2,1000,1000,1000 -> average
+			// of the two middle, 501s) is wildly larger than the correct same-shape
+			// median (1s). Falling back to it (wrongly, if memory were part of the
+			// shape key) would flip the winner from C to E.
+			completedOf(definition.Request{MilliCPU: 999}, 1000*time.Second),
+			completedOf(definition.Request{MilliCPU: 999}, 1000*time.Second),
+			completedOf(definition.Request{MilliCPU: 999}, 1000*time.Second),
+		},
+	}
+
+	decisions, err := Scheduler{}.Schedule(context.Background(), s)
+	if err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+	if len(decisions) != 2 {
+		t.Fatalf("got %d decisions, want 2 (both requests fit the node together): %+v", decisions, decisions)
+	}
+	if got := bindOf(t, decisions[0]).Pod; got != podKey("c") {
+		t.Errorf("first round placed %v, want pod c (its same-shape completions, 1s each, must be used despite differing in memory; using the all-completions fallback instead would make e win)", got)
+	}
+}
