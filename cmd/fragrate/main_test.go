@@ -24,13 +24,25 @@ const fragrateOnePodCSV = "name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu_spec,
 	"openb-pod-0000,0,1,1,500,,LS,Running,0,10,0\n" +
 	"openb-pod-0001,1000,1,0,0,,LS,Running,10,20,10\n"
 
+// recordHeaderLine builds a record's header line, with input_seed/rho/
+// trace_version matching runFragrate's --seed=1 and --pods=.../pods.csv
+// (round1 review, correctness Must: fragrate now checks the record's header
+// against --seed/--rho/--pods, so every test record needs a header that
+// actually matches the flags runFragrate passes).
+func recordHeaderLine(rho string) string {
+	return `{"input":{"input_seed":"1","rho":` + rho + `,"trace_version":"pods"}}`
+}
+
 // 1つのGPU共有Pod（半分の要求）が、1本のGPUを持つノードに投入され、10秒後に
-// bindされる。
-const recordText = `{"evaluation_id":"eval-1"}
-{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"node-1","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1"}}
+// bindされる。gpu-0の値は、評価器が実際に書く形(strconv.Itoaの素の整数、
+// milliそのもの)にそろえている。1000=1枚分、500=半分（round1レビュー、
+// correctnessのMust: Kubernetesの数量記法("500m"等)で書くと、本番の記録とは
+// 違う書き方になり、q.MilliValue()での1000倍の取り違えがテストで検知できない）。
+const recordText = `{"input":{"input_seed":"1","rho":0.5,"trace_version":"pods"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"node-1","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
 {"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
 {"time":"2024-01-01T00:00:10.000000000Z","seq":3,"operation":"assign_node","component_id":"instance-1","task_id":"task-1","state":"assigned_node","after":"node-1"}
-{"time":"2024-01-01T00:00:10.000000000Z","seq":4,"operation":"assign_node","component_id":"node-1","task_id":"task-1","state":"allocated_resource","state_key":"instance-1","after":{"cpu":"0","gpu-0":"500m"}}
+{"time":"2024-01-01T00:00:10.000000000Z","seq":4,"operation":"assign_node","component_id":"node-1","task_id":"task-1","state":"allocated_resource","state_key":"instance-1","after":{"cpu":"0","gpu-0":"500"}}
 {"time":"2024-01-01T00:00:10.000000000Z","seq":5,"operation":"start","component_id":"instance-1","task_id":"task-1","state":"instance_status","before":"pending","after":"running"}
 `
 
@@ -118,14 +130,14 @@ func TestRun_FailsWhenRecordPathDoesNotExist(t *testing.T) {
 
 // Podが完了してreleaseされると、GPUの空きが元に戻る（割り当てを戻し忘れる
 // バグがあれば、t=15でも空きが500のままになる）。
-const releaseRecordText = `{"evaluation_id":"eval-1"}
-{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"node-1","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1"}}
+const releaseRecordText = `{"input":{"input_seed":"1","rho":0.5,"trace_version":"pods"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"node-1","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
 {"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
 {"time":"2024-01-01T00:00:05.000000000Z","seq":3,"operation":"assign_node","component_id":"instance-1","task_id":"task-1","state":"assigned_node","after":"node-1"}
-{"time":"2024-01-01T00:00:05.000000000Z","seq":4,"operation":"assign_node","component_id":"node-1","task_id":"task-1","state":"allocated_resource","state_key":"instance-1","after":{"gpu-0":"500m"}}
+{"time":"2024-01-01T00:00:05.000000000Z","seq":4,"operation":"assign_node","component_id":"node-1","task_id":"task-1","state":"allocated_resource","state_key":"instance-1","after":{"gpu-0":"500"}}
 {"time":"2024-01-01T00:00:05.000000000Z","seq":5,"operation":"start","component_id":"instance-1","task_id":"task-1","state":"instance_status","before":"pending","after":"running"}
 {"time":"2024-01-01T00:00:15.000000000Z","seq":6,"operation":"complete","component_id":"instance-1","task_id":"task-1","state":"instance_status","before":"running","after":"completed"}
-{"time":"2024-01-01T00:00:15.000000000Z","seq":7,"operation":"release","component_id":"node-1","task_id":"task-1","state":"allocated_resource","state_key":"instance-1","before":{"gpu-0":"500m"},"after":null}
+{"time":"2024-01-01T00:00:15.000000000Z","seq":7,"operation":"release","component_id":"node-1","task_id":"task-1","state":"allocated_resource","state_key":"instance-1","before":{"gpu-0":"500"},"after":null}
 `
 
 func TestRun_TracksReleaseFreeingGPU(t *testing.T) {
@@ -160,8 +172,8 @@ func TestRun_TracksReleaseFreeingGPU(t *testing.T) {
 // GPUの無いノード(resource_capacityにgpu-*キーが無い)は、断片化・空きGPUの
 // 計算から除かれる。node-2のcpu容量(5コア=5000m)がgpu_free_milliに混ざって
 // いないことまで確かめる。
-const noGPUNodeRecordText = `{"evaluation_id":"eval-1"}
-{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"node-1","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1"}}
+const noGPUNodeRecordText = `{"input":{"input_seed":"1","rho":0.5,"trace_version":"pods"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"node-1","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
 {"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"register_node","component_id":"node-2","state":"resource_capacity","after":{"cpu":"5"}}
 {"time":"2024-01-01T00:00:00.000000000Z","seq":3,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
 {"time":"2024-01-01T00:00:10.000000000Z","seq":4,"operation":"create_task","component_id":"instance-2","task_id":"task-2","state":"instance_status","after":"pending"}
@@ -201,12 +213,12 @@ const multiPodOrderingPodsCSV = "name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu
 	"openb-pod-0000,0,1,1,300,,LS,Running,0,10,0\n" +
 	"openb-pod-0001,0,1,1,700,,LS,Running,10,20,10\n"
 
-const multiPodOrderingRecordText = `{"evaluation_id":"eval-1"}
-{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"node-1","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1"}}
+const multiPodOrderingRecordText = `{"input":{"input_seed":"1","rho":0.3,"trace_version":"pods"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"node-1","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
 {"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
 {"time":"2024-01-01T00:00:10.000000000Z","seq":3,"operation":"create_task","component_id":"instance-2","task_id":"task-2","state":"instance_status","after":"pending"}
 {"time":"2024-01-01T00:00:10.000000000Z","seq":4,"operation":"assign_node","component_id":"instance-1","task_id":"task-1","state":"assigned_node","after":"node-1"}
-{"time":"2024-01-01T00:00:10.000000000Z","seq":5,"operation":"assign_node","component_id":"node-1","task_id":"task-1","state":"allocated_resource","state_key":"instance-1","after":{"gpu-0":"300m"}}
+{"time":"2024-01-01T00:00:10.000000000Z","seq":5,"operation":"assign_node","component_id":"node-1","task_id":"task-1","state":"allocated_resource","state_key":"instance-1","after":{"gpu-0":"300"}}
 {"time":"2024-01-01T00:00:10.000000000Z","seq":6,"operation":"start","component_id":"instance-1","task_id":"task-1","state":"instance_status","before":"pending","after":"running"}
 `
 
@@ -233,5 +245,184 @@ func TestRun_MatchesEachCreateTaskToItsOwnRequestInOrder(t *testing.T) {
 	// なってしまう。
 	if !strings.HasSuffix(lines[2], ",700") {
 		t.Errorf("row 2 (t=10) = %q, want pending_gpu_request_milli=700 (task-2's own request, not task-1's)", lines[2])
+	}
+}
+
+// --record の中身が壊れている(JSONとして妥当でない行がある)と、終了コードが
+// 0でなく、stderrにその旨が出る。testing.md R8の「記録が壊れているときに
+// 失敗すること」を、ファイルが存在しない場合(TestRun_FailsWhenRecordPathDoes
+// NotExist)とは別に確かめる。
+func TestRun_FailsWhenRecordHasAMalformedLine(t *testing.T) {
+	malformed := recordHeaderLine("0.5") + "\nnot json at all\n"
+
+	code, _, stderr := runFragrate(t, fragrateNodesCSV, fragrateOnePodCSV, malformed, "0.5")
+
+	if code == 0 {
+		t.Fatalf("exit code = 0, want nonzero")
+	}
+	if stderr == "" {
+		t.Errorf("stderr is empty, want an error message")
+	}
+}
+
+// create_task の出現数が、入力の版から得たrequestsの件数より多いと、
+// buildFragmentationSeries がエラーを返す(対応付けの前提が崩れた経路。
+// handoffの「置いた仮定」が崩れたときの経路でもある)。
+const tooManyCreateTasksRecordText = `{"input":{"input_seed":"1","rho":0.5,"trace_version":"pods"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
+{"time":"2024-01-01T00:00:10.000000000Z","seq":2,"operation":"create_task","component_id":"instance-2","task_id":"task-2","state":"instance_status","after":"pending"}
+{"time":"2024-01-01T00:00:20.000000000Z","seq":3,"operation":"create_task","component_id":"instance-3","task_id":"task-3","state":"instance_status","after":"pending"}
+`
+
+func TestRun_FailsWhenRecordHasMoreCreateTasksThanRequests(t *testing.T) {
+	// fragrateOnePodCSV は2つのPod(2つのrequests)しか持たないが、記録には
+	// 3つのcreate_taskがある。
+	code, _, stderr := runFragrate(t, fragrateNodesCSV, fragrateOnePodCSV, tooManyCreateTasksRecordText, "0.5")
+
+	if code == 0 {
+		t.Fatalf("exit code = 0, want nonzero")
+	}
+	if stderr == "" {
+		t.Errorf("stderr is empty, want an error message")
+	}
+}
+
+// 2台以上のGPUノードがあるとき、断片化の量と空きGPUはノードをまたいで合計
+// される(上書きや二重計算になっていない)。
+const twoGPUNodesRecordText = `{"input":{"input_seed":"1","rho":0.5,"trace_version":"pods"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"node-1","state":"resource_capacity","after":{"gpu-0":"1000"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"register_node","component_id":"node-2","state":"resource_capacity","after":{"gpu-0":"1000"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":3,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":4,"operation":"create_task","component_id":"instance-2","task_id":"task-2","state":"instance_status","after":"pending"}
+`
+
+func TestRun_SumsFragmentationAndFreeGPUAcrossMultipleGPUNodes(t *testing.T) {
+	code, outputPath, stderr := runFragrate(t, fragrateNodesCSV, fragrateOnePodCSV, twoGPUNodesRecordText, "0.5")
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	content, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("failed to read %s: %v", outputPath, err)
+	}
+	lines := strings.Split(strings.TrimRight(string(content), "\n"), "\n")
+	if len(lines) != 2 { // header + t=0
+		t.Fatalf("output has %d line(s), want 2:\n%s", len(lines), content)
+	}
+	// 各ノードは1000の空きGPUを持ち、どちらも断片化500(0.5*1000、CPUだけの
+	// クラスの重み分)を出す。合計すれば2000/1000。上書きや二重計算なら
+	// 1000/500のままになる。
+	if !strings.HasSuffix(lines[1], ",1000,2000,500") {
+		t.Errorf("row 1 (t=0) = %q, want it to end with ,1000,2000,500 (summed across both GPU nodes)", lines[1])
+	}
+}
+
+// ノードが登録解除(deregister_node)されると、それ以降の時点ではそのノードの
+// 容量がgpu_free_milliに残らない。
+const deregisterNodeRecordText = `{"input":{"input_seed":"1","rho":0.5,"trace_version":"pods"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"node-1","state":"resource_capacity","after":{"gpu-0":"1000"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
+{"time":"2024-01-01T00:00:05.000000000Z","seq":3,"operation":"deregister_node","component_id":"node-1","state":"node_information","before":true,"after":null}
+{"time":"2024-01-01T00:00:05.000000000Z","seq":4,"operation":"create_task","component_id":"instance-2","task_id":"task-2","state":"instance_status","after":"pending"}
+`
+
+func TestRun_RemovesDeregisteredNodesFromFreeGPU(t *testing.T) {
+	code, outputPath, stderr := runFragrate(t, fragrateNodesCSV, fragrateOnePodCSV, deregisterNodeRecordText, "0.5")
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	content, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("failed to read %s: %v", outputPath, err)
+	}
+	lines := strings.Split(strings.TrimRight(string(content), "\n"), "\n")
+	if len(lines) != 3 { // header + t=0,5
+		t.Fatalf("output has %d line(s), want 3:\n%s", len(lines), content)
+	}
+	// t=0: node-1の空きGPUは1000。
+	if !strings.HasSuffix(lines[1], ",1000,500") {
+		t.Errorf("row 1 (t=0) = %q, want it to end with ,1000,500", lines[1])
+	}
+	// t=5: node-1が登録解除され、GPUノードが無くなるので空きGPUは0になる
+	// (登録解除を反映していなければ1000のまま残る)。
+	if !strings.HasSuffix(lines[2], ",0,0,500") {
+		t.Errorf("row 2 (t=5, after deregister) = %q, want it to end with ,0,0,500", lines[2])
+	}
+}
+
+// 配置される前にdeleteされたPod(startを経ない)は、それ以降
+// pendingInstancesに残らず、待機中のGPU要求にも入らない。
+const deleteBeforeStartRecordText = `{"input":{"input_seed":"1","rho":0.3,"trace_version":"pods"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
+{"time":"2024-01-01T00:00:10.000000000Z","seq":2,"operation":"create_task","component_id":"instance-2","task_id":"task-2","state":"instance_status","after":"pending"}
+{"time":"2024-01-01T00:00:15.000000000Z","seq":3,"operation":"delete","component_id":"instance-1","task_id":"task-1","state":"instance_status","before":"pending","after":"deleted"}
+`
+
+func TestRun_RemovesDeletedPendingInstanceFromPendingGPURequest(t *testing.T) {
+	code, outputPath, stderr := runFragrate(t, fragrateNodesCSV, multiPodOrderingPodsCSV, deleteBeforeStartRecordText, "0.3")
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	content, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("failed to read %s: %v", outputPath, err)
+	}
+	lines := strings.Split(strings.TrimRight(string(content), "\n"), "\n")
+	if len(lines) != 4 { // header + t=0,10,15
+		t.Fatalf("output has %d line(s), want 4:\n%s", len(lines), content)
+	}
+	// t=0: task-1(300milli)だけ待機中。
+	if !strings.HasSuffix(lines[1], ",300") {
+		t.Errorf("row 1 (t=0) = %q, want pending_gpu_request_milli=300", lines[1])
+	}
+	// t=10: task-1(300)とtask-2(700)の両方が待機中。
+	if !strings.HasSuffix(lines[2], ",1000") {
+		t.Errorf("row 2 (t=10) = %q, want pending_gpu_request_milli=1000", lines[2])
+	}
+	// t=15: task-1はstartを経ずにdeleteされ、待機中から外れる。task-2(700)だけ残る。
+	if !strings.HasSuffix(lines[3], ",700") {
+		t.Errorf("row 3 (t=15, after delete) = %q, want pending_gpu_request_milli=700 (task-1 removed without ever starting)", lines[3])
+	}
+}
+
+// 完了したPodはReplicaSetに1つの複製を保つため常にrecreateされる
+// (round1レビュー、correctnessのMust: この実験ではrecreateは例外ではなく
+// 常に起きるので、recreateを待機中に数えないとpending_gpu_request_milliが
+// 系統的に過小になる)。recreateされたinstanceも、新しいrequestを消費せず
+// (同じtaskのまま)待機中のGPU要求に数えられることを確かめる。
+const recreateRecordText = `{"input":{"input_seed":"1","rho":0.5,"trace_version":"pods"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
+{"time":"2024-01-01T00:00:05.000000000Z","seq":2,"operation":"delete","component_id":"instance-1","task_id":"task-1","state":"instance_status","before":"pending","after":"deleted"}
+{"time":"2024-01-01T00:00:05.000000000Z","seq":3,"operation":"recreate","component_id":"instance-1b","task_id":"task-1","state":"instance_status","after":"pending"}
+{"time":"2024-01-01T00:00:10.000000000Z","seq":4,"operation":"create_task","component_id":"instance-2","task_id":"task-2","state":"instance_status","after":"pending"}
+`
+
+func TestRun_CountsARecreatedInstanceAsPendingWithoutConsumingANewRequest(t *testing.T) {
+	code, outputPath, stderr := runFragrate(t, fragrateNodesCSV, fragrateOnePodCSV, recreateRecordText, "0.5")
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	content, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("failed to read %s: %v", outputPath, err)
+	}
+	lines := strings.Split(strings.TrimRight(string(content), "\n"), "\n")
+	if len(lines) != 4 { // header + t=0,5,10
+		t.Fatalf("output has %d line(s), want 4:\n%s", len(lines), content)
+	}
+	// t=5: instance-1がdeleteされ、同じtask-1のrecreate(instance-1b)が
+	// すぐに待機中になる。requestsを使い切っていなければ(まだtask-2の分が
+	// 残っている)、t=10のcreate_taskがrequestIdxオーバーフローにならない。
+	if !strings.HasSuffix(lines[2], ",500") {
+		t.Errorf("row 2 (t=5, after recreate) = %q, want pending_gpu_request_milli=500 (task-1's own request, not a new one)", lines[2])
+	}
+	// t=10: task-2(CPUだけ、GPU要求0)が追加されても、待機中のGPU要求は
+	// task-1のrecreateされたinstanceの分(500)のままで変わらない。
+	if !strings.HasSuffix(lines[3], ",500") {
+		t.Errorf("row 3 (t=10) = %q, want pending_gpu_request_milli=500 (the recreated instance is still pending)", lines[3])
 	}
 }

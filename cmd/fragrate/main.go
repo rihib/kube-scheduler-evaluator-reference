@@ -10,11 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	appsv1 "k8s.io/api/apps/v1"
-
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
-	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 )
 
 func main() {
@@ -27,7 +24,7 @@ func main() {
 // and --output, and writes --record's fragmentation time series to --output
 // as CSV.
 func run(args []string, stderr io.Writer) int {
-	fs := flagSetWithArgs(args, stderr)
+	fs := parseFragrateFlags(args, stderr)
 	if fs == nil {
 		return 2
 	}
@@ -58,13 +55,23 @@ func run(args []string, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "fragrate: %v\n", err)
 		return 1
 	}
-	requests, err := gpuRequestsFromEvents(events)
+	requests, err := fgd.RequestsFromEvents(events)
 	if err != nil {
 		fmt.Fprintf(stderr, "fragrate: %v\n", err)
 		return 1
 	}
 
-	rows, err := buildFragmentationSeries(string(recordText), requests)
+	// traceVersion is derived from --pods the same way cmd/run derives it for
+	// the record's own header (cmd/run/main.go), so the two sides compare
+	// the same string.
+	traceVersion := strings.TrimSuffix(filepath.Base(fs.podsPath), ".csv")
+	expected := expectedHeader{
+		InputSeed:    strconv.FormatInt(fs.seed, 10),
+		Rho:          fs.rho,
+		TraceVersion: traceVersion,
+	}
+
+	rows, err := buildFragmentationSeries(string(recordText), requests, expected)
 	if err != nil {
 		fmt.Fprintf(stderr, "fragrate: %v\n", err)
 		return 1
@@ -83,7 +90,10 @@ type fragrateFlags struct {
 	rho, shrink                                 float64
 }
 
-func flagSetWithArgs(args []string, stderr io.Writer) *fragrateFlags {
+// parseFragrateFlags parses args and validates them, returning the parsed
+// *fragrateFlags or nil on any failure (round1 review, maintainability nits:
+// renamed from flagSetWithArgs, which read as if it returned a *flag.FlagSet).
+func parseFragrateFlags(args []string, stderr io.Writer) *fragrateFlags {
 	fs := flag.NewFlagSet("fragrate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	nodesPath := fs.String("nodes", ".cache/clusterdata/openb_node_list_all_node.csv", "openb node list CSV (the same one --record's run used)")
@@ -104,26 +114,6 @@ func flagSetWithArgs(args []string, stderr io.Writer) *fragrateFlags {
 		nodesPath: *nodesPath, podsPath: *podsPath, recordPath: *recordPath, outputPath: *outputPath,
 		seed: *seed, rho: *rho, shrink: *shrink,
 	}
-}
-
-// gpuRequestsFromEvents is cmd/run's own helper of the same name: every Pod
-// this input version submits, as an fgd.Request, in submission order (the
-// order buildFragmentationSeries needs to match requests against the
-// record's create_task transitions).
-func gpuRequestsFromEvents(events []definition.Event) ([]fgd.Request, error) {
-	var requests []fgd.Request
-	for _, e := range events {
-		rs, ok := e.Object().(*appsv1.ReplicaSet)
-		if !ok {
-			continue
-		}
-		req, err := fgd.RequestFromAnnotations(rs.Spec.Template.Spec.Containers, rs.Spec.Template.Annotations)
-		if err != nil {
-			return nil, fmt.Errorf("gpuRequestsFromEvents: pod %s: %w", rs.Name, err)
-		}
-		requests = append(requests, req)
-	}
-	return requests, nil
 }
 
 // writeSeriesCSV writes rows as CSV to path, creating its parent directories
