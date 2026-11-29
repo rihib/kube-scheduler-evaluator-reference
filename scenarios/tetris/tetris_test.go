@@ -500,7 +500,7 @@ func TestSchedule_MemoryRequestDimensionDecidesAlignmentRanking(t *testing.T) {
 //
 //	manyGPUs: 4 x 200 = 800 GPU milli -> a = 0.5 + (800/10000)*0.5 = 0.54, p = (0.5 + 0.08)*10 = 5.8
 //	oneGPU:   1 x 600 = 600 GPU milli -> a = 0.5 + (600/10000)*0.5 = 0.53, p = (0.5 + 0.06)*10 = 5.6
-//	ε = mean a / mean p = 0.535/5.7, so a − ε·p is 0.0053 for manyGPUs and 0.0141 for
+//	ε = mean a / mean p = 0.535/5.7, so a − ε·p is −0.0044 for manyGPUs and +0.0044 for
 //	oneGPU: oneGPU wins.
 //
 // Dropping p's GPU term (both p = 5) or dropping its GPUCount factor (manyGPUs' GPU
