@@ -1019,6 +1019,11 @@ def test_render_experiment_report_includes_two_columns_and_origin_for_every_deci
     for label in ["JCTの平均", "JCTの中央値", "makespan"]:
         assert label in report
     assert "待機時間" in report
+    # 置けない空き資源の量は資源ごとに1行出て、ラベルが単位まで名乗る
+    # (round3レビューのMust 4、round4レビューのtest Must: 用語集の定義は
+    # 時間での積分なので、値の単位は「資源の量×秒」で、ほかの指標のような
+    # 時間平均ではない。報告を読む人にはラベルだけがそれを伝える)。
+    assert "置けない空き資源の量:cpu(資源の量×秒)" in report
     # 各指標がFGD論文/Tetris論文/共通のどれかが分かる(decisions.mdの決まり12)。
     assert report.count("FGDの論文") >= 1
     assert report.count("Tetrisの論文") >= 1
@@ -1050,6 +1055,12 @@ def test_render_experiment_report_includes_limitations_section() -> None:
     assert "縮めた" in limitations
     # unplaceable_freeがGPUを求めていないことの明記(round1レビュー、correctness Must)。
     assert "GPU" in limitations
+    # 置けない空き資源の量が、用語集の定義どおり時間での積分であることと、その
+    # 単位の明記(round3レビューのMust 4、round4レビューのtest Must)。ほかの
+    # 指標と同じ時間平均だと読まれると、報告の数値を1/投入期間の長さだけ
+    # 取り違えたまま論文に書くことになる。
+    assert "積分" in limitations
+    assert "資源の量×秒" in limitations
 
 
 class FakeExperimentWriter:
