@@ -61,7 +61,7 @@ func TestSchedule_PicksHigherAlignmentMinusEpsilonTimesWorkOverHigherAlignmentAl
 		t.Fatalf("Schedule: %v", err)
 	}
 	if len(decisions) != 1 {
-		t.Fatalf("got %d decisions, want 1 (the node has room for only one of the two requests): %+v", decisions, decisions)
+		t.Fatalf("got %d decisions, want 1 (the node has room for only one of the two requests): %+v", len(decisions), decisions)
 	}
 	if got := bindOf(t, decisions[0]).Pod; got != podKey("low-alignment") {
 		t.Errorf("placed %v, want the low-alignment pod (its much smaller estimated work wins once ε·p is subtracted)", got)
@@ -91,7 +91,7 @@ func TestSchedule_GreedilyFillsANodeWithEveryPodThatFits(t *testing.T) {
 		t.Fatalf("Schedule: %v", err)
 	}
 	if len(decisions) != 2 {
-		t.Fatalf("got %d decisions, want 2 (both pods fit on the node together): %+v", decisions, decisions)
+		t.Fatalf("got %d decisions, want 2 (both pods fit on the node together): %+v", len(decisions), decisions)
 	}
 	placedPods := map[definition.PodKey]bool{bindOf(t, decisions[0]).Pod: true, bindOf(t, decisions[1]).Pod: true}
 	if !placedPods[podKey("a")] || !placedPods[podKey("b")] {
@@ -123,7 +123,7 @@ func TestSchedule_VisitsNodesInTheGivenOrder(t *testing.T) {
 		t.Fatalf("Schedule: %v", err)
 	}
 	if len(decisions) != 2 {
-		t.Fatalf("got %d decisions, want 2: %+v", decisions, decisions)
+		t.Fatalf("got %d decisions, want 2: %+v", len(decisions), decisions)
 	}
 	nodeCounts := map[string]int{}
 	for _, d := range decisions {
@@ -157,7 +157,7 @@ func TestSchedule_SharesAGPUAtItsBestFitIndex(t *testing.T) {
 		t.Fatalf("Schedule: %v", err)
 	}
 	if len(decisions) != 1 {
-		t.Fatalf("got %d decisions, want 1: %+v", decisions, decisions)
+		t.Fatalf("got %d decisions, want 1: %+v", len(decisions), decisions)
 	}
 	if got := bindOf(t, decisions[0]).GPUIndexes; len(got) != 1 || got[0] != 0 {
 		t.Errorf("GPUIndexes = %v, want [0] (GPU 0's 700 free is the smallest that still fits 500)", got)
@@ -191,7 +191,7 @@ func TestSchedule_TakesLowestIndexedIdleGPUsForAWholeGPURequest(t *testing.T) {
 		t.Fatalf("Schedule: %v", err)
 	}
 	if len(decisions) != 1 {
-		t.Fatalf("got %d decisions, want 1: %+v", decisions, decisions)
+		t.Fatalf("got %d decisions, want 1: %+v", len(decisions), decisions)
 	}
 	if got := bindOf(t, decisions[0]).GPUIndexes; len(got) != 2 || got[0] != 0 || got[1] != 1 {
 		t.Errorf("GPUIndexes = %v, want [0 1] (the two lowest-indexed idle GPUs)", got)
@@ -239,7 +239,7 @@ func TestSchedule_EstimatesDurationAsMedianOfSameShapeCompletions(t *testing.T) 
 		t.Fatalf("Schedule: %v", err)
 	}
 	if len(decisions) != 2 {
-		t.Fatalf("got %d decisions, want 2 (both requests fit the node together): %+v", decisions, decisions)
+		t.Fatalf("got %d decisions, want 2 (both requests fit the node together): %+v", len(decisions), decisions)
 	}
 	if got := bindOf(t, decisions[0]).Pod; got != podKey("a") {
 		t.Errorf("first round placed %v, want pod a (median duration 1s beats pod b's median 5s once weighed by ε, unlike with the mean, which would pick b)", got)
@@ -282,7 +282,7 @@ func TestSchedule_FallsBackToTheMedianOfAllCompletionsWhenNoneSharesTheShape(t *
 		t.Fatalf("Schedule: %v", err)
 	}
 	if len(decisions) != 2 {
-		t.Fatalf("got %d decisions, want 2 (both requests fit the node together): %+v", decisions, decisions)
+		t.Fatalf("got %d decisions, want 2 (both requests fit the node together): %+v", len(decisions), decisions)
 	}
 	if got := bindOf(t, decisions[0]).Pod; got != podKey("matched") {
 		t.Errorf("first round placed %v, want the matched pod (the unmatched pod's fallback estimated work of 36 outweighs its higher alignment)", got)
@@ -313,7 +313,7 @@ func TestSchedule_TreatsNoCompletionsAsZeroRemainingWork(t *testing.T) {
 		t.Fatalf("Schedule: %v", err)
 	}
 	if len(decisions) != 2 {
-		t.Fatalf("got %d decisions, want 2: %+v", decisions, decisions)
+		t.Fatalf("got %d decisions, want 2: %+v", len(decisions), decisions)
 	}
 	if got := bindOf(t, decisions[0]).Pod; got != podKey("high") {
 		t.Errorf("first round placed %v, want the higher-alignment pod (no completions means every p is 0)", got)
@@ -345,7 +345,7 @@ func TestSchedule_BreaksATieByEarlierSubmissionOrder(t *testing.T) {
 		t.Fatalf("Schedule: %v", err)
 	}
 	if len(decisions) != 1 {
-		t.Fatalf("got %d decisions, want 1 (the node has room for only one): %+v", decisions, decisions)
+		t.Fatalf("got %d decisions, want 1 (the node has room for only one): %+v", len(decisions), decisions)
 	}
 	if got := bindOf(t, decisions[0]).Pod; got != podKey("earlier") {
 		t.Errorf("placed %v, want the earlier-submitted pod (tied scores break by submission order)", got)
@@ -407,7 +407,7 @@ func TestSchedule_EstimatesDurationByShapeIgnoringMemory(t *testing.T) {
 		t.Fatalf("Schedule: %v", err)
 	}
 	if len(decisions) != 2 {
-		t.Fatalf("got %d decisions, want 2 (both requests fit the node together): %+v", decisions, decisions)
+		t.Fatalf("got %d decisions, want 2 (both requests fit the node together): %+v", len(decisions), decisions)
 	}
 	if got := bindOf(t, decisions[0]).Pod; got != podKey("c") {
 		t.Errorf("first round placed %v, want pod c (its same-shape completions, 1s each, must be used despite differing in memory; using the all-completions fallback instead would make e win)", got)
@@ -447,7 +447,7 @@ func TestSchedule_GPURequestDimensionDecidesAlignmentRanking(t *testing.T) {
 		t.Fatalf("Schedule: %v", err)
 	}
 	if len(decisions) != 2 {
-		t.Fatalf("got %d decisions, want 2 (both fit the node together, 100+900 CPU): %+v", decisions, decisions)
+		t.Fatalf("got %d decisions, want 2 (both fit the node together, 100+900 CPU): %+v", len(decisions), decisions)
 	}
 	if got := bindOf(t, decisions[0]).Pod; got != podKey("highGPU") {
 		t.Errorf("first round placed %v, want highGPU (its full-node GPU request gives it much higher alignment than lowGPU's CPU-only request, despite being submitted second)", got)
@@ -481,10 +481,119 @@ func TestSchedule_MemoryRequestDimensionDecidesAlignmentRanking(t *testing.T) {
 		t.Fatalf("Schedule: %v", err)
 	}
 	if len(decisions) != 2 {
-		t.Fatalf("got %d decisions, want 2 (both fit the node together, 100+900 CPU): %+v", decisions, decisions)
+		t.Fatalf("got %d decisions, want 2 (both fit the node together, 100+900 CPU): %+v", len(decisions), decisions)
 	}
 	if got := bindOf(t, decisions[0]).Pod; got != podKey("highMem") {
 		t.Errorf("first round placed %v, want highMem (its full-node memory request gives it much higher alignment than lowMem's CPU-only request, despite being submitted second)", got)
+	}
+}
+
+// TestSchedule_GPURequestDimensionDecidesRemainingWorkRanking covers units/U06.md
+// Implementation Decisions "p（残りの仕事量）" for the GPU dimension: p sums the
+// request's capacity-normalized resources — GPU included, counted as GPUMilli times
+// GPUCount (totalGPUMilli) — and multiplies by the estimated duration. Here manyGPUs
+// has both the higher alignment and the earlier submission, so it can only lose by its
+// larger p, which comes entirely from its GPU request spanning 4 GPUs.
+//
+// Numbers (CPU free factor 1.0 = 1000/1000, GPU free factor 0.5 = 5000/10000, both
+// estimates 10s):
+//
+//	manyGPUs: 4 x 200 = 800 GPU milli -> a = 0.5 + (800/10000)*0.5 = 0.54, p = (0.5 + 0.08)*10 = 5.8
+//	oneGPU:   1 x 600 = 600 GPU milli -> a = 0.5 + (600/10000)*0.5 = 0.53, p = (0.5 + 0.06)*10 = 5.6
+//	ε = mean a / mean p = 0.535/5.7, so a − ε·p is 0.0053 for manyGPUs and 0.0141 for
+//	oneGPU: oneGPU wins.
+//
+// Dropping p's GPU term (both p = 5) or dropping its GPUCount factor (manyGPUs' GPU
+// milli read as 200, below oneGPU's 600) both leave manyGPUs with the smaller or equal
+// p on top of its higher alignment, flipping the winner to manyGPUs.
+func TestSchedule_GPURequestDimensionDecidesRemainingWorkRanking(t *testing.T) {
+	gpus := make([]definition.GPU, 0, 10)
+	for i := 0; i < 5; i++ {
+		gpus = append(gpus, definition.GPU{Index: i, FreeMilli: gpuCapacityMilli}) // idle
+	}
+	for i := 5; i < 10; i++ {
+		gpus = append(gpus, definition.GPU{Index: i, FreeMilli: 0}) // fully taken
+	}
+	node := definition.Node{
+		Name:     "n",
+		Capacity: definition.Resources{MilliCPU: 1000, GPUMilli: 10000},
+		Free:     definition.Resources{MilliCPU: 1000, GPUMilli: 5000},
+		FreePods: 10,
+		GPUs:     gpus,
+	}
+	reqManyGPUs := definition.Request{MilliCPU: 500, GPUMilli: 200, GPUCount: 4}
+	reqOneGPU := definition.Request{MilliCPU: 500, GPUMilli: 600, GPUCount: 1}
+
+	s := definition.ClusterState{
+		Nodes: []definition.Node{node},
+		Pending: []definition.PendingPod{
+			{Key: podKey("manyGPUs"), Request: reqManyGPUs},
+			{Key: podKey("oneGPU"), Request: reqOneGPU},
+		},
+		Completed: []definition.CompletedPod{
+			// One completion per shape, same duration, so the two candidates differ in p
+			// only through their GPU request, not through their estimates.
+			completedOf(reqManyGPUs, 10*time.Second),
+			completedOf(reqOneGPU, 10*time.Second),
+		},
+	}
+
+	decisions, err := Scheduler{}.Schedule(context.Background(), s)
+	if err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+	if len(decisions) != 2 {
+		t.Fatalf("got %d decisions, want 2 (500+500 CPU fits, and 4 of the 5 idle GPUs are still idle after oneGPU shares one): %+v", len(decisions), decisions)
+	}
+	if got := bindOf(t, decisions[0]).Pod; got != podKey("oneGPU") {
+		t.Errorf("first round placed %v, want oneGPU (manyGPUs' request spans 4 GPUs, so its remaining work outweighs its higher alignment and earlier submission)", got)
+	}
+}
+
+// TestSchedule_MemoryRequestDimensionDecidesRemainingWorkRanking is the same case for
+// p's memory term. Both candidates ask for the same CPU and no GPU, so they share a
+// shape (memory is deliberately not part of it) and therefore the same 10s estimate;
+// highMemory is submitted first and has the higher alignment, so it can only lose by
+// the memory term of its p.
+//
+// Numbers (CPU free factor 1.0 = 1000/1000, memory free factor 0.1 = 100/1000):
+//
+//	highMemory: a = 0.4 + (100/1000)*0.1 = 0.41, p = (0.4 + 0.1)*10 = 5
+//	noMemory:   a = 0.4,                         p = 0.4*10 = 4
+//	ε = 0.405/4.5 = 0.09, so a − ε·p is −0.04 for highMemory and +0.04 for noMemory.
+//
+// With p's memory term dropped, both p are 4 and highMemory's higher alignment puts it
+// on top instead.
+func TestSchedule_MemoryRequestDimensionDecidesRemainingWorkRanking(t *testing.T) {
+	node := definition.Node{
+		Name:     "n",
+		Capacity: definition.Resources{MilliCPU: 1000, MemoryBytes: 1000},
+		Free:     definition.Resources{MilliCPU: 1000, MemoryBytes: 100},
+		FreePods: 10,
+	}
+	reqHighMemory := definition.Request{MilliCPU: 400, MemoryBytes: 100}
+	reqNoMemory := definition.Request{MilliCPU: 400}
+
+	s := definition.ClusterState{
+		Nodes: []definition.Node{node},
+		Pending: []definition.PendingPod{
+			{Key: podKey("highMemory"), Request: reqHighMemory},
+			{Key: podKey("noMemory"), Request: reqNoMemory},
+		},
+		Completed: []definition.CompletedPod{
+			completedOf(definition.Request{MilliCPU: 400}, 10*time.Second),
+		},
+	}
+
+	decisions, err := Scheduler{}.Schedule(context.Background(), s)
+	if err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+	if len(decisions) != 2 {
+		t.Fatalf("got %d decisions, want 2 (400+400 CPU and 100+0 memory both fit): %+v", len(decisions), decisions)
+	}
+	if got := bindOf(t, decisions[0]).Pod; got != podKey("noMemory") {
+		t.Errorf("first round placed %v, want noMemory (highMemory's memory request makes its remaining work outweigh its higher alignment and earlier submission)", got)
 	}
 }
 
