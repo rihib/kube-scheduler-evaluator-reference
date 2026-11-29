@@ -149,6 +149,7 @@ func nodeStateFromNodeInfo(nodeInfo *framework.NodeInfo, pending *pendingGPUAllo
 // double-booking window keeping the entry past Bind exists to close
 // (pendingGPUAllocations' doc comment). Score and Reserve are called with the
 // scheduling cycle's own snapshot, so they are where this belongs; Filter is not.
+//
 // A Pod whose annotations cannot be read at all keeps its entry: nodeStateFromNodeInfo,
 // which every caller of this runs on the same nodeInfo, turns that into the error status
 // the Pod's scheduling deserves, and retiring an entry on the way there would be the one
