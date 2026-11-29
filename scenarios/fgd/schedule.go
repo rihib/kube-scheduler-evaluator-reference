@@ -26,12 +26,18 @@ const (
 // must choose the same GPU indexes for the same (node, request) (units/U05.md "移植が
 // 正しいか"), which only holds if they consult the same arrival task distribution.
 func Registry(dist Distribution) frameworkruntime.Registry {
+	// Shared by both plugin instances this profile creates (round1 レビューの
+	// correctness Must): GPUShareName's Reserve/Unreserve/PostBind and
+	// FGDScoreName's Score must all see the same GPU choices that are pending (made
+	// by Reserve but not yet visible on a Pod's own annotations), or one of them
+	// could compute a Node's free GPU share as if a pending choice did not exist.
+	pending := newPendingGPUAllocations()
 	return frameworkruntime.Registry{
 		GPUShareName: func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
-			return &gpuSharePlugin{handle: h, dist: dist}, nil
+			return &gpuSharePlugin{handle: h, dist: dist, pending: pending}, nil
 		},
 		FGDScoreName: func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
-			return &fgdScorePlugin{handle: h, dist: dist}, nil
+			return &fgdScorePlugin{handle: h, dist: dist, pending: pending}, nil
 		},
 	}
 }
@@ -67,6 +73,11 @@ func profile(schedulerName string) (schedulerapi.KubeSchedulerProfile, error) {
 		Disabled: []schedulerapi.Plugin{{Name: names.DefaultBinder}},
 		Enabled:  []schedulerapi.Plugin{{Name: GPUShareName}},
 	}
+	// GPUShareName's PostBind clears pendingGPUAllocations' entry for a Pod once its
+	// GPU choice is visible on its own annotation (gpuIndexesStateKey's doc comment);
+	// PostBind plugins are purely informational, so adding this alongside whatever
+	// MultiPoint already enables cannot conflict the way Bind would.
+	p.Plugins.PostBind.Enabled = append(p.Plugins.PostBind.Enabled, schedulerapi.Plugin{Name: GPUShareName})
 	return p, nil
 }
 

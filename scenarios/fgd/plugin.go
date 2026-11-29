@@ -18,13 +18,15 @@ import (
 // scored) and stashes that choice for Bind, and a Bind that both commits the Pod's
 // placement and records the GPU choice on the Pod's own IndexAnnotationKey annotation.
 type gpuSharePlugin struct {
-	handle framework.Handle
-	dist   Distribution
+	handle  framework.Handle
+	dist    Distribution
+	pending *pendingGPUAllocations
 }
 
 var _ framework.FilterPlugin = &gpuSharePlugin{}
 var _ framework.ReservePlugin = &gpuSharePlugin{}
 var _ framework.BindPlugin = &gpuSharePlugin{}
+var _ framework.PostBindPlugin = &gpuSharePlugin{}
 
 func (p *gpuSharePlugin) Name() string { return GPUShareName }
 
@@ -36,7 +38,7 @@ func (p *gpuSharePlugin) Filter(_ context.Context, _ *framework.CycleState, pod 
 	if req.GPUCount == 0 {
 		return nil // no GPU requested; CPU/memory fit is NodeResourcesFit's job, not this plugin's
 	}
-	node, err := nodeStateFromNodeInfo(nodeInfo)
+	node, err := nodeStateFromNodeInfo(nodeInfo, p.pending)
 	if err != nil {
 		return framework.AsStatus(err)
 	}
@@ -102,7 +104,7 @@ func (p *gpuSharePlugin) Reserve(_ context.Context, state *framework.CycleState,
 	if err != nil {
 		return framework.AsStatus(fmt.Errorf("fgd.gpuSharePlugin.Reserve: %w", err))
 	}
-	node, err := nodeStateFromNodeInfo(nodeInfo)
+	node, err := nodeStateFromNodeInfo(nodeInfo, p.pending)
 	if err != nil {
 		return framework.AsStatus(err)
 	}
@@ -116,12 +118,20 @@ func (p *gpuSharePlugin) Reserve(_ context.Context, state *framework.CycleState,
 		return framework.AsStatus(fmt.Errorf("fgd.gpuSharePlugin.Reserve: node %s no longer fits the pod's request: %w", nodeName, err))
 	}
 	state.Write(gpuIndexesStateKey, &gpuIndexesStateData{indexes: gpuIndexes, milli: req.MilliGPU})
+	// Recorded immediately (round1 レビューの correctness Must), not only on
+	// CycleState: a second Pod's Filter/Reserve/Score may run (and call
+	// nodeStateFromNodeInfo) before this Pod's own Bind makes gpuIndexes visible on
+	// its annotations, and it must see this choice as already using node's GPU share.
+	p.pending.set(nodeName, pod.UID, gpuIndexes, req.MilliGPU)
 	return nil
 }
 
-// Unreserve has nothing to undo: Reserve only writes to this cycle's own CycleState
-// (released with the cycle regardless), never to the API server.
-func (p *gpuSharePlugin) Unreserve(context.Context, *framework.CycleState, *v1.Pod, string) {}
+// Unreserve undoes Reserve's pending.set: this Pod's GPU choice is abandoned (a later
+// plugin's Reserve failed, or this Pod is being rescheduled), so it must stop being
+// counted against the node's free GPU share.
+func (p *gpuSharePlugin) Unreserve(_ context.Context, _ *framework.CycleState, pod *v1.Pod, nodeName string) {
+	p.pending.delete(nodeName, pod.UID)
+}
 
 // Bind binds pod to nodeName (public FGD implementation's SimonPlugin,
 // pkg/simulator/plugin/simon.go, plays the same role: a Bind plugin that both commits
@@ -153,11 +163,19 @@ func (p *gpuSharePlugin) Bind(ctx context.Context, state *framework.CycleState, 
 	return nil
 }
 
+// PostBind removes pod's entry from pending: gpuAllocationOf can now read the same
+// choice straight off the Pod's own annotations (just written by Bind, above), so the
+// pending table no longer needs to stand in for it.
+func (p *gpuSharePlugin) PostBind(_ context.Context, _ *framework.CycleState, pod *v1.Pod, nodeName string) {
+	p.pending.delete(nodeName, pod.UID)
+}
+
 // fgdScorePlugin is this port of FGD's score plugin (public FGD implementation's
 // FGDScorePlugin, pkg/simulator/plugin/fgd_score.go).
 type fgdScorePlugin struct {
-	handle framework.Handle
-	dist   Distribution
+	handle  framework.Handle
+	dist    Distribution
+	pending *pendingGPUAllocations
 }
 
 var _ framework.ScorePlugin = &fgdScorePlugin{}
@@ -181,7 +199,7 @@ func (p *fgdScorePlugin) Score(_ context.Context, _ *framework.CycleState, pod *
 	if err != nil {
 		return 0, framework.AsStatus(fmt.Errorf("fgd.fgdScorePlugin.Score: %w", err))
 	}
-	node, err := nodeStateFromNodeInfo(nodeInfo)
+	node, err := nodeStateFromNodeInfo(nodeInfo, p.pending)
 	if err != nil {
 		return 0, framework.AsStatus(err)
 	}

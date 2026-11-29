@@ -90,10 +90,20 @@ func requestFromPod(pod *v1.Pod) (Request, error) {
 // buildInputVersionNode sets it as a node capacity/allocatable entry, not an
 // annotation, precisely so this port can read it straight off nodeInfo.Allocatable
 // without any translation), the free share of each of its GPUs, computed from scratch
-// each call by subtracting every bound Pod's allocation (read back from its own
-// IndexAnnotationKey/MilliAnnotationKey annotations) from gpuCapacityMilli. A node
+// each call by subtracting every bound Pod's allocation from gpuCapacityMilli. A node
 // with no such scalar resource (not a GPU node) gets a nil GPUFreeMilli.
-func nodeStateFromNodeInfo(nodeInfo *framework.NodeInfo) (NodeState, error) {
+//
+// Each bound Pod's allocation is read back from its own IndexAnnotationKey/
+// MilliAnnotationKey annotations (gpuAllocationOf) when it has them; a Pod kube-
+// scheduler has assumed onto this node (so nodeInfo.Pods already includes it) but has
+// not bound yet carries no such annotation, so pending is consulted for it instead
+// (round1 レビューの correctness Must: without this, a Pod's GPU choice would be
+// invisible to a second Pod's Filter/Reserve/Score until the first Pod's asynchronous
+// Bind completes, letting the second Pod double-book the same GPU share). pending may
+// be nil (e.g. in tests that only care about already-annotated Pods), in which case a
+// Pod with no annotation is simply treated as using no GPU, the same as before this
+// table existed.
+func nodeStateFromNodeInfo(nodeInfo *framework.NodeInfo, pending *pendingGPUAllocations) (NodeState, error) {
 	node := nodeInfo.Node()
 	cpuFree := nodeInfo.Allocatable.MilliCPU - nodeInfo.Requested.MilliCPU
 
@@ -109,6 +119,11 @@ func nodeStateFromNodeInfo(nodeInfo *framework.NodeInfo) (NodeState, error) {
 		indexes, milli, err := gpuAllocationOf(podInfo.Pod)
 		if err != nil {
 			return NodeState{}, fmt.Errorf("fgd.nodeStateFromNodeInfo: node %s: %w", node.Name, err)
+		}
+		if indexes == nil && pending != nil {
+			if a, ok := pending.get(node.Name, podInfo.Pod.UID); ok {
+				indexes, milli = a.indexes, a.milli
+			}
 		}
 		for _, idx := range indexes {
 			if idx < 0 || int64(idx) >= count {
