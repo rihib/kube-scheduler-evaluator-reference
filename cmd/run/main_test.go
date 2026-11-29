@@ -261,7 +261,7 @@ func TestRun_FGDPlacesGPUPodAndCompletesIt(t *testing.T) {
 	if len(store.runs) != 2 {
 		t.Fatalf("run count = %d, want 2 (FGD and Tetris)", len(store.runs))
 	}
-	fgd := fgdRun(t, store.runs)
+	fgd := runForProfile(t, store.runs, fgdSchedulerProfile)
 
 	var completed, gpuAllocated bool
 	for _, tr := range fgd.transitions {
@@ -286,31 +286,18 @@ func TestRun_FGDPlacesGPUPodAndCompletesIt(t *testing.T) {
 	}
 }
 
-// fgdRun returns the one run in runs whose header names fgdSchedulerProfile (units/
-// U06.md: every run now also has a Tetris counterpart, so these FGD-specific
-// assertions must not assume store.runs[0] is the FGD one).
-func fgdRun(t *testing.T, runs []*fakeRun) *fakeRun {
+// runForProfile returns the one run in runs whose header names profile (units/U06.md:
+// every run now also has a counterpart from the other scheduler, so a scheduler-
+// specific assertion must not assume store.runs[0] is the one it wants).
+func runForProfile(t *testing.T, runs []*fakeRun, profile string) *fakeRun {
 	t.Helper()
 	for _, r := range runs {
 		sched, _ := r.header["scheduler"].(map[string]any)
-		if profile, _ := sched["profile"].(string); profile == fgdSchedulerProfile {
+		if p, _ := sched["profile"].(string); p == profile {
 			return r
 		}
 	}
-	t.Fatalf("no run has header.scheduler.profile = %q among %d run(s)", fgdSchedulerProfile, len(runs))
-	return nil
-}
-
-// tetrisRun returns the one run in runs whose header names tetrisSchedulerProfile.
-func tetrisRun(t *testing.T, runs []*fakeRun) *fakeRun {
-	t.Helper()
-	for _, r := range runs {
-		sched, _ := r.header["scheduler"].(map[string]any)
-		if profile, _ := sched["profile"].(string); profile == tetrisSchedulerProfile {
-			return r
-		}
-	}
-	t.Fatalf("no run has header.scheduler.profile = %q among %d run(s)", tetrisSchedulerProfile, len(runs))
+	t.Fatalf("no run has header.scheduler.profile = %q among %d run(s)", profile, len(runs))
 	return nil
 }
 
@@ -343,7 +330,7 @@ func TestRun_TetrisPlacesGPUPodDeterministicallyAndCompletesIt(t *testing.T) {
 	if len(store.runs) != 2 {
 		t.Fatalf("run count = %d, want 2 (FGD and Tetris)", len(store.runs))
 	}
-	tetris := tetrisRun(t, store.runs)
+	tetris := runForProfile(t, store.runs, tetrisSchedulerProfile)
 
 	var completed bool
 	var gotNode, gotMilli string
@@ -426,7 +413,7 @@ func TestRun_FGDDoesNotDoubleAllocateGPUWhenPodsArriveTogether(t *testing.T) {
 	if len(store.runs) != 2 {
 		t.Fatalf("run count = %d, want 2 (FGD and Tetris)", len(store.runs))
 	}
-	fgd := fgdRun(t, store.runs)
+	fgd := runForProfile(t, store.runs, fgdSchedulerProfile)
 
 	gpuKeys := gpuIndexesUsed(fgd.transitions)
 	if len(gpuKeys) != 2 {
@@ -519,7 +506,7 @@ func TestRun_FGDSharesOneGPUBetweenTwoFractionalPods(t *testing.T) {
 	if len(store.runs) != 2 {
 		t.Fatalf("run count = %d, want 2 (FGD and Tetris)", len(store.runs))
 	}
-	fgd := fgdRun(t, store.runs)
+	fgd := runForProfile(t, store.runs, fgdSchedulerProfile)
 
 	peak := peakGPUMilli(t, fgd.transitions)
 	if got := peak["gpu-0"]; got != 800 {
@@ -559,7 +546,7 @@ func TestRun_FGDPlacesWholeGPURequestOnTwoCards(t *testing.T) {
 	if len(store.runs) != 2 {
 		t.Fatalf("run count = %d, want 2 (FGD and Tetris)", len(store.runs))
 	}
-	fgd := fgdRun(t, store.runs)
+	fgd := runForProfile(t, store.runs, fgdSchedulerProfile)
 
 	gpuKeys := gpuIndexesUsed(fgd.transitions)
 	if len(gpuKeys) != 2 {
