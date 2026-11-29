@@ -827,6 +827,46 @@ def test_compute_experiment_metrics_restricts_unplaceable_free_to_the_submission
     assert metrics.unplaceable_free.get("cpu", 0.0) == pytest.approx(0.0)
 
 
+def test_compute_experiment_metrics_unplaceable_free_falls_back_to_zero_once_nothing_is_pending() -> None:
+    # round2レビュー、correctness Must 1: 置けない空き資源の量は、待機中のPodが
+    # 無くなった時点で0に戻らなければならない。_time_weighted_averageは最後の
+    # 標本の値を窓の終わりまで続く階段として扱うので、待機が無い時点で標本を
+    # 積まないと、解消したあとも直前の「置けない量」がずっと続いたことになる。
+    # 投入期間は[0,20]。t=0はtask-1(cpu=8)が待機中で、cpu=5のノード2台では
+    # 合計(10)は足りるがどちらの単体にも足りない -> 置けない空き資源=10。
+    # t=5にcpu=10のノードが増えてtask-1が配置され、待機が無くなる -> 0。
+    # 時間平均 = (10*5 + 0*15) / 20 = 2.5。標本を積まなければ10.0のままになる。
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"cpu": "5"})
+    b.register_node(0, "node-2", {"cpu": "5"})
+    b.create_task(0, "task-1", "instance-1", cpu="8")
+    b.register_node(5, "node-3", {"cpu": "10"})
+    b.bind(5, "task-1", "instance-1", "node-3", {"cpu": "8"})
+    b.create_task(20, "task-2", "instance-2", cpu="0")  # 投入期間の終わり
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.unplaceable_free["cpu"] == pytest.approx(2.5)
+
+
+def test_compute_experiment_metrics_reports_unplaceable_free_even_when_nothing_ever_waits() -> None:
+    # round2レビュー、correctness Must 1: どの時点でも待機中のPodが無い記録でも、
+    # 置けない空き資源の量は「0」として報告されなければならない(待機中の要求の
+    # 資源からだけ標本を積むと、空のdictになり、_render_metrics_tableが
+    # 「置けない空き資源の量」の行を1つも出さなくなる)。
+    # どのPodも投入と同じ時点で配置されるので、どの時点でも待機中は空。
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"cpu": "10"})
+    b.create_task(0, "task-1", "instance-1", cpu="1")
+    b.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    b.create_task(10, "task-2", "instance-2", cpu="1")
+    b.bind(10, "task-2", "instance-2", "node-1", {"cpu": "1"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.unplaceable_free["cpu"] == pytest.approx(0.0)
+
+
 def test_compute_experiment_metrics_never_puts_a_gpu_resource_in_unplaceable_free() -> None:
     # round1レビュー、correctness Must: 待機中のPodの要求(task_immutable.
     # resource_request)にはGPUの要求が決して乗らない(Pod templateの
