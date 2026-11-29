@@ -252,6 +252,30 @@ const oneGPUNodeRecordText = `{"input":{"input_seed":"1","rho":0.2,"trace_versio
 {"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
 `
 
+// 記録が --nodes より多くの GPU ノードを登録していても失敗として終わる
+// (round3レビュー、test Must: 照合は両方向で見る設計なのに、記録の側が
+// 上位集合になる向きがどのテストからも通っていなかった。cmd/run と
+// cmd/fragrate に食い違う --nodes/--shrink を渡すと、記録のほうが多くの
+// GPU ノードを登録している状態が現実に起こる)。
+const extraGPUNodeRecordText = `{"input":{"input_seed":"1","rho":0.5,"trace_version":"pods"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"openb-node-0000","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"register_node","component_id":"openb-node-0001","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":3,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
+`
+
+func TestRun_FailsWhenTheRecordRegistersAGPUNodeNodesCSVDoesNotName(t *testing.T) {
+	// fragrateNodesCSV は openb-node-0000 の1台だけ。記録は openb-node-0001 も
+	// 登録している。
+	code, _, stderr := runFragrate(t, fragrateNodesCSV, fragrateOnePodCSV, extraGPUNodeRecordText, "0.5")
+
+	if code == 0 {
+		t.Fatalf("exit code = 0, want nonzero")
+	}
+	if !strings.Contains(stderr, "openb-node-0001") {
+		t.Errorf("stderr = %q, want it to name the extra node the record registers", stderr)
+	}
+}
+
 func TestRun_FailsWhenNodesCSVGivesANodeADifferentGPUCountThanTheRecord(t *testing.T) {
 	code, _, stderr := runFragrate(t, fragrateTwoGPUShapeCSV, fragrateOnePodCSV, oneGPUNodeRecordText, "0.2")
 
