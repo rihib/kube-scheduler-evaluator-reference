@@ -7,6 +7,11 @@
 // evaluator's kube-scheduler 1.32 scheduler framework.
 package fgd
 
+// gpuCapacityMilli is the capacity of one GPU, in the same unit as Request.MilliGPU
+// and NodeState.GPUFreeMilli (decisions.md "1 枚の容量は 1000 milli とする", the same
+// value evaluator's pod.go uses).
+const gpuCapacityMilli = 1000
+
 // Request is one Pod's resource request, as FGD's score and fragmentation
 // calculations see it: CPU plus, if the Pod asks for a GPU, the share of one GPU it
 // wants (MilliGPU, 1-1000), how many GPUs it wants (GPUCount), and which GPU model it is
