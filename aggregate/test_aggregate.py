@@ -755,6 +755,23 @@ def test_compute_experiment_metrics_averages_fragmentation_rate_from_the_time_se
     assert metrics.pending_gpu_request_milli == pytest.approx(250.0)
 
 
+def test_compute_experiment_metrics_counts_a_time_point_with_no_free_gpu_as_zero_fragmentation() -> None:
+    # round2レビュー、correctness Must 4: 空きGPUが0の時点は、断片化の量も0に
+    # しかなり得ないので断片化率は0。その行を標本から落とすと、
+    # _time_weighted_averageの階段のせいで直前の率がその区間ずっと続き、
+    # 断片化率(U07がFGDとTetrisを比べる中心の指標)が静かに過大に出る。
+    # 投入期間は[0,20]。t=0は500/1000=0.5が10秒、t=10は空きGPUが0なので0が
+    # 10秒 -> 時間平均は0.25。空きGPU0の行を落とすと0.5のままになる。
+    b = RecordBuilder()
+    b.create_task(0, "task-1", "instance-1")
+    b.create_task(20, "task-2", "instance-2")
+    rows = [_frag_row(0, 500, 1000, 0), _frag_row(10, 0, 0, 0)]
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, rows)
+
+    assert metrics.fragmentation_rate == pytest.approx(0.25)
+
+
 def test_compute_experiment_metrics_is_none_for_gpu_metrics_without_a_fragmentation_series() -> None:
     b = RecordBuilder()
     b.create_task(0, "task-1", "instance-1")
