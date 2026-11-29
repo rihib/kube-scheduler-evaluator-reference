@@ -67,3 +67,287 @@ func TestSchedule_PicksHigherAlignmentMinusEpsilonTimesWorkOverHigherAlignmentAl
 		t.Errorf("placed %v, want the low-alignment pod (its much smaller estimated work wins once ε·p is subtracted)", got)
 	}
 }
+
+// TestSchedule_GreedilyFillsANodeWithEveryPodThatFits covers units/U06.md
+// Implementation Decisions "入る Pod が無くなるまで繰り返す": a node with room for two
+// pending Pods must receive both, not just the one round's winner.
+func TestSchedule_GreedilyFillsANodeWithEveryPodThatFits(t *testing.T) {
+	node := definition.Node{
+		Name:     "n",
+		Capacity: definition.Resources{MilliCPU: 1000},
+		Free:     definition.Resources{MilliCPU: 1000},
+		FreePods: 10,
+	}
+	s := definition.ClusterState{
+		Nodes: []definition.Node{node},
+		Pending: []definition.PendingPod{
+			{Key: podKey("a"), Request: definition.Request{MilliCPU: 300}},
+			{Key: podKey("b"), Request: definition.Request{MilliCPU: 300}},
+		},
+	}
+
+	decisions, err := Scheduler{}.Schedule(context.Background(), s)
+	if err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+	if len(decisions) != 2 {
+		t.Fatalf("got %d decisions, want 2 (both pods fit on the node together): %+v", decisions, decisions)
+	}
+	placedPods := map[definition.PodKey]bool{bindOf(t, decisions[0]).Pod: true, bindOf(t, decisions[1]).Pod: true}
+	if !placedPods[podKey("a")] || !placedPods[podKey("b")] {
+		t.Errorf("placed pods = %v, want both a and b", placedPods)
+	}
+}
+
+// TestSchedule_VisitsNodesInTheGivenOrder covers units/U06.md Implementation Decisions
+// "ノードを名前の順に回る": s.Nodes is handed to Schedule already in name order
+// (definition.ClusterState's own doc comment). node-a has room for only one of the two
+// equally-good pending Pods; node-b has room for both. Visiting node-a first must take
+// exactly one of the two Pods off node-b's hands (one Pod lands on each node); visiting
+// node-b first instead would place both Pods there (node-b alone has room for both),
+// leaving node-a with nothing pending to place.
+func TestSchedule_VisitsNodesInTheGivenOrder(t *testing.T) {
+	nodeA := definition.Node{Name: "node-a", Capacity: definition.Resources{MilliCPU: 300}, Free: definition.Resources{MilliCPU: 300}, FreePods: 10}
+	nodeB := definition.Node{Name: "node-b", Capacity: definition.Resources{MilliCPU: 600}, Free: definition.Resources{MilliCPU: 600}, FreePods: 10}
+	req := definition.Request{MilliCPU: 300}
+	s := definition.ClusterState{
+		Nodes: []definition.Node{nodeA, nodeB}, // already in name order
+		Pending: []definition.PendingPod{
+			{Key: podKey("x"), Request: req},
+			{Key: podKey("y"), Request: req},
+		},
+	}
+
+	decisions, err := Scheduler{}.Schedule(context.Background(), s)
+	if err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+	if len(decisions) != 2 {
+		t.Fatalf("got %d decisions, want 2: %+v", decisions, decisions)
+	}
+	nodeCounts := map[string]int{}
+	for _, d := range decisions {
+		nodeCounts[bindOf(t, d).Node]++
+	}
+	if nodeCounts["node-a"] != 1 || nodeCounts["node-b"] != 1 {
+		t.Errorf("decisions per node = %v, want exactly one pod on each (node-a, visited first, takes one off node-b's hands)", nodeCounts)
+	}
+}
+
+// TestSchedule_SharesAGPUAtItsBestFitIndex covers units/U06.md's "何枚目に置くか" for a
+// request sharing less than one GPU: among the GPUs with enough free share, the one
+// left with the smallest sufficient free share (best-fit) is chosen.
+func TestSchedule_SharesAGPUAtItsBestFitIndex(t *testing.T) {
+	node := definition.Node{
+		Name:     "n",
+		Capacity: definition.Resources{GPUMilli: 2000},
+		Free:     definition.Resources{GPUMilli: 1600},
+		FreePods: 10,
+		GPUs:     []definition.GPU{{Index: 0, FreeMilli: 700}, {Index: 1, FreeMilli: 900}},
+	}
+	s := definition.ClusterState{
+		Nodes: []definition.Node{node},
+		Pending: []definition.PendingPod{
+			{Key: podKey("shared"), Request: definition.Request{GPUMilli: 500, GPUCount: 1}},
+		},
+	}
+
+	decisions, err := Scheduler{}.Schedule(context.Background(), s)
+	if err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+	if len(decisions) != 1 {
+		t.Fatalf("got %d decisions, want 1: %+v", decisions, decisions)
+	}
+	if got := bindOf(t, decisions[0]).GPUIndexes; len(got) != 1 || got[0] != 0 {
+		t.Errorf("GPUIndexes = %v, want [0] (GPU 0's 700 free is the smallest that still fits 500)", got)
+	}
+}
+
+// TestSchedule_TakesLowestIndexedIdleGPUsForAWholeGPURequest covers units/U06.md's
+// "何枚目に置くか" for a request asking for one or more whole GPUs: the lowest-indexed
+// fully idle GPUs are taken, regardless of any partially-free GPU.
+func TestSchedule_TakesLowestIndexedIdleGPUsForAWholeGPURequest(t *testing.T) {
+	node := definition.Node{
+		Name:     "n",
+		Capacity: definition.Resources{GPUMilli: 3000},
+		Free:     definition.Resources{GPUMilli: 2500},
+		FreePods: 10,
+		GPUs: []definition.GPU{
+			{Index: 0, FreeMilli: 1000},
+			{Index: 1, FreeMilli: 1000},
+			{Index: 2, FreeMilli: 500},
+		},
+	}
+	s := definition.ClusterState{
+		Nodes: []definition.Node{node},
+		Pending: []definition.PendingPod{
+			{Key: podKey("whole"), Request: definition.Request{GPUMilli: 1000, GPUCount: 2}},
+		},
+	}
+
+	decisions, err := Scheduler{}.Schedule(context.Background(), s)
+	if err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+	if len(decisions) != 1 {
+		t.Fatalf("got %d decisions, want 1: %+v", decisions, decisions)
+	}
+	if got := bindOf(t, decisions[0]).GPUIndexes; len(got) != 2 || got[0] != 0 || got[1] != 1 {
+		t.Errorf("GPUIndexes = %v, want [0 1] (the two lowest-indexed idle GPUs)", got)
+	}
+}
+
+// TestSchedule_EstimatesDurationAsMedianOfSameShapeCompletions covers units/U06.md
+// Implementation Decisions "要求の形が同じ Pod のうち、その時点までに完了したものの
+// 実行時間の中央値を使う": the median (not the mean) of same-shape completions decides
+// which of two same-sized, differently-shaped (by memory, which this node ignores)
+// requests wins the first round, since using the mean instead would flip the winner.
+func TestSchedule_EstimatesDurationAsMedianOfSameShapeCompletions(t *testing.T) {
+	node := definition.Node{
+		Name:     "n",
+		Capacity: definition.Resources{MilliCPU: 1000},
+		Free:     definition.Resources{MilliCPU: 1000},
+		FreePods: 10,
+	}
+	// GPUMilli differs only to give the two requests distinct shapes (map keys);
+	// GPUCount is 0, so it never contributes to a or p (totalGPUMilli multiplies by
+	// GPUCount), nor to whether the request fits (definition.Node.Place only checks
+	// GPUMilli when GPUCount > 0).
+	reqA := definition.Request{MilliCPU: 500, GPUMilli: 1}
+	reqB := definition.Request{MilliCPU: 500, GPUMilli: 2}
+	s := definition.ClusterState{
+		Nodes: []definition.Node{node},
+		Pending: []definition.PendingPod{
+			{Key: podKey("a"), Request: reqA},
+			{Key: podKey("b"), Request: reqB},
+		},
+		Completed: []definition.CompletedPod{
+			// median(1,1,1000) = 1s; mean would be ~334s
+			completedOf(reqA, 1*time.Second),
+			completedOf(reqA, 1*time.Second),
+			completedOf(reqA, 1000*time.Second),
+			// median(5,5,6) = 5s; mean would be ~5.33s
+			completedOf(reqB, 5*time.Second),
+			completedOf(reqB, 5*time.Second),
+			completedOf(reqB, 6*time.Second),
+		},
+	}
+
+	decisions, err := Scheduler{}.Schedule(context.Background(), s)
+	if err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+	if len(decisions) != 2 {
+		t.Fatalf("got %d decisions, want 2 (both requests fit the node together): %+v", decisions, decisions)
+	}
+	if got := bindOf(t, decisions[0]).Pod; got != podKey("a") {
+		t.Errorf("first round placed %v, want pod a (median duration 1s beats pod b's median 5s once weighed by ε, unlike with the mean, which would pick b)", got)
+	}
+}
+
+// TestSchedule_FallsBackToTheMedianOfAllCompletionsWhenNoneSharesTheShape covers
+// units/U06.md Implementation Decisions "同じ形の完了が無ければ、完了したすべての
+// Pod の中央値を使う": a request whose shape never completed must still have its
+// remaining work estimated from the overall completions, not treated as 0 work.
+func TestSchedule_FallsBackToTheMedianOfAllCompletionsWhenNoneSharesTheShape(t *testing.T) {
+	node := definition.Node{
+		Name:     "n",
+		Capacity: definition.Resources{MilliCPU: 1000},
+		Free:     definition.Resources{MilliCPU: 1000},
+		FreePods: 10,
+	}
+	reqUnmatched := definition.Request{MilliCPU: 600} // no completion shares this shape
+	reqMatched := definition.Request{MilliCPU: 100}   // its own shape has one completion (1s)
+	otherShape := definition.Request{MilliCPU: 999}   // only used to populate "all" completions
+
+	s := definition.ClusterState{
+		Nodes: []definition.Node{node},
+		Pending: []definition.PendingPod{
+			{Key: podKey("unmatched"), Request: reqUnmatched},
+			{Key: podKey("matched"), Request: reqMatched},
+		},
+		Completed: []definition.CompletedPod{
+			completedOf(reqMatched, 1*time.Second),
+			// median across all completions (60s) is what reqUnmatched must fall back
+			// to; if it were treated as 0 work instead, reqUnmatched would win round 1.
+			completedOf(otherShape, 50*time.Second),
+			completedOf(otherShape, 60*time.Second),
+			completedOf(otherShape, 70*time.Second),
+		},
+	}
+
+	decisions, err := Scheduler{}.Schedule(context.Background(), s)
+	if err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+	if len(decisions) != 2 {
+		t.Fatalf("got %d decisions, want 2 (both requests fit the node together): %+v", decisions, decisions)
+	}
+	if got := bindOf(t, decisions[0]).Pod; got != podKey("matched") {
+		t.Errorf("first round placed %v, want the matched pod (the unmatched pod's fallback estimated work of 36 outweighs its higher alignment)", got)
+	}
+}
+
+// TestSchedule_TreatsNoCompletionsAsZeroRemainingWork covers units/U06.md
+// Implementation Decisions "どれも無ければ、p を 0 とする" and "p̄ が 0 のときは
+// ε・p を 0 とする": with no completions at all, ranking falls back to alignment (a)
+// alone, and must not divide by zero.
+func TestSchedule_TreatsNoCompletionsAsZeroRemainingWork(t *testing.T) {
+	node := definition.Node{
+		Name:     "n",
+		Capacity: definition.Resources{MilliCPU: 1000},
+		Free:     definition.Resources{MilliCPU: 1000},
+		FreePods: 10,
+	}
+	s := definition.ClusterState{
+		Nodes: []definition.Node{node},
+		Pending: []definition.PendingPod{
+			{Key: podKey("high"), Request: definition.Request{MilliCPU: 600}},
+			{Key: podKey("low"), Request: definition.Request{MilliCPU: 300}},
+		},
+	}
+
+	decisions, err := Scheduler{}.Schedule(context.Background(), s)
+	if err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+	if len(decisions) != 2 {
+		t.Fatalf("got %d decisions, want 2: %+v", decisions, decisions)
+	}
+	if got := bindOf(t, decisions[0]).Pod; got != podKey("high") {
+		t.Errorf("first round placed %v, want the higher-alignment pod (no completions means every p is 0)", got)
+	}
+}
+
+// TestSchedule_BreaksATieByEarlierSubmissionOrder covers units/U06.md Implementation
+// Decisions "同点は、投入の順の早いものを選ぶ": two pending Pods of the identical shape
+// score identically, and only one fits the node, so the earlier-submitted one (first in
+// s.Pending) must be the one placed.
+func TestSchedule_BreaksATieByEarlierSubmissionOrder(t *testing.T) {
+	node := definition.Node{
+		Name:     "n",
+		Capacity: definition.Resources{MilliCPU: 500},
+		Free:     definition.Resources{MilliCPU: 500},
+		FreePods: 10,
+	}
+	req := definition.Request{MilliCPU: 500}
+	s := definition.ClusterState{
+		Nodes: []definition.Node{node},
+		Pending: []definition.PendingPod{
+			{Key: podKey("earlier"), Request: req},
+			{Key: podKey("later"), Request: req},
+		},
+	}
+
+	decisions, err := Scheduler{}.Schedule(context.Background(), s)
+	if err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+	if len(decisions) != 1 {
+		t.Fatalf("got %d decisions, want 1 (the node has room for only one): %+v", decisions, decisions)
+	}
+	if got := bindOf(t, decisions[0]).Pod; got != podKey("earlier") {
+		t.Errorf("placed %v, want the earlier-submitted pod (tied scores break by submission order)", got)
+	}
+}
