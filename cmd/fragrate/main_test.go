@@ -128,6 +128,50 @@ func TestRun_FailsWhenRecordPathDoesNotExist(t *testing.T) {
 	}
 }
 
+// 記録の run が使ったのとは違う --nodes を渡すと、失敗として終わる
+// (round2レビュー、correctness Must: --seed/--rho/--pods だけが照合されて
+// おり、--nodes の食い違いが残っていた。ノードの一覧が違うと
+// shrinkNodesByShape が乱数を違う回数引くので orderPods の順も変わり、
+// create_task と requests の対応付けがずれた別物の系列が exit 0 で出る)。
+const fragrateOtherNodesCSV = "sn,cpu_milli,memory_mib,gpu,model\n" +
+	"openb-node-9999,1000,1048576,1,V100M16\n"
+
+func TestRun_FailsWhenNodesCSVNamesDifferentNodesThanTheRecord(t *testing.T) {
+	code, _, stderr := runFragrate(t, fragrateOtherNodesCSV, fragrateOnePodCSV, recordText, "0.5")
+
+	if code == 0 {
+		t.Fatalf("exit code = 0, want nonzero")
+	}
+	if !strings.Contains(stderr, "openb-node-9999") {
+		t.Errorf("stderr = %q, want it to name the node --nodes asked for", stderr)
+	}
+}
+
+// --nodes が記録と同じノードを名乗っていても、容量（GPUの枚数）が食い違えば
+// 失敗として終わる。縮め方や形の違う一覧を渡したときに、同名で別の形の
+// クラスタの系列が黙って出るのを防ぐ。
+// GPUが2枚になるとクラスタの容量が増えてρの上限が0.25まで下がるので、記録の
+// ヘッダと--rhoはどちらも0.2にそろえ、ρの食い違いではなく容量の食い違いで
+// 落ちることをはっきりさせる。
+const fragrateTwoGPUShapeCSV = "sn,cpu_milli,memory_mib,gpu,model\n" +
+	"openb-node-0000,1000,1048576,2,V100M16\n"
+
+const oneGPUNodeRecordText = `{"input":{"input_seed":"1","rho":0.2,"trace_version":"pods"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"openb-node-0000","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
+`
+
+func TestRun_FailsWhenNodesCSVGivesANodeADifferentGPUCountThanTheRecord(t *testing.T) {
+	code, _, stderr := runFragrate(t, fragrateTwoGPUShapeCSV, fragrateOnePodCSV, oneGPUNodeRecordText, "0.2")
+
+	if code == 0 {
+		t.Fatalf("exit code = 0, want nonzero")
+	}
+	if !strings.Contains(stderr, "openb-node-0000") {
+		t.Errorf("stderr = %q, want it to name the node whose capacity differs", stderr)
+	}
+}
+
 // Podが完了してreleaseされると、GPUの空きが元に戻る（割り当てを戻し忘れる
 // バグがあれば、t=15でも空きが500のままになる）。
 const releaseRecordText = `{"input":{"input_seed":"1","rho":0.5,"trace_version":"pods"}}
