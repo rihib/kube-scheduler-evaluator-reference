@@ -138,6 +138,71 @@ func TestRun_WritesRecordAggregateCanTurnIntoReport(t *testing.T) {
 	}
 }
 
+// このコマンドが書いた記録を、断片化率の時系列のコマンド（cmd/fragrate）が
+// そのまま読んで系列にできる。fragrate は、記録のヘッダと、記録が
+// register_node で登録する GPU ノード（名前・GPUの枚数・CPUの容量）を、
+// 自分の --nodes/--pods/--seed/--rho/--shrink から組み立て直した入力の版と
+// 照合する（round1・round2 レビューの correctness Must）。照合する側の
+// 組み立て方が本物の記録の書き方と食い違っていても、手書きの記録を使う
+// cmd/fragrate のテストだけでは落ちないので、ここで本物の記録に通す。
+func TestRun_WritesRecordFragrateCanTurnIntoAFragmentationSeries(t *testing.T) {
+	nodesPath := writeTempCSV(t, "nodes.csv", runTestNodesCSV)
+	podsPath := writeTempCSV(t, runTestPodsFile, runTestPodsCSV)
+	recordsDir := t.TempDir()
+
+	var stderr bytes.Buffer
+	code := run([]string{
+		"--nodes=" + nodesPath,
+		"--pods=" + podsPath,
+		"--seed=1",
+		"--shrink=1.0",
+		"--rho=0.03",
+		"--iterations=1",
+		"--out=" + recordsDir,
+	}, &stderr, nil, func() (string, error) { return "fake-reference-commit", nil })
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	entries, err := os.ReadDir(recordsDir)
+	if err != nil {
+		t.Fatalf("failed to read output dir: %v", err)
+	}
+	if len(entries) == 0 {
+		t.Fatalf("no record file was written")
+	}
+
+	// fragrate は別のコマンド（別の main パッケージ）なので、本番と同じ形の
+	// 引数で go run から動かす。--seed/--rho/--shrink/--nodes/--pods は、
+	// 上の run に渡したものと同じでなければならない。
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatalf("failed to resolve the repository root: %v", err)
+	}
+	outputPath := filepath.Join(t.TempDir(), "fragmentation.csv")
+	cmd := exec.Command("go", "run", "./cmd/fragrate",
+		"--nodes="+nodesPath,
+		"--pods="+podsPath,
+		"--seed=1",
+		"--shrink=1.0",
+		"--rho=0.03",
+		"--record="+filepath.Join(recordsDir, entries[0].Name()),
+		"--output="+outputPath,
+	)
+	cmd.Dir = repoRoot
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("fragrate could not read the record this command wrote: %v (output: %s)", err, out)
+	}
+
+	series, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("failed to read the series fragrate wrote: %v", err)
+	}
+	lines := strings.Split(strings.TrimRight(string(series), "\n"), "\n")
+	if len(lines) < 2 {
+		t.Errorf("series has %d line(s), want a header and at least one time point:\n%s", len(lines), series)
+	}
+}
+
 // Pod の CSV のパスが存在しないときは、終了コードが0でなく、記録のファイルは
 // 1つもできない。
 func TestRun_FailsWhenPodsPathDoesNotExist(t *testing.T) {
