@@ -1,0 +1,91 @@
+//go:build integration
+
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const fragrateNodesCSV = "sn,cpu_milli,memory_mib,gpu,model\n" +
+	"openb-node-0000,1000,1048576,1,V100M16\n"
+
+// cpu_milli=0, gpu_milli=500, num_gpu=1: 1つのPodが、半分のGPUを要求する
+// (series_test.goのrequestsと同じ値になる)。
+const fragrateOnePodCSV = "name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu_spec,qos,pod_phase,creation_time,deletion_time,scheduled_time\n" +
+	"openb-pod-0000,0,1,1,500,,LS,Running,0,10,0\n"
+
+func writeTempFile(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("failed to write %s: %v", path, err)
+	}
+	return path
+}
+
+// 本番と同じ形の引数（入力の版を作るCSVと、記録のパス）で動かすと、断片化率の
+// 時系列がCSVとして--outputに書き出される。series_test.goのTestBuildFragmentation
+// Series_...と同じ記録・同じ1Podの入力を使うので、行の値も同じになる。
+func TestRun_WritesFragmentationSeriesCSV(t *testing.T) {
+	nodesPath := writeTempFile(t, "nodes.csv", fragrateNodesCSV)
+	podsPath := writeTempFile(t, "pods.csv", fragrateOnePodCSV)
+	recordPath := writeTempFile(t, "record.jsonl", recordText)
+	outputPath := filepath.Join(t.TempDir(), "out", "fragmentation.csv")
+
+	var stderr bytes.Buffer
+	code := run([]string{
+		"--nodes=" + nodesPath,
+		"--pods=" + podsPath,
+		"--seed=1",
+		"--rho=1.0",
+		"--shrink=1.0",
+		"--record=" + recordPath,
+		"--output=" + outputPath,
+	}, &stderr)
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	content, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("failed to read %s: %v", outputPath, err)
+	}
+	lines := strings.Split(strings.TrimRight(string(content), "\n"), "\n")
+	if len(lines) != 3 { // header + 2 time points
+		t.Fatalf("output has %d line(s), want 3:\n%s", len(lines), content)
+	}
+	if lines[0] != "time,fragmentation_amount_milli,gpu_free_milli,pending_gpu_request_milli" {
+		t.Errorf("header = %q", lines[0])
+	}
+	if !strings.HasSuffix(lines[1], ",0,1000,500") {
+		t.Errorf("row 1 = %q, want it to end with ,0,1000,500", lines[1])
+	}
+	if !strings.HasSuffix(lines[2], ",0,500,0") {
+		t.Errorf("row 2 = %q, want it to end with ,0,500,0", lines[2])
+	}
+}
+
+// --record のパスが存在しないと、終了コードが0でなく、stderr にその旨が出る。
+func TestRun_FailsWhenRecordPathDoesNotExist(t *testing.T) {
+	nodesPath := writeTempFile(t, "nodes.csv", fragrateNodesCSV)
+	podsPath := writeTempFile(t, "pods.csv", fragrateOnePodCSV)
+
+	var stderr bytes.Buffer
+	code := run([]string{
+		"--nodes=" + nodesPath,
+		"--pods=" + podsPath,
+		"--record=/no/such/record.jsonl",
+		"--output=" + filepath.Join(t.TempDir(), "out.csv"),
+	}, &stderr)
+
+	if code == 0 {
+		t.Fatalf("exit code = 0, want nonzero")
+	}
+	if stderr.String() == "" {
+		t.Errorf("stderr is empty, want an error message")
+	}
+}
