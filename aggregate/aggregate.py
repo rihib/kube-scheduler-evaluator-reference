@@ -892,13 +892,9 @@ def compute_experiment_metrics(
 
     unallocatable_gpu_fraction = _time_weighted_average(gpu_fraction_samples, window) if window else None
     used_node_count = _time_weighted_average(used_node_samples, window) if window else None
-    # 置けない空き資源の量 is an integral, not an average (round3 review,
-    # correctness Must): GLOSSARY.md defines it as "…資源ごとの空きの合計を時間
-    # で積分した量", so its unit is the resource's own amount times seconds
-    # (parse_quantity's base units: cores·s for cpu, bytes·s for memory).
-    # Dividing by the window's length, the way the load metrics above do,
-    # reported a number 1/(投入期間の長さ) of the defined one under the
-    # defined name.
+    # _time_integral, not _time_weighted_average, because GLOSSARY.md defines
+    # this one metric as an integral — see _time_integral and
+    # ExperimentMetrics for the definition and the unit that follows from it.
     unplaceable_free = (
         {r: total for r in unplaceable_samples if (total := _time_integral(unplaceable_samples[r], window)) is not None} if window else {}
     )

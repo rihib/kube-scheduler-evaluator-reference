@@ -166,7 +166,7 @@ func registeredGPUNodes(lines []transitionLine) (map[string]expectedNode, error)
 	return nodes, nil
 }
 
-// confirmRequestAgainstRecord fails when the request this create_task was
+// validateRequest fails when the request this create_task was
 // matched to is not the request the record itself says the task made, judged
 // by the one figure both sides carry: its CPU request (round3 review,
 // correctness Must).
@@ -186,7 +186,7 @@ func registeredGPUNodes(lines []transitionLine) (map[string]expectedNode, error)
 // own doc comment), and fgd.Request holds no memory.
 // index is the request's position in the input version's own Pod order, named
 // in the error so the reader can find the Pod the two sides disagree about.
-func confirmRequestAgainstRecord(tr transitionLine, request fgd.Request, index int) error {
+func validateRequest(tr transitionLine, request fgd.Request, index int) error {
 	if tr.TaskImmutable == nil || tr.TaskImmutable.ResourceRequest == nil {
 		return fmt.Errorf(
 			"task %s: this transition carries no task_immutable.resource_request, so --pods cannot be confirmed against the record",

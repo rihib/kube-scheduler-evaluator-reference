@@ -132,7 +132,7 @@ func (s *replayState) handleCreateTaskOrRecreate(tr transitionLine) error {
 			return fmt.Errorf("more create_task transitions than requests (%d)", len(s.requests))
 		}
 		request := s.requests[s.requestIdx]
-		if err := confirmRequestAgainstRecord(tr, request, s.requestIdx); err != nil {
+		if err := validateRequest(tr, request, s.requestIdx); err != nil {
 			return err
 		}
 		s.taskRequest[tr.TaskID] = request

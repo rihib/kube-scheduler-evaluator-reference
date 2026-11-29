@@ -34,7 +34,7 @@ type transitionLine struct {
 	// TaskImmutable is carried by the create_task/instance_status transition
 	// only (evaluator's record.Manager.CreateTask; Recreate deliberately
 	// passes nil), and is what confirms --pods against the record — see
-	// confirmRequestAgainstRecord.
+	// validateRequest.
 	TaskImmutable *taskImmutableLine `json:"task_immutable"`
 }
 
