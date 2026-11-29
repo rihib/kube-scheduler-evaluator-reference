@@ -109,7 +109,7 @@ func TestNodeStateFromNodeInfo_CountsAPendingAllocationAgainstTheNodesFreeGPU(t 
 // 項目は落ちる（round2 レビューの test Must）。pending は annotation が見えるまでの
 // 代役なので、見えた時点より前に落とすと二重割り当ての窓が開き、落とさないままだと
 // 表が実行時間に比例して育ち続ける。
-func TestNodeStateFromNodeInfo_DropsAPendingAllocationOnceItIsVisibleOnTheAnnotation(t *testing.T) {
+func TestSettlePendingAllocations_DropsAnAllocationOnceItIsVisibleOnThePodsAnnotation(t *testing.T) {
 	pod := gpuPod("bound", "uid-bound", map[string]string{
 		IndexAnnotationKey: "1",
 		MilliAnnotationKey: "400",
@@ -117,34 +117,54 @@ func TestNodeStateFromNodeInfo_DropsAPendingAllocationOnceItIsVisibleOnTheAnnota
 	pending := newPendingGPUAllocations()
 	pending.set("node-0", pod.UID, []int{1}, 400)
 
-	node, err := nodeStateFromNodeInfo(gpuNodeInfo("node-0", 2, pod), pending)
-	if err != nil {
-		t.Fatalf("nodeStateFromNodeInfo error = %v, want nil", err)
-	}
+	settlePendingAllocations(gpuNodeInfo("node-0", 2, pod), pending)
+
 	if _, ok := pending.get("node-0", pod.UID); ok {
 		t.Errorf("pending still holds an entry for %s, want it dropped now that its GPU index is on the pod's own annotation", pod.UID)
-	}
-	if want := []int64{1000, 600}; node.GPUFreeMilli[0] != want[0] || node.GPUFreeMilli[1] != want[1] {
-		t.Errorf("GPUFreeMilli = %v, want %v (the pod's 400 milli counted once, off its annotation)", node.GPUFreeMilli, want)
 	}
 }
 
 // ノードに居なくなった Pod（完了して消えた、ほかのノードに置き直された）の
 // pending の項目も落ちる（round2 レビューの test Must）。Bind の直後に消す PostBind
 // を外した代わりに、この掃除が表の大きさを「今そのノードに居る Pod」に抑える。
-func TestNodeStateFromNodeInfo_DropsAPendingAllocationForAPodThatLeftTheNode(t *testing.T) {
+func TestSettlePendingAllocations_DropsAnAllocationForAPodThatLeftTheNode(t *testing.T) {
 	staying := gpuPod("staying", "uid-staying", nil)
 	pending := newPendingGPUAllocations()
 	pending.set("node-0", staying.UID, []int{0}, 400)
 	pending.set("node-0", "uid-gone", []int{1}, 400)
 
-	if _, err := nodeStateFromNodeInfo(gpuNodeInfo("node-0", 2, staying), pending); err != nil {
-		t.Fatalf("nodeStateFromNodeInfo error = %v, want nil", err)
-	}
+	settlePendingAllocations(gpuNodeInfo("node-0", 2, staying), pending)
+
 	if _, ok := pending.get("node-0", "uid-gone"); ok {
 		t.Errorf("pending still holds an entry for uid-gone, want it dropped: that pod is no longer on node-0")
 	}
-	if _, ok := pending.get("node-0", staying.UID); !ok {
-		t.Errorf("pending no longer holds an entry for %s, want it kept: that pod is on node-0 with no GPU index on its own annotation yet", staying.UID)
+}
+
+// 逆に、まだ GPU の番号が自分の annotation に見えない assume 済みの Pod の項目は
+// 残す。ここで落とすと、その Pod の GPU の割り当てが annotation にも pending にも
+// 無い状態になり、次の Pod が同じ GPU を二重に割り当てられる（round2 レビューの
+// correctness Must の窓そのもの）。
+func TestSettlePendingAllocations_KeepsAnAllocationThatIsNotYetOnThePodsAnnotation(t *testing.T) {
+	pod := gpuPod("assumed", "uid-assumed", nil)
+	pending := newPendingGPUAllocations()
+	pending.set("node-0", pod.UID, []int{1}, 400)
+
+	settlePendingAllocations(gpuNodeInfo("node-0", 2, pod), pending)
+
+	if _, ok := pending.get("node-0", pod.UID); !ok {
+		t.Errorf("pending no longer holds an entry for %s, want it kept: its GPU index is not on the pod's own annotation yet", pod.UID)
+	}
+}
+
+// ほかのノードの項目は、その掃除では落とさない（鍵はノードと Pod の組で、同じ
+// Pod が別のノードに置き直されることもある）。
+func TestSettlePendingAllocations_LeavesAnotherNodesAllocationsAlone(t *testing.T) {
+	pending := newPendingGPUAllocations()
+	pending.set("node-1", "uid-elsewhere", []int{0}, 400)
+
+	settlePendingAllocations(gpuNodeInfo("node-0", 2), pending)
+
+	if _, ok := pending.get("node-1", "uid-elsewhere"); !ok {
+		t.Error("pending no longer holds node-1's entry, want it kept: settling node-0 says nothing about node-1")
 	}
 }

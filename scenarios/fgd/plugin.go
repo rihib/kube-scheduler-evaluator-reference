@@ -103,6 +103,10 @@ func (p *gpuSharePlugin) Reserve(_ context.Context, state *framework.CycleState,
 	if err != nil {
 		return framework.AsStatus(fmt.Errorf("fgd.gpuSharePlugin.Reserve: %w", err))
 	}
+	// Before this Pod's own choice is recorded below, and off this cycle's own snapshot
+	// (settlePendingAllocations' doc comment: it must not be given Filter's possibly
+	// pruned view of a node).
+	settlePendingAllocations(nodeInfo, p.pending)
 	node, err := nodeStateFromNodeInfo(nodeInfo, p.pending)
 	if err != nil {
 		return framework.AsStatus(err)
@@ -194,6 +198,10 @@ func (p *fgdScorePlugin) Score(_ context.Context, _ *framework.CycleState, pod *
 	if err != nil {
 		return 0, framework.AsStatus(fmt.Errorf("fgd.fgdScorePlugin.Score: %w", err))
 	}
+	// Score sees every node a Pod could go to, on this cycle's own snapshot, so this is
+	// where entries that have stopped being pending are retired for the whole cluster
+	// (settlePendingAllocations' doc comment).
+	settlePendingAllocations(nodeInfo, p.pending)
 	node, err := nodeStateFromNodeInfo(nodeInfo, p.pending)
 	if err != nil {
 		return 0, framework.AsStatus(err)

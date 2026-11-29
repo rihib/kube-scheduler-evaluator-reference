@@ -25,7 +25,7 @@ import (
 // share must agree on what is already spoken for, even before it is annotated.
 //
 // Entries are removed once they stop being "pending": Unreserve, if Reserve's choice
-// is abandoned before Bind, and otherwise keepOnly, called by nodeStateFromNodeInfo
+// is abandoned before Bind, and otherwise keepOnly, called by settlePendingAllocations
 // with exactly the Pods a node still needs an entry for. An entry must not be dropped
 // any earlier than that (round2 レビューの correctness Must): writing the annotation
 // in Bind does not make it visible to the plugins, which read Pods out of
@@ -76,8 +76,8 @@ func (p *pendingGPUAllocations) delete(node string, podUID types.UID) {
 //
 // Driving the removal off that view, rather than off a Bind-time hook, is what keeps
 // the table from being emptied too early (pendingGPUAllocations' doc comment) while
-// still bounding it: a node's entries can only outlive their Pods until the next time
-// any scheduling cycle looks at that node.
+// still bounding it: a node's entries can only outlive their Pods until the next
+// scheduling cycle that scores or reserves that node (settlePendingAllocations).
 func (p *pendingGPUAllocations) keepOnly(node string, stillPending map[types.UID]struct{}) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
