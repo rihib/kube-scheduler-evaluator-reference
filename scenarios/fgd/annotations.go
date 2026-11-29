@@ -17,8 +17,8 @@ import (
 // values are the contract, shared by construction with scenarios/clusterdata's
 // identical constants). A Node's GPU count is not one of these Pod annotations: it is
 // a capacity/allocatable scalar resource under CountAnnotationKey's own name
-// (scenarios/clusterdata's buildInputVersionNode; nodeStateFromNodeInfo below reads
-// it off nodeInfo.Allocatable, not off the Node's annotations).
+// (scenarios/clusterdata's buildInputVersionNode; pendingGPUAllocations.nodeState
+// below reads it off nodeInfo.Allocatable, not off the Node's annotations).
 const (
 	MilliAnnotationKey = "alibabacloud.com/gpu-milli"
 	CountAnnotationKey = "alibabacloud.com/gpu-count"
@@ -83,10 +83,10 @@ func requestFromPod(pod *v1.Pod) (Request, error) {
 	return req, nil
 }
 
-// nodeStateFromNodeInfo builds the NodeState FGD's pure functions need out of
-// nodeInfo: free CPU from kube-scheduler's own Allocatable/Requested accounting (the
-// same figures the default NodeResourcesFit Filter uses, so this port's view of "free"
-// never disagrees with the Filter that actually enforces it), and, if the node's
+// nodeState builds the NodeState FGD's pure functions need out of nodeInfo: free CPU
+// from kube-scheduler's own Allocatable/Requested accounting (the same figures the
+// default NodeResourcesFit Filter uses, so this port's view of "free" never disagrees
+// with the Filter that actually enforces it), and, if the node's
 // Allocatable carries a CountAnnotationKey scalar resource (scenarios/clusterdata's
 // buildInputVersionNode sets it as a node capacity/allocatable entry, not an
 // annotation, precisely so this port can read it straight off nodeInfo.Allocatable
@@ -100,68 +100,76 @@ func requestFromPod(pod *v1.Pod) (Request, error) {
 // not bound yet carries no such annotation, so pending is consulted for it instead
 // (round1 レビューの correctness Must: without this, a Pod's GPU choice would be
 // invisible to a second Pod's Filter/Reserve/Score until the first Pod's asynchronous
-// Bind completes, letting the second Pod double-book the same GPU share). Entries are
-// retired separately, by settlePendingAllocations.
-func nodeStateFromNodeInfo(nodeInfo *framework.NodeInfo, pending *pendingGPUAllocations) (NodeState, error) {
+// Bind completes, letting the second Pod double-book the same GPU share).
+//
+// It is a method on the table, rather than a function taking it, so that a caller
+// chooses between this and settledNodeState — the one decision a caller has to make
+// about the table — instead of also having to hand it over (gpuSharePlugin.Filter is
+// this one's only caller: see settledNodeState for why Filter must use this one).
+func (p *pendingGPUAllocations) nodeState(nodeInfo *framework.NodeInfo) (NodeState, error) {
+	state, _, err := p.nodeStateAndStillPending(nodeInfo)
+	return state, err
+}
+
+// settledNodeState is nodeState, and additionally retires the entries that nodeInfo
+// shows are no longer standing in for anything: a Pod whose GPU choice is now readable
+// off its own annotation (gpuAllocationOf answers for it from here on), and a Pod that
+// is no longer on the node at all (completed and deleted, or placed elsewhere). It is
+// how an entry is removed when no plugin hook says so — Unreserve covers only a choice
+// the framework itself abandons.
+//
+// Only a caller holding an authoritative nodeInfo — one with every Pod kube-scheduler
+// believes is on the node — may use it, which is why Filter uses nodeState instead:
+// kube-scheduler hands Filter a modified copy of a node when DefaultPreemption asks
+// "would this Pod fit if these victims were evicted", and retiring an entry because
+// such a copy does not show its Pod would put that Pod's GPU choice out of sight while
+// its Bind is still in flight — exactly the double-booking window keeping the entry
+// past Bind exists to close (pendingGPUAllocations' doc comment). Score and Reserve are
+// called with the scheduling cycle's own snapshot, so they use this one.
+func (p *pendingGPUAllocations) settledNodeState(nodeInfo *framework.NodeInfo) (NodeState, error) {
+	state, stillPending, err := p.nodeStateAndStillPending(nodeInfo)
+	if err != nil {
+		return NodeState{}, err
+	}
+	p.keepOnly(nodeInfo.Node().Name, stillPending)
+	return state, nil
+}
+
+// nodeStateAndStillPending is the one pass over nodeInfo.Pods both of the above need:
+// it reads each Pod's GPU allocation off its annotations, falling back to this table,
+// and collects the Pods that still have nothing but this table to speak for them.
+func (p *pendingGPUAllocations) nodeStateAndStillPending(nodeInfo *framework.NodeInfo) (NodeState, map[types.UID]struct{}, error) {
 	node := nodeInfo.Node()
 	cpuFree := nodeInfo.Allocatable.MilliCPU - nodeInfo.Requested.MilliCPU
 
 	count, ok := nodeInfo.Allocatable.ScalarResources[v1.ResourceName(CountAnnotationKey)]
 	if !ok {
-		return NodeState{MilliCPUFree: cpuFree}, nil
+		return NodeState{MilliCPUFree: cpuFree}, nil, nil
 	}
 	free := make([]int64, count)
 	for i := range free {
 		free[i] = gpuCapacityMilli
 	}
+	stillPending := make(map[types.UID]struct{})
 	for _, podInfo := range nodeInfo.Pods {
 		indexes, milli, err := gpuAllocationOf(podInfo.Pod)
 		if err != nil {
-			return NodeState{}, fmt.Errorf("fgd.nodeStateFromNodeInfo: node %s: %w", node.Name, err)
+			return NodeState{}, nil, fmt.Errorf("fgd.pendingGPUAllocations.nodeState: node %s: %w", node.Name, err)
 		}
 		if indexes == nil {
-			if a, ok := pending.get(node.Name, podInfo.Pod.UID); ok {
+			stillPending[podInfo.Pod.UID] = struct{}{}
+			if a, ok := p.get(node.Name, podInfo.Pod.UID); ok {
 				indexes, milli = a.indexes, a.milli
 			}
 		}
 		for _, idx := range indexes {
 			if idx < 0 || int64(idx) >= count {
-				return NodeState{}, fmt.Errorf("fgd.nodeStateFromNodeInfo: node %s: pod %s/%s names GPU %d but the node has %d", node.Name, podInfo.Pod.Namespace, podInfo.Pod.Name, idx, count)
+				return NodeState{}, nil, fmt.Errorf("fgd.pendingGPUAllocations.nodeState: node %s: pod %s/%s names GPU %d but the node has %d", node.Name, podInfo.Pod.Namespace, podInfo.Pod.Name, idx, count)
 			}
 			free[idx] -= milli
 		}
 	}
-	return NodeState{MilliCPUFree: cpuFree, GPUFreeMilli: free}, nil
-}
-
-// settlePendingAllocations retires the pending entries nodeInfo shows are no longer
-// standing in for anything: a Pod whose GPU choice is now readable off its own
-// annotation (gpuAllocationOf answers for it from here on), and a Pod that is no longer
-// on the node at all (completed and deleted, or placed elsewhere). It is how an entry
-// is removed when no plugin hook says so — Unreserve covers only a choice the framework
-// itself abandons.
-//
-// It must be called with an authoritative nodeInfo: one holding every Pod
-// kube-scheduler believes is on the node. kube-scheduler hands Filter a modified copy
-// of a node when DefaultPreemption asks "would this Pod fit if these victims were
-// evicted", and retiring an entry because such a copy does not show its Pod would put
-// that Pod's GPU choice out of sight while its Bind is still in flight — exactly the
-// double-booking window keeping the entry past Bind exists to close
-// (pendingGPUAllocations' doc comment). Score and Reserve are called with the
-// scheduling cycle's own snapshot, so they are where this belongs; Filter is not.
-//
-// A Pod whose annotations cannot be read at all keeps its entry: nodeStateFromNodeInfo,
-// which every caller of this runs on the same nodeInfo, turns that into the error status
-// the Pod's scheduling deserves, and retiring an entry on the way there would be the one
-// decision this function must never get wrong.
-func settlePendingAllocations(nodeInfo *framework.NodeInfo, pending *pendingGPUAllocations) {
-	stillPending := make(map[types.UID]struct{})
-	for _, podInfo := range nodeInfo.Pods {
-		if indexes, _, err := gpuAllocationOf(podInfo.Pod); err != nil || indexes == nil {
-			stillPending[podInfo.Pod.UID] = struct{}{}
-		}
-	}
-	pending.keepOnly(nodeInfo.Node().Name, stillPending)
+	return NodeState{MilliCPUFree: cpuFree, GPUFreeMilli: free}, stillPending, nil
 }
 
 // gpuAllocationOf reads a bound Pod's own placement back from its annotations

@@ -37,7 +37,10 @@ func (p *gpuSharePlugin) Filter(_ context.Context, _ *framework.CycleState, pod 
 	if req.GPUCount == 0 {
 		return nil // no GPU requested; CPU/memory fit is NodeResourcesFit's job, not this plugin's
 	}
-	node, err := nodeStateFromNodeInfo(nodeInfo, p.pending)
+	// nodeState, not settledNodeState: Filter can be handed a node with victims pruned
+	// out of it (settledNodeState's doc comment), which is not a view a pending entry
+	// may be retired against.
+	node, err := p.pending.nodeState(nodeInfo)
 	if err != nil {
 		return framework.AsStatus(err)
 	}
@@ -103,11 +106,9 @@ func (p *gpuSharePlugin) Reserve(_ context.Context, state *framework.CycleState,
 	if err != nil {
 		return framework.AsStatus(fmt.Errorf("fgd.gpuSharePlugin.Reserve: %w", err))
 	}
-	// Before this Pod's own choice is recorded below, and off this cycle's own snapshot
-	// (settlePendingAllocations' doc comment: it must not be given Filter's possibly
-	// pruned view of a node).
-	settlePendingAllocations(nodeInfo, p.pending)
-	node, err := nodeStateFromNodeInfo(nodeInfo, p.pending)
+	// settledNodeState: Reserve runs on this cycle's own snapshot, and does so before
+	// recording this Pod's own choice below.
+	node, err := p.pending.settledNodeState(nodeInfo)
 	if err != nil {
 		return framework.AsStatus(err)
 	}
@@ -122,9 +123,9 @@ func (p *gpuSharePlugin) Reserve(_ context.Context, state *framework.CycleState,
 	}
 	state.Write(gpuIndexesStateKey, &gpuIndexesStateData{indexes: gpuIndexes, milli: req.MilliGPU})
 	// Recorded immediately (round1 レビューの correctness Must), not only on
-	// CycleState: a second Pod's Filter/Reserve/Score may run (and call
-	// nodeStateFromNodeInfo) before this Pod's own Bind makes gpuIndexes visible on
-	// its annotations, and it must see this choice as already using node's GPU share.
+	// CycleState: a second Pod's Filter/Reserve/Score may run (and build this node's
+	// state) before this Pod's own Bind makes gpuIndexes visible on its annotations, and
+	// it must see this choice as already using the node's GPU share.
 	p.pending.set(nodeName, pod.UID, gpuIndexes, req.MilliGPU)
 	return nil
 }
@@ -198,11 +199,9 @@ func (p *fgdScorePlugin) Score(_ context.Context, _ *framework.CycleState, pod *
 	if err != nil {
 		return 0, framework.AsStatus(fmt.Errorf("fgd.fgdScorePlugin.Score: %w", err))
 	}
-	// Score sees every node a Pod could go to, on this cycle's own snapshot, so this is
-	// where entries that have stopped being pending are retired for the whole cluster
-	// (settlePendingAllocations' doc comment).
-	settlePendingAllocations(nodeInfo, p.pending)
-	node, err := nodeStateFromNodeInfo(nodeInfo, p.pending)
+	// settledNodeState: Score sees every node a Pod could go to, on this cycle's own
+	// snapshot, so it is what retires entries across the whole cluster.
+	node, err := p.pending.settledNodeState(nodeInfo)
 	if err != nil {
 		return 0, framework.AsStatus(err)
 	}
