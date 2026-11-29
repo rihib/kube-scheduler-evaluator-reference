@@ -413,3 +413,77 @@ func TestSchedule_EstimatesDurationByShapeIgnoringMemory(t *testing.T) {
 		t.Errorf("first round placed %v, want pod c (its same-shape completions, 1s each, must be used despite differing in memory; using the all-completions fallback instead would make e win)", got)
 	}
 }
+
+// TestSchedule_GPURequestDimensionDecidesAlignmentRanking covers units/U06.md
+// Implementation Decisions "a（alignment）": alignment's GPU term (totalGPUMilli —
+// GPUMilli times GPUCount — normalized by node capacity and multiplied by the node's
+// own free share) must meaningfully raise a multi-GPU candidate's score over a
+// high-CPU one, not just the CPU term. With no completions (p = 0 for both, so ranking
+// is by a alone), highGPU's 2-GPU request must win over lowGPU's much larger CPU
+// request. Forgetting to multiply GPUMilli by GPUCount (using req.GPUMilli alone) would
+// halve the GPU term enough to flip the winner to lowGPU instead.
+func TestSchedule_GPURequestDimensionDecidesAlignmentRanking(t *testing.T) {
+	node := definition.Node{
+		Name:     "n",
+		Capacity: definition.Resources{MilliCPU: 1000, GPUMilli: 2000},
+		Free:     definition.Resources{MilliCPU: 1000, GPUMilli: 2000},
+		FreePods: 10,
+		GPUs:     []definition.GPU{{Index: 0, FreeMilli: 1000}, {Index: 1, FreeMilli: 1000}},
+	}
+	reqLowGPU := definition.Request{MilliCPU: 900} // high CPU term (0.9), no GPU
+	reqHighGPU := definition.Request{MilliCPU: 100, GPUMilli: 1000, GPUCount: 2}
+	s := definition.ClusterState{
+		Nodes: []definition.Node{node},
+		Pending: []definition.PendingPod{
+			// lowGPU submitted first: if the GPU term were wrong (too small), it would
+			// win on CPU alone instead of highGPU correctly winning on GPU alignment.
+			{Key: podKey("lowGPU"), Request: reqLowGPU},
+			{Key: podKey("highGPU"), Request: reqHighGPU},
+		},
+	}
+
+	decisions, err := Scheduler{}.Schedule(context.Background(), s)
+	if err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+	if len(decisions) != 2 {
+		t.Fatalf("got %d decisions, want 2 (both fit the node together, 100+900 CPU): %+v", decisions, decisions)
+	}
+	if got := bindOf(t, decisions[0]).Pod; got != podKey("highGPU") {
+		t.Errorf("first round placed %v, want highGPU (its full-node GPU request gives it much higher alignment than lowGPU's CPU-only request, despite being submitted second)", got)
+	}
+}
+
+// TestSchedule_MemoryRequestDimensionDecidesAlignmentRanking is the same case for
+// alignment's memory term: highMem's full-node memory request must win over lowMem's
+// high-CPU request, despite being submitted second. A memory term that were 0 (or
+// otherwise did not scale with the request) would instead leave lowMem's larger CPU
+// term on top.
+func TestSchedule_MemoryRequestDimensionDecidesAlignmentRanking(t *testing.T) {
+	node := definition.Node{
+		Name:     "n",
+		Capacity: definition.Resources{MilliCPU: 1000, MemoryBytes: 2000},
+		Free:     definition.Resources{MilliCPU: 1000, MemoryBytes: 2000},
+		FreePods: 10,
+	}
+	reqLowMem := definition.Request{MilliCPU: 900} // high CPU term (0.9), no memory
+	reqHighMem := definition.Request{MilliCPU: 100, MemoryBytes: 2000}
+	s := definition.ClusterState{
+		Nodes: []definition.Node{node},
+		Pending: []definition.PendingPod{
+			{Key: podKey("lowMem"), Request: reqLowMem},
+			{Key: podKey("highMem"), Request: reqHighMem},
+		},
+	}
+
+	decisions, err := Scheduler{}.Schedule(context.Background(), s)
+	if err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+	if len(decisions) != 2 {
+		t.Fatalf("got %d decisions, want 2 (both fit the node together, 100+900 CPU): %+v", decisions, decisions)
+	}
+	if got := bindOf(t, decisions[0]).Pod; got != podKey("highMem") {
+		t.Errorf("first round placed %v, want highMem (its full-node memory request gives it much higher alignment than lowMem's CPU-only request, despite being submitted second)", got)
+	}
+}
