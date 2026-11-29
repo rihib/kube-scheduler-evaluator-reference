@@ -505,11 +505,25 @@ func inputVersionNodeDeleteEvents(nodes []*corev1.Node) []definition.Event {
 // of the nvidia.com/gpu extended resource buildNode (gpu2023.go's full
 // openb pipeline) uses. It shares buildNodeBase/finalizeNodeCapacity with
 // buildNode; see node_job_builders.go.
+//
+// The GPU count is also set as the alibabacloudGPUCountKey annotation
+// (decisions.md's "ノード: GPU の枚数と、1 枚ごとの使用状況"), in addition to
+// the capacity/allocatable entry above: evaluator's resource_capacity (units/U03.md)
+// only breaks a node's GPUs out into one "gpu-N" entry apiece when it finds this
+// annotation (its pod.NodeGPUCapacityOf reads the Node's annotations, not its
+// capacity), and the FGD plugin (scenarios/fgd, units/U05.md) records each Pod's
+// GPU allocation keyed the same way ("gpu-N") regardless of entry point; without the
+// annotation here, the node's resource_capacity would never register those keys, and
+// record.Manager would drop every GPU allocation FGD places as unregistered capacity.
 func buildInputVersionNode(n openbNodeRecord) *corev1.Node {
 	node := buildNodeBase(n.name, n.cpuMilli, n.memoryMiB, n.model)
 	if n.gpuCount > 0 {
 		node.Status.Capacity[corev1.ResourceName(alibabacloudGPUCountKey)] = resource.MustParse(fmt.Sprintf("%d", n.gpuCount))
 		node.Status.Capacity[corev1.ResourceName(alibabacloudGPUMilliKey)] = resource.MustParse(fmt.Sprintf("%d", n.gpuCount*gpuMilliPerGPU))
+		if node.Annotations == nil {
+			node.Annotations = make(map[string]string, 1)
+		}
+		node.Annotations[alibabacloudGPUCountKey] = fmt.Sprintf("%d", n.gpuCount)
 	}
 	finalizeNodeCapacity(node)
 	return node
@@ -528,12 +542,24 @@ const gpuMilliPerGPU = 1000
 // alibabacloud.com keys, instead of the nvidia.com/gpu extended resource
 // request buildJob (gpu2023.go's full openb pipeline) uses. It shares
 // buildJobBase with buildJob; see node_job_builders.go.
+//
+// The two annotations are set only when the pod actually asks for a GPU
+// (p.gpuMilli > 0), not unconditionally to "0" for a CPU-only pod
+// (decisions.md "CPU だけの Pod も含める" talks about FGD's arrival distribution,
+// not about this annotation): evaluator's own RequestedGPUOf (units/U03.md)
+// requires alibabacloud.com/gpu-milli, when present at all, to be between 1 and
+// 1000, and its gpuAllocatedResourceOf treats the annotation being present at bind
+// time with no matching gpu-index annotation as an error (a GPU Pod that somehow
+// reached bind without one) — which a literal "0" would trigger for every CPU-only
+// Pod, since nothing ever gives a Pod that asks for no GPU a gpu-index.
 func buildInputVersionJob(p openbPodRecord) *appsv1.ReplicaSet {
 	executionDuration := time.Duration(p.deletionTime-p.scheduledTime) * time.Second
 	job := buildJobBase("default-scheduler", p.name, p.cpuMilli, p.memoryMiB, p.gpuSpec, p.qos, executionDuration)
 
-	job.Spec.Template.Annotations[alibabacloudGPUMilliKey] = fmt.Sprintf("%d", p.gpuMilli)
-	job.Spec.Template.Annotations[alibabacloudGPUCountKey] = fmt.Sprintf("%d", p.gpuCount)
+	if p.gpuMilli > 0 {
+		job.Spec.Template.Annotations[alibabacloudGPUMilliKey] = fmt.Sprintf("%d", p.gpuMilli)
+		job.Spec.Template.Annotations[alibabacloudGPUCountKey] = fmt.Sprintf("%d", p.gpuCount)
+	}
 
 	if affinity := gpuSpecNodeAffinity(p.gpuSpec); affinity != nil {
 		job.Spec.Template.Spec.Affinity = affinity
