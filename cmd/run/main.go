@@ -1,7 +1,7 @@
-// Command run builds one openb input version and runs it through the evaluator with
-// FGD (units/U05.md; Tetris follows as a second run, units/U06.md), writing each run's
+// Command run builds one openb input version and runs it through the evaluator twice,
+// once with FGD and once with Tetris (units/U05.md, units/U06.md), writing each run's
 // transition record (experiment1-pilot's units/U03.md), whose header identifies the
-// input version and which scheduler produced it, and printing how long the run took
+// input version and which scheduler produced it, and printing how long each run took
 // (units/U05.md "1 本ごとにかかった時間を表示する").
 //
 // It replaces the single-kube-scheduler-profile "run" this package held through
@@ -30,6 +30,7 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/consts"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tetris"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 )
@@ -187,6 +188,27 @@ func run(
 		return 1
 	}
 
+	fgdScenario := evaluator.WithScenario(scenarioID(*targetRho), *iterations, eventsGenerator(events), registry, identity, schedOpts...)
+	if code := runOneScheduler(fgdSchedulerProfile, cfgOpts, fgdScenario, stderr); code != 0 {
+		return code
+	}
+
+	// Tetris (units/U06.md): the same input version's second run, with a
+	// RunIdentity that differs only in SchedulerProfile, so the two runs'
+	// records are otherwise identical in shape (units/U06.md's scenario 2
+	// "同じ形の記録が2つ残る").
+	tetrisIdentity := identity
+	tetrisIdentity.SchedulerProfile = tetrisSchedulerProfile
+	tetrisScenario := evaluator.WithCustomSchedulerScenario(scenarioID(*targetRho), *iterations, eventsGenerator(events), tetris.New, tetrisIdentity)
+	return runOneScheduler(tetrisSchedulerProfile, cfgOpts, tetrisScenario, stderr)
+}
+
+// runOneScheduler builds one evaluator for scenario (either FGD's kube-scheduler-based
+// scenario or Tetris's custom-scheduler one, units/U06.md) and runs it once, printing
+// how long the run took under profile's name (units/U05.md "1 本ごとにかかった時間を
+// 表示する": each of the command's runs prints its own line, so a larger experiment's
+// per-scheduler cost can still be estimated once there are two of them).
+func runOneScheduler(profile string, cfgOpts []evaluator.ConfigOption, scenario definition.Scenario, stderr io.Writer) int {
 	eval, err := evaluator.New(
 		evaluator.WithConfig(
 			consts.UserID, consts.KubeconfigPath, consts.EtcdPrefix, consts.EtcdURL,
@@ -195,7 +217,7 @@ func run(
 			cfgOpts...,
 		),
 		evaluator.WithMetricStores(),
-		evaluator.WithScenario(scenarioID(*targetRho), *iterations, eventsGenerator(events), registry, identity, schedOpts...),
+		scenario,
 	)
 	if err != nil {
 		fmt.Fprintf(stderr, "run: %v\n", err)
@@ -204,10 +226,7 @@ func run(
 
 	start := time.Now()
 	code := eval.Run(context.Background())
-	// units/U05.md "1 本ごとにかかった時間を表示する": a spec that scales this
-	// experiment up (to the full openb trace, or more iterations) uses this to
-	// estimate how long a larger run would take.
-	fmt.Fprintf(stderr, "run: %s took %s\n", fgdSchedulerProfile, time.Since(start))
+	fmt.Fprintf(stderr, "run: %s took %s\n", profile, time.Since(start))
 	return code
 }
 

@@ -153,14 +153,33 @@ func (w *fakeRecordWriter) WriteLine(v any) error {
 
 func (w *fakeRecordWriter) Close() error { return nil }
 
-// run(--iterations=3) は、反復の回数だけ記録の実行ができ、どの実行の
-// 1行目にも input.trace_name・input.trace_version・input.input_seed・
-// input.rho・input.reference_commit と、動かしたスケジューラを指す
-// scheduler.profile が正しく入り、どの実行も遷移を1件以上記録する。
-// scheduler.profile は、集計（aggregate/aggregate.py の _diffs_for_group と
-// build_rho_sections）がスケジューラを区別する鍵なので、書き違えると落ちずに
-// 誤った集計になる。
-func TestRun_WritesOneRunPerIteration(t *testing.T) {
+// runsByProfile groups store's runs by their header's scheduler.profile, failing the
+// test if any run's header carries no scheduler.profile at all.
+func runsByProfile(t *testing.T, runs []*fakeRun) map[string][]*fakeRun {
+	t.Helper()
+	byProfile := map[string][]*fakeRun{}
+	for _, r := range runs {
+		sched, _ := r.header["scheduler"].(map[string]any)
+		if sched == nil {
+			t.Fatalf("header is missing scheduler: %v", r.header)
+		}
+		profile, _ := sched["profile"].(string)
+		if profile == "" {
+			t.Fatalf("header.scheduler has no profile: %v", sched)
+		}
+		byProfile[profile] = append(byProfile[profile], r)
+	}
+	return byProfile
+}
+
+// run(--iterations=3) は、スケジューラ（units/U06.md: FGD と Tetris の2本）ごとに
+// 反復の回数だけ記録の実行ができ、どの実行の1行目にも input.trace_name・
+// input.trace_version・input.input_seed・input.rho・input.reference_commit と、動かし
+// たスケジューラを指す scheduler.profile が正しく入り、どの実行も遷移を1件以上記録す
+// る。scheduler.profile は、集計（aggregate/aggregate.py の _diffs_for_group と
+// build_rho_sections）がスケジューラを区別する鍵なので、書き違えると落ちずに誤った集
+// 計になる。
+func TestRun_WritesOneRunPerIterationPerScheduler(t *testing.T) {
 	nodesPath := writeTempCSV(t, "nodes.csv", runTestNodesCSV)
 	podsPath := writeTempCSV(t, runTestPodsFile, runTestPodsCSV)
 	store := &fakeRecordStore{}
@@ -178,8 +197,14 @@ func TestRun_WritesOneRunPerIteration(t *testing.T) {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}
 
-	if len(store.runs) != 3 {
-		t.Fatalf("run count = %d, want 3", len(store.runs))
+	if len(store.runs) != 6 {
+		t.Fatalf("run count = %d, want 6 (3 iterations x 2 schedulers)", len(store.runs))
+	}
+	byProfile := runsByProfile(t, store.runs)
+	for _, profile := range []string{fgdSchedulerProfile, tetrisSchedulerProfile} {
+		if len(byProfile[profile]) != 3 {
+			t.Errorf("run count for profile %q = %d, want 3", profile, len(byProfile[profile]))
+		}
 	}
 
 	wantTraceVersion := strings.TrimSuffix(runTestPodsFile, ".csv")
@@ -202,15 +227,6 @@ func TestRun_WritesOneRunPerIteration(t *testing.T) {
 		}
 		if got, _ := input["rho"].(float64); got != 0.03 {
 			t.Errorf("input.rho = %v, want 0.03", got)
-		}
-		sched, _ := r.header["scheduler"].(map[string]any)
-		if sched == nil {
-			t.Fatalf("header is missing scheduler: %v", r.header)
-		}
-		// units/U05.md: このコマンドは FGD の 1 本だけを流す
-		// （Tetris は units/U06.md で 2 本目として足す）。
-		if got, _ := sched["profile"].(string); got != fgdSchedulerProfile {
-			t.Errorf("scheduler.profile = %q, want %q", got, fgdSchedulerProfile)
 		}
 		if r.transitionLines == 0 {
 			t.Errorf("run with header %v recorded no transitions", r.header)
@@ -242,12 +258,13 @@ func TestRun_FGDPlacesGPUPodAndCompletesIt(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}
-	if len(store.runs) != 1 {
-		t.Fatalf("run count = %d, want 1", len(store.runs))
+	if len(store.runs) != 2 {
+		t.Fatalf("run count = %d, want 2 (FGD and Tetris)", len(store.runs))
 	}
+	fgd := fgdRun(t, store.runs)
 
 	var completed, gpuAllocated bool
-	for _, tr := range store.runs[0].transitions {
+	for _, tr := range fgd.transitions {
 		if tr["operation"] == "complete" && tr["state"] == "instance_status" && tr["after"] == "completed" {
 			completed = true
 		}
@@ -262,10 +279,95 @@ func TestRun_FGDPlacesGPUPodAndCompletesIt(t *testing.T) {
 		}
 	}
 	if !completed {
-		t.Errorf("no transition recorded the GPU pod completing (operation=complete, state=instance_status, after=completed): %+v", store.runs[0].transitions)
+		t.Errorf("no transition recorded the GPU pod completing (operation=complete, state=instance_status, after=completed): %+v", fgd.transitions)
 	}
 	if !gpuAllocated {
-		t.Errorf("no allocated_resource transition's after map has a \"gpu-\" key: FGD's plugin did not assign the pod a GPU index: %+v", store.runs[0].transitions)
+		t.Errorf("no allocated_resource transition's after map has a \"gpu-\" key: FGD's plugin did not assign the pod a GPU index: %+v", fgd.transitions)
+	}
+}
+
+// fgdRun returns the one run in runs whose header names fgdSchedulerProfile (units/
+// U06.md: every run now also has a Tetris counterpart, so these FGD-specific
+// assertions must not assume store.runs[0] is the FGD one).
+func fgdRun(t *testing.T, runs []*fakeRun) *fakeRun {
+	t.Helper()
+	for _, r := range runs {
+		sched, _ := r.header["scheduler"].(map[string]any)
+		if profile, _ := sched["profile"].(string); profile == fgdSchedulerProfile {
+			return r
+		}
+	}
+	t.Fatalf("no run has header.scheduler.profile = %q among %d run(s)", fgdSchedulerProfile, len(runs))
+	return nil
+}
+
+// tetrisRun returns the one run in runs whose header names tetrisSchedulerProfile.
+func tetrisRun(t *testing.T, runs []*fakeRun) *fakeRun {
+	t.Helper()
+	for _, r := range runs {
+		sched, _ := r.header["scheduler"].(map[string]any)
+		if profile, _ := sched["profile"].(string); profile == tetrisSchedulerProfile {
+			return r
+		}
+	}
+	t.Fatalf("no run has header.scheduler.profile = %q among %d run(s)", tetrisSchedulerProfile, len(runs))
+	return nil
+}
+
+// Tetris のこの本番での実行は、置けるかの規則は共有しつつも乱数を使わない（testing.md
+// 「Tetris は決定的なので、配置先のノード名と GPU の番号まで確かめてよい」）ので、
+// FGD の同じ入力（TestRun_FGDPlacesGPUPodAndCompletesIt と同じCSV）を Tetris で流す
+// と、GPU を要求する Pod が唯一のノード (openb-node-0000) の gpu-0 に（同点の2枚の
+// うち番号の小さい方、units/U06.md「何枚目に置くか」）milli=300 で割り当てられ、完了
+// する。
+func TestRun_TetrisPlacesGPUPodDeterministicallyAndCompletesIt(t *testing.T) {
+	nodesPath := writeTempCSV(t, "nodes.csv", "sn,cpu_milli,memory_mib,gpu,model\n"+
+		"openb-node-0000,32000,262144,2,V100M16\n")
+	podsPath := writeTempCSV(t, runTestPodsFile, "name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu_spec,qos,pod_phase,creation_time,deletion_time,scheduled_time\n"+
+		"openb-pod-gpu,1000,1024,1,300,,LS,Running,0,1000,0\n"+
+		"openb-pod-cpu,1000,1024,0,0,,LS,Running,30,1030,30\n")
+	store := &fakeRecordStore{}
+
+	var stderr bytes.Buffer
+	code := run([]string{
+		"--nodes=" + nodesPath,
+		"--pods=" + podsPath,
+		"--seed=1",
+		"--shrink=1.0",
+		"--rho=0.03",
+		"--iterations=1",
+	}, &stderr, store.factory, func() (string, error) { return "fake-reference-commit", nil })
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	if len(store.runs) != 2 {
+		t.Fatalf("run count = %d, want 2 (FGD and Tetris)", len(store.runs))
+	}
+	tetris := tetrisRun(t, store.runs)
+
+	var completed bool
+	var gotNode, gotMilli string
+	for _, tr := range tetris.transitions {
+		if tr["operation"] == "complete" && tr["state"] == "instance_status" && tr["after"] == "completed" {
+			completed = true
+		}
+		if tr["state"] == "allocated_resource" {
+			if after, ok := tr["after"].(map[string]any); ok {
+				if milli, ok := after["gpu-0"].(string); ok {
+					gotNode, _ = tr["component_id"].(string)
+					gotMilli = milli
+				}
+			}
+		}
+	}
+	if !completed {
+		t.Errorf("no transition recorded the GPU pod completing: %+v", tetris.transitions)
+	}
+	if gotNode != "openb-node-0000" {
+		t.Errorf("gpu-0 was allocated on node %q, want openb-node-0000 (the input's only node)", gotNode)
+	}
+	if gotMilli != "300" {
+		t.Errorf("gpu-0 allocated_resource = %q, want \"300\"", gotMilli)
 	}
 }
 
@@ -321,11 +423,12 @@ func TestRun_FGDDoesNotDoubleAllocateGPUWhenPodsArriveTogether(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}
-	if len(store.runs) != 1 {
-		t.Fatalf("run count = %d, want 1", len(store.runs))
+	if len(store.runs) != 2 {
+		t.Fatalf("run count = %d, want 2 (FGD and Tetris)", len(store.runs))
 	}
+	fgd := fgdRun(t, store.runs)
 
-	gpuKeys := gpuIndexesUsed(store.runs[0].transitions)
+	gpuKeys := gpuIndexesUsed(fgd.transitions)
 	if len(gpuKeys) != 2 {
 		t.Fatalf("GPU keys used = %v, want exactly 2 distinct keys (one per pod, 600+600 milli does not fit on one GPU)", gpuKeys)
 	}
@@ -413,11 +516,12 @@ func TestRun_FGDSharesOneGPUBetweenTwoFractionalPods(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}
-	if len(store.runs) != 1 {
-		t.Fatalf("run count = %d, want 1", len(store.runs))
+	if len(store.runs) != 2 {
+		t.Fatalf("run count = %d, want 2 (FGD and Tetris)", len(store.runs))
 	}
+	fgd := fgdRun(t, store.runs)
 
-	peak := peakGPUMilli(t, store.runs[0].transitions)
+	peak := peakGPUMilli(t, fgd.transitions)
 	if got := peak["gpu-0"]; got != 800 {
 		t.Errorf("peak milli held on gpu-0 = %d, want 800 (two of the three milli=400 pods sharing the node's one GPU)", got)
 	}
@@ -452,11 +556,12 @@ func TestRun_FGDPlacesWholeGPURequestOnTwoCards(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}
-	if len(store.runs) != 1 {
-		t.Fatalf("run count = %d, want 1", len(store.runs))
+	if len(store.runs) != 2 {
+		t.Fatalf("run count = %d, want 2 (FGD and Tetris)", len(store.runs))
 	}
+	fgd := fgdRun(t, store.runs)
 
-	gpuKeys := gpuIndexesUsed(store.runs[0].transitions)
+	gpuKeys := gpuIndexesUsed(fgd.transitions)
 	if len(gpuKeys) != 2 {
 		t.Fatalf("GPU keys used = %v, want exactly 2 distinct keys (one pod asking for 2 whole GPUs)", gpuKeys)
 	}
