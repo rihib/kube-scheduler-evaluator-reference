@@ -47,6 +47,10 @@ const traceName = "openb"
 // its own description).
 const fgdSchedulerProfile = "FGD"
 
+// tetrisSchedulerProfile is the same thing for the Tetris run (units/U06.md), added as
+// this command's second run alongside FGD.
+const tetrisSchedulerProfile = "Tetris"
+
 // schedulerName is the kube-scheduler profile name every input version's Pods ask for
 // (scenarios/clusterdata's buildJobBase passes this same name as its Pods'
 // schedulerName), so the FGD profile (fgd.SchedulerOptions) must claim it too, or

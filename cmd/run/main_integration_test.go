@@ -23,6 +23,9 @@ type recordHeader struct {
 	Input struct {
 		Rho float64 `json:"rho"`
 	} `json:"input"`
+	Scheduler struct {
+		Profile string `json:"profile"`
+	} `json:"scheduler"`
 }
 
 func readHeader(t *testing.T, path string) recordHeader {
@@ -39,9 +42,11 @@ func readHeader(t *testing.T, path string) recordHeader {
 	return h
 }
 
-// 本物の記録の出力先（一時フォルダ）に向けて動かすと、記録のファイルが1つ
-// できて、1行目の input.rho が指定した値になっている。
-func TestRun_WritesOneRecordFileToRealOutputDir(t *testing.T) {
+// 本物の記録の出力先（一時フォルダ）に向けて動かすと、記録のファイルが2つ
+// できる（units/U06.md のシナリオ2: FGD と Tetris の2本を1つのコマンドで流
+// すと、同じ形の記録が2つ残る）。どちらの1行目も input.rho が指定した値を
+// 持ち、scheduler.profile でどちらのスケジューラで動かしたかが区別できる。
+func TestRun_WritesOneRecordFilePerSchedulerToRealOutputDir(t *testing.T) {
 	nodesPath := writeTempCSV(t, "nodes.csv", runTestNodesCSV)
 	podsPath := writeTempCSV(t, runTestPodsFile, runTestPodsCSV)
 	outDir := t.TempDir()
@@ -64,12 +69,23 @@ func TestRun_WritesOneRecordFileToRealOutputDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to read output dir: %v", err)
 	}
-	if len(entries) != 1 {
-		t.Fatalf("record file count = %d, want 1: %v", len(entries), entries)
+	if len(entries) != 2 {
+		t.Fatalf("record file count = %d, want 2 (one per scheduler): %v", len(entries), entries)
 	}
-	h := readHeader(t, filepath.Join(outDir, entries[0].Name()))
-	if h.Input.Rho != 0.03 {
-		t.Errorf("input.rho = %v, want 0.03", h.Input.Rho)
+
+	profiles := map[string]bool{}
+	for _, e := range entries {
+		h := readHeader(t, filepath.Join(outDir, e.Name()))
+		if h.Input.Rho != 0.03 {
+			t.Errorf("input.rho = %v, want 0.03", h.Input.Rho)
+		}
+		profiles[h.Scheduler.Profile] = true
+	}
+	if !profiles[fgdSchedulerProfile] {
+		t.Errorf("no record file has scheduler.profile = %q: %v", fgdSchedulerProfile, profiles)
+	}
+	if !profiles[tetrisSchedulerProfile] {
+		t.Errorf("no record file has scheduler.profile = %q: %v", tetrisSchedulerProfile, profiles)
 	}
 }
 
