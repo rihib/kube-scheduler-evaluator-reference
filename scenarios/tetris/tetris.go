@@ -161,22 +161,37 @@ func remainingWork(req definition.Request, node definition.Node, duration time.D
 	return (cpu + mem + gpu) * duration.Seconds()
 }
 
-// buildDurationEstimator groups completed's durations by request shape, and returns a
+// requestShape is the part of a definition.Request that spec.md's 決まり 4 groups
+// completions by when estimating remaining execution time: "要求の形（CPU、GPU の
+// 割合、GPU の枚数）が同じ Pod". MemoryBytes is deliberately excluded — two requests
+// that differ only in memory are the same shape for this purpose, even though
+// definition.Request itself (and so == on the whole struct) would tell them apart.
+type requestShape struct {
+	MilliCPU int64
+	GPUMilli int64
+	GPUCount int
+}
+
+func shapeOf(req definition.Request) requestShape {
+	return requestShape{MilliCPU: req.MilliCPU, GPUMilli: req.GPUMilli, GPUCount: req.GPUCount}
+}
+
+// buildDurationEstimator groups completed's durations by requestShape, and returns a
 // function that estimates a request's remaining execution time: the median duration of
-// completed Pods sharing its exact shape, falling back to the median of every completed
-// Pod's duration when none shares it, and to 0 when nothing has completed at all
-// (units/U06.md Implementation Decisions "実行時間の見積もり").
+// completed Pods sharing its shape, falling back to the median of every completed Pod's
+// duration when none shares it, and to 0 when nothing has completed at all (units/
+// U06.md Implementation Decisions "実行時間の見積もり").
 func buildDurationEstimator(completed []definition.CompletedPod) func(definition.Request) time.Duration {
-	bySameShape := map[definition.Request][]time.Duration{}
+	bySameShape := map[requestShape][]time.Duration{}
 	var all []time.Duration
 	for _, c := range completed {
 		d := c.FinishedAt.Sub(c.StartedAt)
-		bySameShape[c.Request] = append(bySameShape[c.Request], d)
+		bySameShape[shapeOf(c.Request)] = append(bySameShape[shapeOf(c.Request)], d)
 		all = append(all, d)
 	}
 	allMedian := median(all)
 	return func(req definition.Request) time.Duration {
-		if durations, ok := bySameShape[req]; ok {
+		if durations, ok := bySameShape[shapeOf(req)]; ok {
 			return median(durations)
 		}
 		return allMedian
