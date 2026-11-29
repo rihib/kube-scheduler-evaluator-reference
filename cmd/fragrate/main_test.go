@@ -24,14 +24,22 @@ const fragrateOnePodCSV = "name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu_spec,
 	"openb-pod-0000,0,1,1,500,,LS,Running,0,10,0\n" +
 	"openb-pod-0001,1000,1,0,0,,LS,Running,10,20,10\n"
 
-// recordHeaderLine builds a record's header line, with input_seed/rho/
-// trace_version matching runFragrate's --seed=1 and --pods=.../pods.csv
-// (round1 review, correctness Must: fragrate now checks the record's header
-// against --seed/--rho/--pods, so every test record needs a header that
-// actually matches the flags runFragrate passes).
-func recordHeaderLine(rho string) string {
-	return `{"input":{"input_seed":"1","rho":` + rho + `,"trace_version":"pods"}}`
+// recordHeaderLine builds a record's header line, naming the input version the
+// record claims to have come from (round1 review, correctness Must: fragrate
+// checks the record's header against --seed/--rho/--pods, so every test record
+// needs a header; runFragrate passes --seed=1 and --pods=.../pods.csv, so
+// "1"/"pods" is the matching pair).
+func recordHeaderLine(inputSeed, rho, traceVersion string) string {
+	return `{"input":{"input_seed":"` + inputSeed + `","rho":` + rho + `,"trace_version":"` + traceVersion + `"}}`
 }
+
+// matchingRecordBody is a record body that passes every other check fragrate
+// makes (it registers fragrateNodesCSV's own GPU node and creates one task),
+// so a test that changes only the header line sees the header check fail and
+// nothing else.
+const matchingRecordBody = "\n" +
+	`{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"openb-node-0000","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}` + "\n" +
+	`{"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}` + "\n"
 
 // 1つのGPU共有Pod（半分の要求）が、1本のGPUを持つノードに投入され、10秒後に
 // bindされる。gpu-0の値は、評価器が実際に書く形(strconv.Itoaの素の整数、
@@ -129,6 +137,85 @@ func TestRun_FailsWhenRecordPathDoesNotExist(t *testing.T) {
 	}
 	if stderr.String() == "" {
 		t.Errorf("stderr is empty, want an error message")
+	}
+}
+
+// 記録の run が使ったのとは違う --seed/--rho/--pods を渡すと、別物の入力の版の
+// 系列を黙って書き出さずに、食い違ったものを名指しして失敗する
+// (round2レビュー、test Must: 入力の版の照合の3つの分岐が、どのテストからも
+// 通っていなかった。runFragrate のヘルパーが常に記録と一致するヘッダを
+// 渡していたため)。
+
+func TestRun_FailsWhenRecordsInputSeedDoesNotMatchTheSeedFlag(t *testing.T) {
+	record := recordHeaderLine("2", "0.5", "pods") + matchingRecordBody
+
+	code, _, stderr := runFragrate(t, fragrateNodesCSV, fragrateOnePodCSV, record, "0.5")
+
+	if code == 0 {
+		t.Fatalf("exit code = 0, want nonzero")
+	}
+	if !strings.Contains(stderr, "input_seed") {
+		t.Errorf("stderr = %q, want it to name the input_seed mismatch", stderr)
+	}
+}
+
+func TestRun_FailsWhenRecordsRhoDoesNotMatchTheRhoFlag(t *testing.T) {
+	record := recordHeaderLine("1", "0.9", "pods") + matchingRecordBody
+
+	code, _, stderr := runFragrate(t, fragrateNodesCSV, fragrateOnePodCSV, record, "0.5")
+
+	if code == 0 {
+		t.Fatalf("exit code = 0, want nonzero")
+	}
+	if !strings.Contains(stderr, "record's rho") {
+		t.Errorf("stderr = %q, want it to name the rho mismatch", stderr)
+	}
+}
+
+func TestRun_FailsWhenRecordsTraceVersionDoesNotMatchThePodsFlag(t *testing.T) {
+	// runFragrate は --pods を pods.csv に書くので、trace version は "pods"。
+	record := recordHeaderLine("1", "0.5", "another-trace") + matchingRecordBody
+
+	code, _, stderr := runFragrate(t, fragrateNodesCSV, fragrateOnePodCSV, record, "0.5")
+
+	if code == 0 {
+		t.Fatalf("exit code = 0, want nonzero")
+	}
+	if !strings.Contains(stderr, "trace_version") {
+		t.Errorf("stderr = %q, want it to name the trace_version mismatch", stderr)
+	}
+}
+
+// 記録の資源の量が読めない（GPUの枚数ごとの値が整数でない、Kubernetesの数量
+// として読めない）とき、空の資源として黙って続けずに失敗する
+// (round2レビュー、test Must: parseResourceMap の2つのエラーの分岐が、どの
+// テストからも通っていなかった)。
+
+func TestRun_FailsWhenAGPUCapacityIsNotAnInteger(t *testing.T) {
+	record := recordHeaderLine("1", "0.5", "pods") + "\n" +
+		`{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"openb-node-0000","state":"resource_capacity","after":{"cpu":"1","gpu-0":"abc"}}` + "\n"
+
+	code, _, stderr := runFragrate(t, fragrateNodesCSV, fragrateOnePodCSV, record, "0.5")
+
+	if code == 0 {
+		t.Fatalf("exit code = 0, want nonzero")
+	}
+	if !strings.Contains(stderr, "invalid GPU milli value") {
+		t.Errorf("stderr = %q, want it to name the unreadable GPU milli value", stderr)
+	}
+}
+
+func TestRun_FailsWhenANonGPUCapacityIsNotAKubernetesQuantity(t *testing.T) {
+	record := recordHeaderLine("1", "0.5", "pods") + "\n" +
+		`{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"openb-node-0000","state":"resource_capacity","after":{"cpu":"not-a-quantity","gpu-0":"1000"}}` + "\n"
+
+	code, _, stderr := runFragrate(t, fragrateNodesCSV, fragrateOnePodCSV, record, "0.5")
+
+	if code == 0 {
+		t.Fatalf("exit code = 0, want nonzero")
+	}
+	if !strings.Contains(stderr, "invalid quantity") {
+		t.Errorf("stderr = %q, want it to name the unreadable quantity", stderr)
 	}
 }
 
@@ -303,7 +390,7 @@ func TestRun_MatchesEachCreateTaskToItsOwnRequestInOrder(t *testing.T) {
 // 失敗すること」を、ファイルが存在しない場合(TestRun_FailsWhenRecordPathDoes
 // NotExist)とは別に確かめる。
 func TestRun_FailsWhenRecordHasAMalformedLine(t *testing.T) {
-	malformed := recordHeaderLine("0.5") + "\nnot json at all\n"
+	malformed := recordHeaderLine("1", "0.5", "pods") + "\nnot json at all\n"
 
 	code, _, stderr := runFragrate(t, fragrateNodesCSV, fragrateOnePodCSV, malformed, "0.5")
 
