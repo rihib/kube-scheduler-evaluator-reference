@@ -5,17 +5,10 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
-	"regexp"
-	"sort"
 	"strconv"
-	"strings"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
-	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
-	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 // seriesRow is one time point of the series buildFragmentationSeries writes:
@@ -29,194 +22,6 @@ type seriesRow struct {
 	GPUFreeMilli             int64
 	PendingGPURequestMilli   int64
 }
-
-// recordHeader is the subset of record.go's header line this command needs
-// to confirm --record actually came from the --nodes/--pods/--seed/--rho run
-// the caller named (round1 review, correctness Must): without this check, a
-// mismatched --seed/--rho/--pods builds the wrong input version, silently
-// misaligning the create_task-to-Request order (buildFragmentationSeries'
-// own doc comment) and the arrival distribution, and still exits 0.
-type recordHeader struct {
-	Input struct {
-		InputSeed    string  `json:"input_seed"`
-		Rho          float64 `json:"rho"`
-		TraceVersion string  `json:"trace_version"`
-	} `json:"input"`
-}
-
-// expectedInput is the input version the caller's --nodes/--pods/--seed/--rho/
-// --shrink flags actually built, to confirm against the record the caller
-// paired them with: input_seed/rho/trace_version against its header
-// (cmd/run/main.go does the same comparison when it builds a run's header in
-// the first place), and Nodes against the GPU nodes it registers.
-type expectedInput struct {
-	InputSeed    string
-	Rho          float64
-	TraceVersion string
-	Nodes        map[string]expectedNode
-}
-
-// expectedNode is one GPU node of the input version, in the two figures
-// buildRow actually reads off the record's own register_node line (its GPUs
-// and its CPU capacity, fgdNodeState).
-type expectedNode struct {
-	gpuCount int
-	cpuMilli int64
-}
-
-// expectedNodesFromEvents reads the GPU nodes of the input version events
-// describe: every created Node carrying fgd.CountAnnotationKey (scenarios/
-// clusterdata's buildInputVersionNode puts the GPU count there, and
-// evaluator's cluster.capacityOf turns that same annotation into the
-// record's gpu-0..gpu-N resource_capacity keys).
-func expectedNodesFromEvents(events []definition.Event) (map[string]expectedNode, error) {
-	nodes := map[string]expectedNode{}
-	for _, e := range events {
-		if e.EventType() != definition.EventTypeCreate {
-			continue
-		}
-		node, ok := e.Object().(*corev1.Node)
-		if !ok {
-			continue
-		}
-		raw, ok := node.GetAnnotations()[fgd.CountAnnotationKey]
-		if !ok {
-			continue
-		}
-		count, err := strconv.Atoi(raw)
-		if err != nil {
-			return nil, fmt.Errorf("node %s: invalid %s annotation %q: %w", node.Name, fgd.CountAnnotationKey, raw, err)
-		}
-		cpu := node.Status.Allocatable[corev1.ResourceCPU]
-		nodes[node.Name] = expectedNode{gpuCount: count, cpuMilli: cpu.MilliValue()}
-	}
-	return nodes, nil
-}
-
-// validate fails when the record (its header, then the nodes its lines
-// register) does not name the same input version as expected, instead of
-// letting a mismatched run quietly produce a fragmentation series for the
-// wrong input.
-func (e expectedInput) validate(header recordHeader, lines []transitionLine) error {
-	if header.Input.InputSeed != e.InputSeed {
-		return fmt.Errorf("record's input_seed %q does not match --seed %q", header.Input.InputSeed, e.InputSeed)
-	}
-	if header.Input.Rho != e.Rho {
-		return fmt.Errorf("record's rho %v does not match --rho %v", header.Input.Rho, e.Rho)
-	}
-	if header.Input.TraceVersion != e.TraceVersion {
-		return fmt.Errorf("record's trace_version %q does not match --pods's trace version %q", header.Input.TraceVersion, e.TraceVersion)
-	}
-	return e.validateNodes(lines)
-}
-
-// validateNodes fails when the GPU nodes the record registers are not exactly
-// the GPU nodes --nodes/--shrink/--seed built, with the same GPU count and CPU
-// capacity (round2 review, correctness Must: the header check above left
-// --nodes unchecked, and a --nodes the record's run did not use builds a
-// different input version — BuildInputVersion draws from the same rand.Rand to
-// shrink the node list and then to order the Pods, so a different node list
-// also reorders the Pods — which silently misaligns the create_task-to-Request
-// matching and still exits 0).
-//
-// Only GPU nodes are compared on both sides: the input version is built from
-// clusterdata.FilterGPUNodes' GPU-only subset, and a node with no GPU at all
-// takes no part in this series (fgdNodeState skips it).
-func (e expectedInput) validateNodes(lines []transitionLine) error {
-	registered, err := registeredGPUNodes(lines)
-	if err != nil {
-		return err
-	}
-	for _, name := range sortedKeys(e.Nodes) {
-		want := e.Nodes[name]
-		got, ok := registered[name]
-		if !ok {
-			return fmt.Errorf("record does not register GPU node %s, which --nodes (with --shrink/--seed) asked for", name)
-		}
-		if got != want {
-			return fmt.Errorf(
-				"record registers GPU node %s with %d GPU(s) and %d milli CPU, but --nodes asked for %d GPU(s) and %d milli CPU",
-				name, got.gpuCount, got.cpuMilli, want.gpuCount, want.cpuMilli,
-			)
-		}
-	}
-	for _, name := range sortedKeys(registered) {
-		if _, ok := e.Nodes[name]; !ok {
-			return fmt.Errorf("record registers GPU node %s, which --nodes (with --shrink/--seed) did not ask for", name)
-		}
-	}
-	return nil
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	names := make([]string, 0, len(m))
-	for name := range m {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
-}
-
-// registeredGPUNodes reads the GPU nodes lines' register_node transitions
-// declare, in the same two figures expectedNode carries. A node registered
-// more than once keeps its latest capacity, the way the replay itself treats
-// it.
-func registeredGPUNodes(lines []transitionLine) (map[string]expectedNode, error) {
-	nodes := map[string]expectedNode{}
-	for _, tr := range lines {
-		if tr.Operation != "register_node" || tr.State != "resource_capacity" {
-			continue
-		}
-		capacity, err := parseResourceMap(tr.After)
-		if err != nil {
-			return nil, fmt.Errorf("node %s: %w", tr.ComponentID, err)
-		}
-		gpuCount := 0
-		for k := range capacity {
-			if gpuResourceKeyRE.MatchString(k) {
-				gpuCount++
-			}
-		}
-		if gpuCount == 0 {
-			continue
-		}
-		nodes[tr.ComponentID] = expectedNode{gpuCount: gpuCount, cpuMilli: capacity["cpu"]}
-	}
-	return nodes, nil
-}
-
-// transitionLine is the subset of record.go's Transition this command reads
-// off one line of the record body (aggregate.py's Transition mirrors the
-// same fields on the Python side).
-type transitionLine struct {
-	Time        string          `json:"time"`
-	Seq         int64           `json:"seq"`
-	Operation   string          `json:"operation"`
-	ComponentID string          `json:"component_id"`
-	TaskID      string          `json:"task_id"`
-	State       string          `json:"state"`
-	StateKey    string          `json:"state_key"`
-	Before      json.RawMessage `json:"before"`
-	After       json.RawMessage `json:"after"`
-	// TaskImmutable is carried by the create_task/instance_status transition
-	// only (evaluator's record.Manager.CreateTask; Recreate deliberately
-	// passes nil), and is what confirms --pods against the record — see
-	// confirmRequestAgainstRecord.
-	TaskImmutable *taskImmutableLine `json:"task_immutable"`
-}
-
-// taskImmutableLine is the part of record.go's TaskImmutable this command
-// reads: the task's own resource request, as the Pod's container resources
-// gave it (aggregate.py's Transition reads the same field for its own
-// metrics).
-type taskImmutableLine struct {
-	ResourceRequest map[string]string `json:"resource_request"`
-}
-
-// gpuResourceKeyRE matches a node's per-GPU resource_capacity/allocated_resource
-// key (decisions.md "遷移の記録のallocated_resourceには、GPU1枚ごとの値を残す";
-// evaluator's prependreactor.go writes these as "gpu-0", "gpu-1", ...).
-var gpuResourceKeyRE = regexp.MustCompile(`^gpu-(\d+)$`)
 
 // nodeState accumulates one node's resource_capacity and allocated_resource
 // totals as of the current point in the replay.
@@ -336,50 +141,6 @@ func (s *replayState) handleCreateTaskOrRecreate(tr transitionLine) error {
 	return nil
 }
 
-// confirmRequestAgainstRecord fails when the request this create_task was
-// matched to is not the request the record itself says the task made, judged
-// by the one figure both sides carry: its CPU request (round3 review,
-// correctness Must).
-//
-// The record's header names --pods only by its file name (trace_version), so
-// without this check a Pod CSV whose *contents* were rewritten under the same
-// name — the normal way an experiment varies its conditions — passes every
-// other check while building a different input version: a different
-// requests slice, in a different order, matched to the record's create_task
-// transitions one-for-one anyway, producing a wrong fragmentation series at
-// exit 0. This also catches a --nodes difference that changes nothing but the
-// Pod order (BuildInputVersion draws node shrinking and Pod ordering from one
-// rand.Rand), which comparing node capacity alone cannot see.
-//
-// CPU is the only figure to compare: a Pod's GPU share lives in its template
-// annotations, which task_immutable never carries (buildFragmentationSeries'
-// own doc comment), and fgd.Request holds no memory.
-// index is the request's position in the input version's own Pod order, named
-// in the error so the reader can find the Pod the two sides disagree about.
-func confirmRequestAgainstRecord(tr transitionLine, request fgd.Request, index int) error {
-	if tr.TaskImmutable == nil || tr.TaskImmutable.ResourceRequest == nil {
-		return fmt.Errorf(
-			"task %s: this transition carries no task_immutable.resource_request, so --pods cannot be confirmed against the record",
-			tr.TaskID,
-		)
-	}
-	raw, ok := tr.TaskImmutable.ResourceRequest["cpu"]
-	if !ok {
-		return fmt.Errorf("task %s: task_immutable.resource_request has no cpu, so --pods cannot be confirmed against the record", tr.TaskID)
-	}
-	q, err := resource.ParseQuantity(raw)
-	if err != nil {
-		return fmt.Errorf("task %s: invalid cpu quantity %q in task_immutable.resource_request: %w", tr.TaskID, raw, err)
-	}
-	if q.MilliValue() != request.MilliCPU {
-		return fmt.Errorf(
-			"task %s: record's cpu request is %d milli, but Pod %d of --pods's input version asks for %d milli; --pods is not the pod list this record's run used",
-			tr.TaskID, q.MilliValue(), index, request.MilliCPU,
-		)
-	}
-	return nil
-}
-
 func (s *replayState) handleAssignNode(tr transitionLine) error {
 	if tr.State != "allocated_resource" {
 		return nil
@@ -406,9 +167,9 @@ func (s *replayState) handleCompleteOrDelete(tr transitionLine) error {
 }
 
 // handleRelease subtracts the allocation being freed: release's before
-// carries the amount (after is always null), the same as record.go's own
-// release (aggregate.py's _World._apply_release does the Python-side
-// equivalent).
+// carries the amount (after is always null), the way evaluator's own
+// record.Manager writes it (aggregate.py's _World._apply_release does the
+// Python-side equivalent).
 func (s *replayState) handleRelease(tr transitionLine) error {
 	m, err := parseResourceMap(tr.Before)
 	if err != nil {
@@ -531,92 +292,4 @@ func fgdNodeState(node *nodeState) (fgd.NodeState, bool) {
 		MilliCPUFree: node.capacity["cpu"] - node.allocated["cpu"],
 		GPUFreeMilli: free,
 	}, true
-}
-
-// parseTransitionLines parses recordText's lines (the header line, then one
-// transition per line) into (header, transitions), sorted chronologically the
-// way aggregate.py's parse_record+sort does (by (time, seq)): the record's
-// write order already matches this, but sorting here makes
-// buildFragmentationSeries not depend on that being true forever.
-//
-// Rewritten off a manual byte scan onto strings.Split (round1 review,
-// maintainability Must): the old loop's emptiness check had an unreachable
-// branch (the "for start <= len(recordText)" loop always runs at least once,
-// so lineNo could never be 0 when that branch was tested), a sign the manual
-// scan had grown harder to reason about than the hand it was dealt.
-func parseTransitionLines(recordText string) (recordHeader, []transitionLine, error) {
-	var header recordHeader
-	if strings.TrimSpace(recordText) == "" {
-		return header, nil, fmt.Errorf("record is empty")
-	}
-
-	var lines []transitionLine
-	sawHeader := false
-	for i, raw := range strings.Split(recordText, "\n") {
-		if strings.TrimSpace(raw) == "" {
-			continue
-		}
-		if !sawHeader {
-			if err := json.Unmarshal([]byte(raw), &header); err != nil {
-				return recordHeader{}, nil, fmt.Errorf("header line is not valid JSON: %w", err)
-			}
-			sawHeader = true
-			continue
-		}
-		var tr transitionLine
-		if err := json.Unmarshal([]byte(raw), &tr); err != nil {
-			return recordHeader{}, nil, fmt.Errorf("line %d is not valid JSON: %w", i+1, err)
-		}
-		lines = append(lines, tr)
-	}
-	sort.SliceStable(lines, func(i, j int) bool { return lines[i].Seq < lines[j].Seq })
-	return header, lines, nil
-}
-
-// parseResourceMap parses a transition's after/before resource map (JSON
-// object of resource name -> quantity string) into milli-unit integers.
-//
-// A gpu-N key (gpuResourceKeyRE) is parsed as a bare integer that already *is*
-// the milli-GPU amount (evaluator's pod.gpuAllocatedResourceOf and
-// pod.NodeGPUCapacityOf both write it via strconv.Itoa, e.g. "500" or "1000",
-// never a Kubernetes quantity suffix): round1 review, correctness Must. Every
-// other key (e.g. "cpu") is a Kubernetes quantity string ("500m", "1Gi", ...,
-// evaluator's resourceMapOf/capacityOf, which call quantity.String()), parsed
-// via resource.ParseQuantity().MilliValue(). Treating a gpu-N value as a
-// Kubernetes quantity too — the previous version of this function used one
-// parse for every key — read "500" as 500 *cores*, a thousandfold error that
-// made every GPU look permanently far too large to ever be the "too small to
-// fit" GPU tooSmallGPUFreeMilli counts, collapsing the fragmentation rate to a
-// constant that no longer reflects FGD's §3 definition.
-//
-// A malformed value is returned as an error, not swallowed (round1 review,
-// correctness Must): every caller of this function already requires a
-// resource map at that point in the record, so silently continuing with an
-// empty map would let a malformed record's capacity/allocation go to 0
-// without anyone being told, and still exit 0 with a wrong CSV.
-func parseResourceMap(raw json.RawMessage) (map[string]int64, error) {
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	var m map[string]string
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, fmt.Errorf("not a resource map: %w", err)
-	}
-	out := make(map[string]int64, len(m))
-	for k, v := range m {
-		if gpuResourceKeyRE.MatchString(k) {
-			milli, err := strconv.ParseInt(v, 10, 64)
-			if err != nil {
-				return nil, fmt.Errorf("invalid GPU milli value %q for %s: %w", v, k, err)
-			}
-			out[k] = milli
-			continue
-		}
-		q, err := resource.ParseQuantity(v)
-		if err != nil {
-			return nil, fmt.Errorf("invalid quantity %q for %s: %w", v, k, err)
-		}
-		out[k] = q.MilliValue()
-	}
-	return out, nil
 }
