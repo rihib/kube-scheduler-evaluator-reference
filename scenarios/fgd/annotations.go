@@ -24,37 +24,62 @@ const (
 	IndexAnnotationKey = "alibabacloud.com/gpu-index"
 )
 
-// requestFromPod reads a Pod's resource request the way FGD's fragmentation and score
-// calculations see it (Request): CPU summed over every container's Requests, and, if
-// the Pod carries MilliAnnotationKey, how much of a GPU it wants and how many
-// (decisions.md "GPU の annotation の形"). GPUType is always "" (decisions.md's Out of
-// Scope lists GPU model constraints as out of scope: the dataset this experiment runs
-// has no constrained Pod, so this port does not reconstruct a Pod's GPU-model
-// constraint from its node affinity — the default NodeAffinity Filter plugin, which
-// stays enabled via Plugins' MultiPoint list, already keeps a constrained Pod off a
-// node of the wrong model before Filter or Score ever sees it).
-func requestFromPod(pod *v1.Pod) (Request, error) {
+// RequestFromAnnotations reads a resource request the way FGD's fragmentation and
+// score calculations see it (Request), out of a Pod's (or a ReplicaSet template's)
+// own containers and annotations: CPU summed over every container's Requests, and, if
+// annotations carries MilliAnnotationKey, how much of a GPU is wanted and how many
+// (decisions.md "GPU の annotation の形"). It is exported so that both requestFromPod
+// (a bound/scheduled Pod) and cmd/run's gpuRequestsFromEvents (a ReplicaSet template,
+// before any Pod exists) build a Request the same way, instead of each reimplementing
+// this parsing — two copies would silently drift the moment the annotation contract
+// changes in only one of them.
+//
+// MilliGPU, when present, must be between 1 and gpuCapacityMilli (Request's own
+// documented invariant): a value outside that range is rejected here, at the one
+// place every Request is built, rather than being carried silently into fragmentation
+// and score calculations that assume it always holds.
+//
+// GPUType is always "" (decisions.md's Out of Scope lists GPU model constraints as
+// out of scope: the dataset this experiment runs has no constrained Pod, so this port
+// does not reconstruct a GPU-model constraint from node affinity — the default
+// NodeAffinity Filter plugin, which stays enabled via Plugins' MultiPoint list,
+// already keeps a constrained Pod off a node of the wrong model before Filter or
+// Score ever sees it).
+func RequestFromAnnotations(containers []v1.Container, annotations map[string]string) (Request, error) {
 	var milliCPU int64
-	for _, c := range pod.Spec.Containers {
+	for _, c := range containers {
 		milliCPU += c.Resources.Requests.Cpu().MilliValue()
 	}
 
-	milliRaw, hasMilli := pod.Annotations[MilliAnnotationKey]
+	milliRaw, hasMilli := annotations[MilliAnnotationKey]
 	if !hasMilli {
 		return Request{MilliCPU: milliCPU}, nil
 	}
 	milli, err := strconv.ParseInt(milliRaw, 10, 64)
 	if err != nil {
-		return Request{}, fmt.Errorf("fgd.requestFromPod: invalid %s annotation %q on pod %s/%s: %w", MilliAnnotationKey, milliRaw, pod.Namespace, pod.Name, err)
+		return Request{}, fmt.Errorf("fgd.RequestFromAnnotations: invalid %s annotation %q: %w", MilliAnnotationKey, milliRaw, err)
+	}
+	if milli < 1 || milli > gpuCapacityMilli {
+		return Request{}, fmt.Errorf("fgd.RequestFromAnnotations: %s %q must be between 1 and %d", MilliAnnotationKey, milliRaw, gpuCapacityMilli)
 	}
 	count := 1
-	if countRaw, ok := pod.Annotations[CountAnnotationKey]; ok {
+	if countRaw, ok := annotations[CountAnnotationKey]; ok {
 		count, err = strconv.Atoi(countRaw)
 		if err != nil {
-			return Request{}, fmt.Errorf("fgd.requestFromPod: invalid %s annotation %q on pod %s/%s: %w", CountAnnotationKey, countRaw, pod.Namespace, pod.Name, err)
+			return Request{}, fmt.Errorf("fgd.RequestFromAnnotations: invalid %s annotation %q: %w", CountAnnotationKey, countRaw, err)
 		}
 	}
 	return Request{MilliCPU: milliCPU, MilliGPU: milli, GPUCount: count}, nil
+}
+
+// requestFromPod is RequestFromAnnotations for a bound/scheduled Pod, with the Pod's
+// own namespace/name added to any error for context.
+func requestFromPod(pod *v1.Pod) (Request, error) {
+	req, err := RequestFromAnnotations(pod.Spec.Containers, pod.Annotations)
+	if err != nil {
+		return Request{}, fmt.Errorf("pod %s/%s: %w", pod.Namespace, pod.Name, err)
+	}
+	return req, nil
 }
 
 // nodeStateFromNodeInfo builds the NodeState FGD's pure functions need out of
