@@ -868,8 +868,19 @@ def compute_experiment_metrics(
         {r: avg for r in unplaceable_samples if (avg := _time_weighted_average(unplaceable_samples[r], window)) is not None} if window else {}
     )
 
+    # A row with no free GPU at all contributes a rate of 0, not no sample
+    # (round2 review, correctness Must): nothing can be fragmented when
+    # nothing is free (fragrate's own fragmentation_amount_milli is 0 there
+    # too), and dropping the row would instead leave the previous rate
+    # standing for that whole stretch of the window — see
+    # _time_weighted_average's step function — inflating 断片化率, U07's
+    # central metric.
     fragmentation_samples = [
-        (parse_time(row.time), row.fragmentation_amount_milli / row.gpu_free_milli) for row in fragmentation_rows if row.gpu_free_milli > 0
+        (
+            parse_time(row.time),
+            row.fragmentation_amount_milli / row.gpu_free_milli if row.gpu_free_milli > 0 else 0.0,
+        )
+        for row in fragmentation_rows
     ]
     fragmentation_rate = _time_weighted_average(fragmentation_samples, window) if window and fragmentation_samples else None
     pending_samples = [(parse_time(row.time), row.pending_gpu_request_milli) for row in fragmentation_rows]
