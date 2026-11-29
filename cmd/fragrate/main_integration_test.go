@@ -13,10 +13,13 @@ import (
 const fragrateNodesCSV = "sn,cpu_milli,memory_mib,gpu,model\n" +
 	"openb-node-0000,1000,1048576,1,V100M16\n"
 
-// cpu_milli=0, gpu_milli=500, num_gpu=1: 1つのPodが、半分のGPUを要求する
-// (series_test.goのrequestsと同じ値になる)。
+// cpu_milli=0, gpu_milli=500, num_gpu=1: 1つめのPodが、series_test.goのrequests
+// と同じGPU要求(半分)を持つ。2つめはCPUだけのPod（series_test.goの記録には
+// 出てこない）で、ρの計算に投入期間の幅を持たせるためだけに置く
+// (gpuRequestsFromEventsの順でrequests[0]が1つめのPodのRequestになる)。
 const fragrateOnePodCSV = "name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu_spec,qos,pod_phase,creation_time,deletion_time,scheduled_time\n" +
-	"openb-pod-0000,0,1,1,500,,LS,Running,0,10,0\n"
+	"openb-pod-0000,0,1,1,500,,LS,Running,0,10,0\n" +
+	"openb-pod-0001,1000,1,0,0,,LS,Running,10,20,10\n"
 
 func writeTempFile(t *testing.T, name, content string) string {
 	t.Helper()
@@ -41,7 +44,7 @@ func TestRun_WritesFragmentationSeriesCSV(t *testing.T) {
 		"--nodes=" + nodesPath,
 		"--pods=" + podsPath,
 		"--seed=1",
-		"--rho=1.0",
+		"--rho=0.5",
 		"--shrink=1.0",
 		"--record=" + recordPath,
 		"--output=" + outputPath,
@@ -61,11 +64,16 @@ func TestRun_WritesFragmentationSeriesCSV(t *testing.T) {
 	if lines[0] != "time,fragmentation_amount_milli,gpu_free_milli,pending_gpu_request_milli" {
 		t.Errorf("header = %q", lines[0])
 	}
-	if !strings.HasSuffix(lines[1], ",0,1000,500") {
-		t.Errorf("row 1 = %q, want it to end with ,0,1000,500", lines[1])
+	// 2つめのCPUだけのPod（series_test.goには無い）が分布にもう1クラス加わる
+	// (重みはどちらも0.5): GPU共有のクラスは空きで満たせる(0を加える)が、
+	// CPUだけのクラスはGPUに一切アクセスできないため、ノードの空きGPU全体が
+	// 無駄になる(fragTypeOf: GPUCount==0はfragWasted)。
+	// t=0: 空き1000 x 重み0.5 = 500。t=10: 500分bindされた後、空き500 x 0.5 = 250。
+	if !strings.HasSuffix(lines[1], ",500,1000,500") {
+		t.Errorf("row 1 = %q, want it to end with ,500,1000,500", lines[1])
 	}
-	if !strings.HasSuffix(lines[2], ",0,500,0") {
-		t.Errorf("row 2 = %q, want it to end with ,0,500,0", lines[2])
+	if !strings.HasSuffix(lines[2], ",250,500,0") {
+		t.Errorf("row 2 = %q, want it to end with ,250,500,0", lines[2])
 	}
 }
 
