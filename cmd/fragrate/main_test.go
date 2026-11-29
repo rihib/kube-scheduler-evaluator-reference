@@ -244,6 +244,63 @@ func TestRun_FailsWhenPodsCSVGivesTheFirstTaskADifferentCPUThanTheRecord(t *test
 	}
 }
 
+// --pods の照合ができない記録（task_immutable が無い、resource_request に cpu が
+// 無い、cpu が Kubernetes の数量として読めない）は、照合を飛ばさずに失敗として
+// 終わる（round4レビュー、test Must: 「照合できない」向きの分岐がどのテストからも
+// 通っていなかった。この分岐を「task_immutable が無ければ照合を飛ばす」に書き換え
+// られると、--pods の中身の食い違いがすべての記録について黙って通り抜ける)。
+
+// create_task が task_immutable を持たない記録。
+const noTaskImmutableRecordText = `{"input":{"input_seed":"1","rho":0.5,"trace_version":"pods"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"openb-node-0000","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending"}
+`
+
+func TestRun_FailsWhenACreateTaskCarriesNoTaskImmutable(t *testing.T) {
+	code, _, stderr := runFragrate(t, fragrateNodesCSV, fragrateOnePodCSV, noTaskImmutableRecordText, "0.5")
+
+	if code == 0 {
+		t.Fatalf("exit code = 0, want nonzero")
+	}
+	if !strings.Contains(stderr, "task-1") || !strings.Contains(stderr, "task_immutable") {
+		t.Errorf("stderr = %q, want it to name the task and say --pods cannot be confirmed", stderr)
+	}
+}
+
+// task_immutable はあるが、resource_request に cpu が無い記録。
+const noCPUInResourceRequestRecordText = `{"input":{"input_seed":"1","rho":0.5,"trace_version":"pods"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"openb-node-0000","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending","task_immutable":{"resource_request":{"memory":"1Mi"}}}
+`
+
+func TestRun_FailsWhenATasksResourceRequestHasNoCPU(t *testing.T) {
+	code, _, stderr := runFragrate(t, fragrateNodesCSV, fragrateOnePodCSV, noCPUInResourceRequestRecordText, "0.5")
+
+	if code == 0 {
+		t.Fatalf("exit code = 0, want nonzero")
+	}
+	if !strings.Contains(stderr, "no cpu") {
+		t.Errorf("stderr = %q, want it to say the task's resource_request has no cpu", stderr)
+	}
+}
+
+// cpu が Kubernetes の数量として読めない記録。
+const unreadableTaskCPURecordText = `{"input":{"input_seed":"1","rho":0.5,"trace_version":"pods"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"openb-node-0000","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending","task_immutable":{"resource_request":{"cpu":"not-a-quantity","memory":"1Mi"}}}
+`
+
+func TestRun_FailsWhenATasksCPURequestIsNotAKubernetesQuantity(t *testing.T) {
+	code, _, stderr := runFragrate(t, fragrateNodesCSV, fragrateOnePodCSV, unreadableTaskCPURecordText, "0.5")
+
+	if code == 0 {
+		t.Fatalf("exit code = 0, want nonzero")
+	}
+	if !strings.Contains(stderr, "invalid cpu quantity") {
+		t.Errorf("stderr = %q, want it to name the unreadable cpu quantity", stderr)
+	}
+}
+
 // 記録の run が使ったのとは違う --nodes を渡すと、失敗として終わる
 // (round2レビュー、correctness Must: --seed/--rho/--pods だけが照合されて
 // おり、--nodes の食い違いが残っていた。ノードの一覧が違うと
