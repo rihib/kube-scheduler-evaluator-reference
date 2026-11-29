@@ -198,6 +198,19 @@ type transitionLine struct {
 	StateKey    string          `json:"state_key"`
 	Before      json.RawMessage `json:"before"`
 	After       json.RawMessage `json:"after"`
+	// TaskImmutable is carried by the create_task/instance_status transition
+	// only (evaluator's record.Manager.CreateTask; Recreate deliberately
+	// passes nil), and is what confirms --pods against the record — see
+	// confirmRequestAgainstRecord.
+	TaskImmutable *taskImmutableLine `json:"task_immutable"`
+}
+
+// taskImmutableLine is the part of record.go's TaskImmutable this command
+// reads: the task's own resource request, as the Pod's container resources
+// gave it (aggregate.py's Transition reads the same field for its own
+// metrics).
+type taskImmutableLine struct {
+	ResourceRequest map[string]string `json:"resource_request"`
 }
 
 // gpuResourceKeyRE matches a node's per-GPU resource_capacity/allocated_resource
@@ -313,8 +326,56 @@ func (s *replayState) handleCreateTaskOrRecreate(tr transitionLine) error {
 		if s.requestIdx >= len(s.requests) {
 			return fmt.Errorf("more create_task transitions than requests (%d)", len(s.requests))
 		}
-		s.taskRequest[tr.TaskID] = s.requests[s.requestIdx]
+		request := s.requests[s.requestIdx]
+		if err := confirmRequestAgainstRecord(tr, request, s.requestIdx); err != nil {
+			return err
+		}
+		s.taskRequest[tr.TaskID] = request
 		s.requestIdx++
+	}
+	return nil
+}
+
+// confirmRequestAgainstRecord fails when the request this create_task was
+// matched to is not the request the record itself says the task made, judged
+// by the one figure both sides carry: its CPU request (round3 review,
+// correctness Must).
+//
+// The record's header names --pods only by its file name (trace_version), so
+// without this check a Pod CSV whose *contents* were rewritten under the same
+// name — the normal way an experiment varies its conditions — passes every
+// other check while building a different input version: a different
+// requests slice, in a different order, matched to the record's create_task
+// transitions one-for-one anyway, producing a wrong fragmentation series at
+// exit 0. This also catches a --nodes difference that changes nothing but the
+// Pod order (BuildInputVersion draws node shrinking and Pod ordering from one
+// rand.Rand), which comparing node capacity alone cannot see.
+//
+// CPU is the only figure to compare: a Pod's GPU share lives in its template
+// annotations, which task_immutable never carries (buildFragmentationSeries'
+// own doc comment), and fgd.Request holds no memory.
+// index is the request's position in the input version's own Pod order, named
+// in the error so the reader can find the Pod the two sides disagree about.
+func confirmRequestAgainstRecord(tr transitionLine, request fgd.Request, index int) error {
+	if tr.TaskImmutable == nil || tr.TaskImmutable.ResourceRequest == nil {
+		return fmt.Errorf(
+			"task %s: this transition carries no task_immutable.resource_request, so --pods cannot be confirmed against the record",
+			tr.TaskID,
+		)
+	}
+	raw, ok := tr.TaskImmutable.ResourceRequest["cpu"]
+	if !ok {
+		return fmt.Errorf("task %s: task_immutable.resource_request has no cpu, so --pods cannot be confirmed against the record", tr.TaskID)
+	}
+	q, err := resource.ParseQuantity(raw)
+	if err != nil {
+		return fmt.Errorf("task %s: invalid cpu quantity %q in task_immutable.resource_request: %w", tr.TaskID, raw, err)
+	}
+	if q.MilliValue() != request.MilliCPU {
+		return fmt.Errorf(
+			"task %s: record's cpu request is %d milli, but Pod %d of --pods's input version asks for %d milli; --pods is not the pod list this record's run used",
+			tr.TaskID, q.MilliValue(), index, request.MilliCPU,
+		)
 	}
 	return nil
 }
