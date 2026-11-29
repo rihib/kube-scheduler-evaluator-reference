@@ -844,6 +844,26 @@ def test_compute_experiment_metrics_restricts_unplaceable_free_to_the_submission
     assert metrics.unplaceable_free.get("cpu", 0.0) == pytest.approx(0.0)
 
 
+def test_compute_experiment_metrics_unplaceable_free_integrates_over_time_instead_of_averaging() -> None:
+    # round3レビュー、correctness Must: 用語集（services/maui/GLOSSARY.md の
+    # 「置けない空き資源の量」）の定義は「…要求を満たすノードが無いものが1つでも
+    # ある間について、資源ごとの空きの合計を時間で積分した量」。単位は
+    # 「資源の量 × 秒」で、投入期間の時間平均（資源の量）ではない。
+    # 投入期間は[0,20]。cpu=5のノード2台に対し、cpu=8のtask-1が投入期間を通じて
+    # 待機し続ける(合計10>=8だがどちらの単体にも足りない)ので、全区間で
+    # 置けない空き資源=10が続く。積分 = 10 × 20秒 = 200。
+    # 時間平均で求めていれば10になる。
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"cpu": "5"})
+    b.register_node(0, "node-2", {"cpu": "5"})
+    b.create_task(0, "task-1", "instance-1", cpu="8")
+    b.create_task(20, "task-2", "instance-2", cpu="0")  # 投入期間の終わり
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.unplaceable_free["cpu"] == pytest.approx(200.0)
+
+
 def test_compute_experiment_metrics_unplaceable_free_falls_back_to_zero_once_nothing_is_pending() -> None:
     # round2レビュー、correctness Must 1: 置けない空き資源の量は、待機中のPodが
     # 無くなった時点で0に戻らなければならない。_time_weighted_averageは最後の
@@ -852,7 +872,8 @@ def test_compute_experiment_metrics_unplaceable_free_falls_back_to_zero_once_not
     # 投入期間は[0,20]。t=0はtask-1(cpu=8)が待機中で、cpu=5のノード2台では
     # 合計(10)は足りるがどちらの単体にも足りない -> 置けない空き資源=10。
     # t=5にcpu=10のノードが増えてtask-1が配置され、待機が無くなる -> 0。
-    # 時間平均 = (10*5 + 0*15) / 20 = 2.5。標本を積まなければ10.0のままになる。
+    # 時間での積分 = 10*5 + 0*15 = 50。標本を積まなければ、解消後も10が続いた
+    # ことになり 10*20 = 200 になる。
     b = RecordBuilder()
     b.register_node(0, "node-1", {"cpu": "5"})
     b.register_node(0, "node-2", {"cpu": "5"})
@@ -863,7 +884,7 @@ def test_compute_experiment_metrics_unplaceable_free_falls_back_to_zero_once_not
 
     metrics = aggregate.compute_experiment_metrics(b.transitions, [])
 
-    assert metrics.unplaceable_free["cpu"] == pytest.approx(2.5)
+    assert metrics.unplaceable_free["cpu"] == pytest.approx(50.0)
 
 
 def test_compute_experiment_metrics_reports_unplaceable_free_even_when_nothing_ever_waits() -> None:
