@@ -8,6 +8,7 @@ package tetris
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -91,7 +92,18 @@ func bestCandidate(pending []definition.PendingPod, placed map[definition.PodKey
 			continue
 		}
 		if _, err := node.Place(pp.Request, gpuIndexes); err != nil {
-			continue
+			// definition.ErrDoesNotFit means this Pod simply does not fit node right
+			// now, same as chooseGPUIndexes returning ok=false above: skip it and let
+			// a later round (once something else frees room) or a later node try
+			// again. Any other error (definition.ErrInvalidGPUIndexes) means
+			// chooseGPUIndexes returned something inconsistent with req, which is
+			// this package's own bug, not a Pod that merely does not fit; swallowing
+			// it here would silently leave a placeable Pod pending forever instead of
+			// failing the run.
+			if errors.Is(err, definition.ErrDoesNotFit) {
+				continue
+			}
+			return candidate{}, false, fmt.Errorf("tetris.bestCandidate: pod %v: %w", pp.Key, err)
 		}
 		candidates = append(candidates, candidate{
 			pod:        pp,
