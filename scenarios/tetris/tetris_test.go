@@ -487,3 +487,63 @@ func TestSchedule_MemoryRequestDimensionDecidesAlignmentRanking(t *testing.T) {
 		t.Errorf("first round placed %v, want highMem (its full-node memory request gives it much higher alignment than lowMem's CPU-only request, despite being submitted second)", got)
 	}
 }
+
+// TestSchedule_LeavesPodPendingWhenNoGPUHasEnoughFreeShareForASharedRequest covers
+// chooseGPUIndexes' ok=false path for a request sharing a GPU (units/U06.md's
+// "何枚目に置くか", tetris.go's bestIndex == -1 branch): no GPU on the node has enough
+// free share for the request, so the Pod must stay pending rather than being placed
+// (or the function panicking/returning a nonsensical index).
+func TestSchedule_LeavesPodPendingWhenNoGPUHasEnoughFreeShareForASharedRequest(t *testing.T) {
+	node := definition.Node{
+		Name:     "n",
+		Capacity: definition.Resources{MilliCPU: 1000, GPUMilli: 1000},
+		Free:     definition.Resources{MilliCPU: 1000, GPUMilli: 200},
+		FreePods: 10,
+		GPUs:     []definition.GPU{{Index: 0, FreeMilli: 200}}, // less than the 500 requested
+	}
+	s := definition.ClusterState{
+		Nodes: []definition.Node{node},
+		Pending: []definition.PendingPod{
+			{Key: podKey("shared"), Request: definition.Request{GPUMilli: 500, GPUCount: 1}},
+		},
+	}
+
+	decisions, err := Scheduler{}.Schedule(context.Background(), s)
+	if err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+	if len(decisions) != 0 {
+		t.Errorf("got %d decisions, want 0 (no GPU has enough free share for the 500-milli request): %+v", len(decisions), decisions)
+	}
+}
+
+// TestSchedule_LeavesPodPendingWhenTooFewGPUsAreIdleForAWholeGPURequest covers
+// chooseGPUIndexes' ok=false path for a multi-GPU request (tetris.go's final
+// `return nil, false`): fewer GPUs are fully idle than the request asks for, so the Pod
+// must stay pending.
+func TestSchedule_LeavesPodPendingWhenTooFewGPUsAreIdleForAWholeGPURequest(t *testing.T) {
+	node := definition.Node{
+		Name:     "n",
+		Capacity: definition.Resources{MilliCPU: 1000, GPUMilli: 2000},
+		Free:     definition.Resources{MilliCPU: 1000, GPUMilli: 1500},
+		FreePods: 10,
+		GPUs: []definition.GPU{
+			{Index: 0, FreeMilli: 1000}, // idle
+			{Index: 1, FreeMilli: 500},  // not idle
+		},
+	}
+	s := definition.ClusterState{
+		Nodes: []definition.Node{node},
+		Pending: []definition.PendingPod{
+			{Key: podKey("whole"), Request: definition.Request{GPUMilli: 1000, GPUCount: 2}},
+		},
+	}
+
+	decisions, err := Scheduler{}.Schedule(context.Background(), s)
+	if err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+	if len(decisions) != 0 {
+		t.Errorf("got %d decisions, want 0 (only 1 of the 2 requested GPUs is fully idle): %+v", len(decisions), decisions)
+	}
+}
