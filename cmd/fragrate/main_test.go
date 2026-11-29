@@ -219,6 +219,31 @@ func TestRun_FailsWhenANonGPUCapacityIsNotAKubernetesQuantity(t *testing.T) {
 	}
 }
 
+// --pods のファイル名（trace_version）は同じまま中身を書き換えた Pod の CSV を
+// 渡すと、失敗として終わる（round3レビュー、correctness Must: 記録のヘッダに
+// Pod の中身を表すものは無いので、ファイル名だけの照合では、requests の並びも
+// 中身も違う入力の版から作った別物の系列が exit 0 で出ていた。実験では CSV を
+// 前処理して条件を振るので、同じパスに加工した CSV を書く操作は現実に起こる)。
+// 記録が持つ task_immutable.resource_request.cpu と、対応付けた requests[i] の
+// MilliCPU を突き合わせる。
+const differentPodCPURecordText = `{"input":{"input_seed":"1","rho":0.5,"trace_version":"pods"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":1,"operation":"register_node","component_id":"openb-node-0000","state":"resource_capacity","after":{"cpu":"1","gpu-0":"1000"}}
+{"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending","task_immutable":{"resource_request":{"cpu":"500m","memory":"1Mi"}}}
+`
+
+func TestRun_FailsWhenPodsCSVGivesTheFirstTaskADifferentCPUThanTheRecord(t *testing.T) {
+	// fragrateOnePodCSV の1つめの Pod は cpu_milli=0 なので requests[0] の
+	// MilliCPU は 0。記録は同じ task-1 に cpu=500m を持っている。
+	code, _, stderr := runFragrate(t, fragrateNodesCSV, fragrateOnePodCSV, differentPodCPURecordText, "0.5")
+
+	if code == 0 {
+		t.Fatalf("exit code = 0, want nonzero")
+	}
+	if !strings.Contains(stderr, "task-1") {
+		t.Errorf("stderr = %q, want it to name the task whose CPU request differs", stderr)
+	}
+}
+
 // 記録の run が使ったのとは違う --nodes を渡すと、失敗として終わる
 // (round2レビュー、correctness Must: --seed/--rho/--pods だけが照合されて
 // おり、--nodes の食い違いが残っていた。ノードの一覧が違うと
