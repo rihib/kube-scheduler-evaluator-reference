@@ -747,19 +747,11 @@ def compute_experiment_metrics(
     unallocatable_gpu_fraction = _time_weighted_average(gpu_fraction_samples, window) if window else None
     used_node_count = _time_weighted_average(used_node_samples, window) if window else None
     unplaceable_free = (
-        {
-            r: avg
-            for r in unplaceable_samples
-            if (avg := _time_weighted_average(unplaceable_samples[r], window)) is not None
-        }
-        if window
-        else {}
+        {r: avg for r in unplaceable_samples if (avg := _time_weighted_average(unplaceable_samples[r], window)) is not None} if window else {}
     )
 
     fragmentation_samples = [
-        (parse_time(row.time), row.fragmentation_amount_milli / row.gpu_free_milli)
-        for row in fragmentation_rows
-        if row.gpu_free_milli > 0
+        (parse_time(row.time), row.fragmentation_amount_milli / row.gpu_free_milli) for row in fragmentation_rows if row.gpu_free_milli > 0
     ]
     fragmentation_rate = _time_weighted_average(fragmentation_samples, window) if window and fragmentation_samples else None
     pending_samples = [(parse_time(row.time), row.pending_gpu_request_milli) for row in fragmentation_rows]
@@ -822,7 +814,9 @@ def _render_metrics_table(fgd: ExperimentMetrics, tetris: ExperimentMetrics, *, 
     for r in sorted(set(fgd.unplaceable_free) | set(tetris.unplaceable_free)):
         a, b = fgd.unplaceable_free.get(r), tetris.unplaceable_free.get(r)
         diff = _diff_or_none(a, b, seed=seed)
-        lines.append(f"| 置けない空き資源の量:{r} | 共通 | {_format_optional(a)} | {_format_optional(b)} | {_format_diff(diff) if diff else 'n/a'} |")
+        lines.append(
+            f"| 置けない空き資源の量:{r} | 共通 | {_format_optional(a)} | {_format_optional(b)} | {_format_diff(diff) if diff else 'n/a'} |"
+        )
     lines.append("")
     return lines
 
@@ -838,7 +832,14 @@ def _render_predictions(fgd: ExperimentMetrics, tetris: ExperimentMetrics, *, se
         direction = "FGDの方が小さい" if (diff.raw or 0) < 0 else ("Tetrisの方が小さい" if (diff.raw or 0) > 0 else "差が無い")
         return f"- {label}: {claim} — 差 {value}（{direction}）"
 
-    lines.append(line("P1a", "割り当てられないGPUの割合は、FGDの方が小さい（FGDの主張）", fgd.unallocatable_gpu_fraction, tetris.unallocatable_gpu_fraction))
+    lines.append(
+        line(
+            "P1a",
+            "割り当てられないGPUの割合は、FGDの方が小さい（FGDの主張）",
+            fgd.unallocatable_gpu_fraction,
+            tetris.unallocatable_gpu_fraction,
+        )
+    )
     lines.append(line("P1b", "断片化率は、FGDの方が小さい（FGDの主張）", fgd.fragmentation_rate, tetris.fragmentation_rate))
     lines.append(line("P2", "JCTの平均は、Tetrisの方が小さい（残りの仕事量の少ないPodを先に選ぶため）", fgd.jct_mean, tetris.jct_mean))
     lines.append(line("P3", "makespanには差が出ない", fgd.makespan, tetris.makespan))

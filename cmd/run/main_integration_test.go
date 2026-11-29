@@ -92,9 +92,10 @@ func TestRun_WritesOneRecordFilePerSchedulerToRealOutputDir(t *testing.T) {
 // このコマンドが書いた記録を、集計のコマンド（aggregate/aggregate.py）が
 // そのまま読んで報告にできる。記録を書く側と読む側は別の言語なので、ヘッダの
 // 項目の名前（aggregate.py の parse_record が必須で読む input.*・execution.*・
-// scheduler.profile）が食い違っても、どちらかのテストだけでは落ちない。報告に
-// 動かした ρ の節ができることまで確かめ、ヘッダの値が読み側に届いていることを
-// 見る。
+// scheduler.profile）が食い違っても、どちらかのテストだけでは落ちない。報告の
+// 予測の節ができることまで確かめ、ヘッダの scheduler.profile（FGD/Tetris）が
+// 読み側に届いていることを見る（units/U07.md: run() は scheduler.profile が
+// ちょうど FGD と Tetris のとき報告を書く）。
 func TestRun_WritesRecordAggregateCanTurnIntoReport(t *testing.T) {
 	nodesPath := writeTempCSV(t, "nodes.csv", runTestNodesCSV)
 	podsPath := writeTempCSV(t, runTestPodsFile, runTestPodsCSV)
@@ -132,8 +133,8 @@ func TestRun_WritesRecordAggregateCanTurnIntoReport(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to read the report aggregate.py wrote: %v", err)
 	}
-	if !strings.Contains(string(report), "ρ = 0.03") {
-		t.Errorf("report has no section for the ρ this command ran:\n%s", report)
+	if !strings.Contains(string(report), "## 予測") {
+		t.Errorf("report has no predictions section:\n%s", report)
 	}
 }
 
