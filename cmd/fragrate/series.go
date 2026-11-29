@@ -85,7 +85,7 @@ func expectedNodesFromEvents(events []definition.Event) (map[string]expectedNode
 		}
 		count, err := strconv.Atoi(raw)
 		if err != nil {
-			return nil, fmt.Errorf("fragrate: node %s: invalid %s annotation %q: %w", node.Name, fgd.CountAnnotationKey, raw, err)
+			return nil, fmt.Errorf("node %s: invalid %s annotation %q: %w", node.Name, fgd.CountAnnotationKey, raw, err)
 		}
 		cpu := node.Status.Allocatable[corev1.ResourceCPU]
 		nodes[node.Name] = expectedNode{gpuCount: count, cpuMilli: cpu.MilliValue()}
@@ -98,13 +98,13 @@ func expectedNodesFromEvents(events []definition.Event) (map[string]expectedNode
 // fragmentation series for the wrong input.
 func (e expectedInput) validate(header recordHeader, lines []transitionLine) error {
 	if header.Input.InputSeed != e.InputSeed {
-		return fmt.Errorf("fragrate: record's input_seed %q does not match --seed %q", header.Input.InputSeed, e.InputSeed)
+		return fmt.Errorf("record's input_seed %q does not match --seed %q", header.Input.InputSeed, e.InputSeed)
 	}
 	if header.Input.Rho != e.Rho {
-		return fmt.Errorf("fragrate: record's rho %v does not match --rho %v", header.Input.Rho, e.Rho)
+		return fmt.Errorf("record's rho %v does not match --rho %v", header.Input.Rho, e.Rho)
 	}
 	if header.Input.TraceVersion != e.TraceVersion {
-		return fmt.Errorf("fragrate: record's trace_version %q does not match --pods's trace version %q", header.Input.TraceVersion, e.TraceVersion)
+		return fmt.Errorf("record's trace_version %q does not match --pods's trace version %q", header.Input.TraceVersion, e.TraceVersion)
 	}
 	return e.validateNodes(lines)
 }
@@ -130,18 +130,18 @@ func (e expectedInput) validateNodes(lines []transitionLine) error {
 		want := e.Nodes[name]
 		got, ok := registered[name]
 		if !ok {
-			return fmt.Errorf("fragrate: record does not register GPU node %s, which --nodes (with --shrink/--seed) asked for", name)
+			return fmt.Errorf("record does not register GPU node %s, which --nodes (with --shrink/--seed) asked for", name)
 		}
 		if got != want {
 			return fmt.Errorf(
-				"fragrate: record registers GPU node %s with %d GPU(s) and %d milli CPU, but --nodes asked for %d GPU(s) and %d milli CPU",
+				"record registers GPU node %s with %d GPU(s) and %d milli CPU, but --nodes asked for %d GPU(s) and %d milli CPU",
 				name, got.gpuCount, got.cpuMilli, want.gpuCount, want.cpuMilli,
 			)
 		}
 	}
 	for _, name := range sortedKeys(registered) {
 		if _, ok := e.Nodes[name]; !ok {
-			return fmt.Errorf("fragrate: record registers GPU node %s, which --nodes (with --shrink/--seed) did not ask for", name)
+			return fmt.Errorf("record registers GPU node %s, which --nodes (with --shrink/--seed) did not ask for", name)
 		}
 	}
 	return nil
@@ -168,7 +168,7 @@ func registeredGPUNodes(lines []transitionLine) (map[string]expectedNode, error)
 		}
 		capacity, err := parseResourceMap(tr.After)
 		if err != nil {
-			return nil, fmt.Errorf("fragrate: node %s: %w", tr.ComponentID, err)
+			return nil, fmt.Errorf("node %s: %w", tr.ComponentID, err)
 		}
 		gpuCount := 0
 		for k := range capacity {
@@ -283,7 +283,7 @@ func (s *replayState) handleRegisterNode(tr transitionLine) error {
 	}
 	m, err := parseResourceMap(tr.After)
 	if err != nil {
-		return fmt.Errorf("fragrate: node %s: %w", tr.ComponentID, err)
+		return fmt.Errorf("node %s: %w", tr.ComponentID, err)
 	}
 	s.nodeOf(tr.ComponentID).capacity = m
 	return nil
@@ -310,7 +310,7 @@ func (s *replayState) handleCreateTaskOrRecreate(tr transitionLine) error {
 	s.pendingInstances[tr.ComponentID] = true
 	if _, ok := s.taskRequest[tr.TaskID]; !ok {
 		if s.requestIdx >= len(s.requests) {
-			return fmt.Errorf("fragrate: more create_task transitions than requests (%d)", len(s.requests))
+			return fmt.Errorf("more create_task transitions than requests (%d)", len(s.requests))
 		}
 		s.taskRequest[tr.TaskID] = s.requests[s.requestIdx]
 		s.requestIdx++
@@ -324,7 +324,7 @@ func (s *replayState) handleAssignNode(tr transitionLine) error {
 	}
 	m, err := parseResourceMap(tr.After)
 	if err != nil {
-		return fmt.Errorf("fragrate: node %s: %w", tr.ComponentID, err)
+		return fmt.Errorf("node %s: %w", tr.ComponentID, err)
 	}
 	node := s.nodeOf(tr.ComponentID)
 	for k, v := range m {
@@ -350,7 +350,7 @@ func (s *replayState) handleCompleteOrDelete(tr transitionLine) error {
 func (s *replayState) handleRelease(tr transitionLine) error {
 	m, err := parseResourceMap(tr.Before)
 	if err != nil {
-		return fmt.Errorf("fragrate: node %s: %w", tr.ComponentID, err)
+		return fmt.Errorf("node %s: %w", tr.ComponentID, err)
 	}
 	node := s.nodeOf(tr.ComponentID)
 	for k, v := range m {
@@ -485,7 +485,7 @@ func fgdNodeState(node *nodeState) (fgd.NodeState, bool) {
 func parseTransitionLines(recordText string) (recordHeader, []transitionLine, error) {
 	var header recordHeader
 	if strings.TrimSpace(recordText) == "" {
-		return header, nil, fmt.Errorf("fragrate: record is empty")
+		return header, nil, fmt.Errorf("record is empty")
 	}
 
 	var lines []transitionLine
@@ -496,14 +496,14 @@ func parseTransitionLines(recordText string) (recordHeader, []transitionLine, er
 		}
 		if !sawHeader {
 			if err := json.Unmarshal([]byte(raw), &header); err != nil {
-				return recordHeader{}, nil, fmt.Errorf("fragrate: header line is not valid JSON: %w", err)
+				return recordHeader{}, nil, fmt.Errorf("header line is not valid JSON: %w", err)
 			}
 			sawHeader = true
 			continue
 		}
 		var tr transitionLine
 		if err := json.Unmarshal([]byte(raw), &tr); err != nil {
-			return recordHeader{}, nil, fmt.Errorf("fragrate: line %d is not valid JSON: %w", i+1, err)
+			return recordHeader{}, nil, fmt.Errorf("line %d is not valid JSON: %w", i+1, err)
 		}
 		lines = append(lines, tr)
 	}
