@@ -490,3 +490,77 @@ func TestRun_LeavesDevicesOfAnotherKindOutOfTheSeries(t *testing.T) {
 		row(10, 250, 500, 0),
 	)
 }
+
+// A Pod that asks for more CPU than the node has cannot use the node's GPU, however much of
+// it is free: all of it counts as fragmented.
+func TestRun_LosesTheFreeGPUToARequestThatAsksForMoreCPUThanTheNodeHas(t *testing.T) {
+	record := newRecord().
+		registerNode(0, "n0", oneGPUNode).
+		createTask(0, "i1", "t1", `{"cpu":"2"}`, halfGPU)
+
+	rows := mustRun(t, record)
+
+	wantRows(t, rows, row(0, 1000, 1000, 500))
+}
+
+// The CPU an allocation takes is no longer free: after the first Pod takes the node's whole
+// CPU, the second Pod of the same request cannot be hosted and the free half GPU is fragmented.
+func TestRun_TakesTheCPUOfAnAllocationOutOfTheNodesFreeCPU(t *testing.T) {
+	oneCPU := `{"cpu":"1"}`
+	record := newRecord().
+		registerNode(0, "n0", oneGPUNode).
+		createTask(0, "i1", "t1", oneCPU, halfGPU).
+		createTask(0, "i2", "t2", oneCPU, halfGPU).
+		bind(10, "i1", "t1", "n0", `{"cpu":"1","gpu#0":"500"}`)
+
+	rows := mustRun(t, record)
+
+	wantRows(t, rows,
+		row(0, 0, 1000, 1000),
+		row(10, 500, 500, 500),
+	)
+}
+
+// The lines of a record are replayed in the order they were written, whatever order they are
+// in the file.
+func TestRun_ReplaysLinesInTheOrderTheyWereWritten(t *testing.T) {
+	ordered := newRecord().
+		registerNode(0, "n0", oneGPUNode).
+		createTask(0, "i1", "t1", noCPU, halfGPU).
+		createTask(0, "i2", "t2", cpuOnly, "").
+		bind(10, "i1", "t1", "n0", allocatedHalf)
+	shuffled := newRecord()
+	for i := len(ordered.lines) - 1; i >= 1; i-- {
+		shuffled.lines = append(shuffled.lines, ordered.lines[i])
+	}
+
+	rows := mustRun(t, shuffled)
+
+	wantRows(t, rows,
+		row(0, 500, 1000, 500),
+		row(10, 250, 500, 0),
+	)
+}
+
+func TestRun_FailsWhenTheLabelsOfANodeAreNotAMapOfStrings(t *testing.T) {
+	code, stderr, _ := runFragrate(t, newRecord().registerNode(0, "n0", oneGPUNode).labelNode(0, "n0", `["a"]`).text())
+
+	if code == 0 || !strings.Contains(stderr, "n0") {
+		t.Errorf("exit code = %d, stderr = %q, want a failure naming the node", code, stderr)
+	}
+}
+
+func TestRun_FailsWhenAnAllocationOrAReleaseHasAValueThatIsNotAQuantity(t *testing.T) {
+	bad := `{"cpu":"lots"}`
+	for name, record := range map[string]*recordBuilder{
+		"allocation": newRecord().registerNode(0, "n0", oneGPUNode).
+			add(1, `"operation":"assign_node","component_id":"n0","task_id":"t1","state":"allocated_resource","state_key":"i1","after":`+bad),
+		"release": newRecord().registerNode(0, "n0", oneGPUNode).
+			add(1, `"operation":"release","component_id":"n0","task_id":"t1","state":"allocated_resource","state_key":"i1","before":`+bad+`,"after":null`),
+	} {
+		code, stderr, _ := runFragrate(t, record.text())
+		if code == 0 || !strings.Contains(stderr, "n0") {
+			t.Errorf("%s: exit code = %d, stderr = %q, want a failure naming the node", name, code, stderr)
+		}
+	}
+}
