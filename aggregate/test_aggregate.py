@@ -1173,6 +1173,48 @@ def test_run_fails_when_the_report_text_is_not_one_the_report_can_use(
     assert str(report_text) in capsys.readouterr().err
 
 
+def _prediction(**overrides) -> dict:
+    item = {"id": "P1", "metric": "wait_time_mean", "left": "FGD", "right": "Tetris", "claim": "c"}
+    item.update(overrides)
+    return item
+
+
+@pytest.mark.parametrize(
+    "report_text",
+    [
+        {"title": "t", "predictions": {"items": [_prediction(metric="wait_time")]}},
+        {"title": "t", "metric_origins": {"fragmentation": "FGDの論文"}},
+        {"title": "t", "predictions": {"intro": 3, "items": []}},
+        {"title": "t", "predictions": {"note": ["a"], "items": []}},
+    ],
+    ids=["unknown metric of a prediction", "unknown metric of an origin", "intro is not a string", "note is not a string"],
+)
+def test_run_fails_when_the_report_text_names_a_metric_that_does_not_exist_or_has_text_of_the_wrong_type(
+    tmp_path: Path, report_text: dict, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(report_text), encoding="utf-8")
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--report-text", str(path)],
+        read_record_texts=lambda _: _run_texts(("FGD", 0, 5), ("Tetris", 0, 2)),
+        writer_factory=lambda _: FakeReportWriter(),
+    )
+
+    assert code == 1
+    assert str(path) in capsys.readouterr().err
+
+
+def test_run_says_a_prediction_names_a_scheduler_that_has_no_record(tmp_path: Path) -> None:
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps({"title": "t", "predictions": {"items": [_prediction(right="Nope")]}}), encoding="utf-8")
+
+    report = _report_of(_run_texts(("FGD", 0, 5), ("Tetris", 0, 2)), "--report-text", str(path))
+
+    assert "Nope の記録が無い" in report
+    assert "求まらなかった" not in report
+
+
 def test_run_fails_when_the_report_text_does_not_exist(tmp_path: Path) -> None:
     code = aggregate.run(
         ["--records-dir", "unused", "--output-dir", "unused", "--report-text", str(tmp_path / "missing.json")],
