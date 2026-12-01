@@ -413,8 +413,12 @@ class FakeReportWriter:
         self.blobs[relpath] = content
 
 
-def _run_record_text(scheduler_profile: str, rho: float, builder: RecordBuilder) -> str:
-    header = sample_header(scheduler={"profile": scheduler_profile}, input={**sample_header()["input"], "params": {"rho": str(rho)}})
+def _run_record_text(scheduler_profile: str, rho: float, builder: RecordBuilder, iteration: int = 0) -> str:
+    header = sample_header(
+        iteration=iteration,
+        scheduler={"profile": scheduler_profile},
+        input={**sample_header()["input"], "params": {"rho": str(rho)}},
+    )
     return record_text(
         header,
         [
@@ -521,8 +525,7 @@ def test_run_skips_a_truncated_record_and_still_succeeds_with_the_rest() -> None
         (Path("fgd.jsonl"), _run_record_text("FGD", 0.5, fgd)),
         (Path("tetris.jsonl"), _run_record_text("Tetris", 0.5, tetris)),
     ]
-    # A third ("Extra") record, truncated: it is dropped, and FGD/Tetris still
-    # pair up, so the truncation does not block the report.
+    # A third ("Extra") record, truncated: it is dropped and the report is made of the rest.
     truncated_text = (Path("c.jsonl"), _run_record_text("Extra", 0.5, fgd) + '{"time": "2024-01-01T00:00:20')
     writer = FakeReportWriter()
 
@@ -536,31 +539,30 @@ def test_run_skips_a_truncated_record_and_still_succeeds_with_the_rest() -> None
     assert "report.md" in writer.texts
 
 
-def test_run_fails_when_a_profile_is_dropped_leaving_fewer_than_one_fgd_or_tetris_record(
+def test_run_reports_on_the_records_that_remain_and_says_a_record_without_transitions_was_skipped(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    # round3 review, correctness Must 2 (ported from the previous pipeline): a
-    # record cut off right after its header parses as complete (truncated is
-    # False) but measured nothing, so it is dropped as "no transitions". When
-    # that drops the only Tetris record, run() must fail rather than report on
-    # FGD alone (there is nothing to diff it against).
+    # A record cut off right after its header parses as complete but measured
+    # nothing, so it is left out of the report and the reader is told so.
     fgd = RecordBuilder()
     fgd.create_task(0, "task-1", "instance-1")
     fgd.bind(10, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    header_only = RecordBuilder()  # the write was interrupted right after the header
+    header_only = RecordBuilder()
     texts = [
         (Path("fgd.jsonl"), _run_record_text("FGD", 1.1, fgd)),
         (Path("tetris.jsonl"), _run_record_text("Tetris", 1.1, header_only)),
     ]
+    writer = FakeReportWriter()
 
     code = aggregate.run(
         ["--records-dir", "unused", "--output-dir", "unused"],
         read_record_texts=lambda _: texts,
-        writer_factory=lambda _: FakeReportWriter(),
+        writer_factory=lambda _: writer,
     )
 
-    assert code == 1
-    assert "遷移" in capsys.readouterr().err  # the reader is told one record was skipped
+    assert code == 0
+    assert "Tetris" not in writer.texts["report.md"]
+    assert "遷移" in capsys.readouterr().err
 
 
 def test_run_fails_when_every_record_has_no_transitions() -> None:
@@ -638,8 +640,7 @@ def test_run_skips_a_record_truncated_on_disk_and_still_succeeds(tmp_path: Path)
     tetris.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
     (records_dir / "fgd.jsonl").write_text(_run_record_text("FGD", 0.5, fgd))
     (records_dir / "tetris.jsonl").write_text(_run_record_text("Tetris", 0.5, tetris))
-    # A third ("Extra") record, cut off mid-write on disk: dropped as truncated,
-    # not counted against the FGD/Tetris pairing.
+    # A third ("Extra") record, cut off mid-write on disk: dropped as truncated.
     (records_dir / "cut-off.jsonl").write_text(_run_record_text("Extra", 0.5, fgd) + '{"time": "2024-01-01T00:00:20')
 
     code = aggregate.run(["--records-dir", str(records_dir), "--output-dir", str(output_dir)])
@@ -988,300 +989,304 @@ def test_compute_experiment_metrics_used_node_count_is_not_stuck_by_floating_poi
     assert metrics.used_node_count == pytest.approx(0.5)
 
 
-# --- render_experiment_report / write_experiment_report ---
+# --- run: schedulers and iterations of any number, the report ---
 
 
-def _experiment_metrics(**overrides) -> aggregate.ExperimentMetrics:
-    base = {
-        "unallocatable_gpu_fraction": 0.3,
-        "used_node_count": 2.0,
-        "pending_gpu_request_milli": 100.0,
-        "fragmentation_rate": 0.1,
-        "wait_time_mean": 5.0,
-        "jct_mean": 20.0,
-        "jct_median": 18.0,
-        "makespan": 1000.0,
-        "unplaceable_free": {"cpu": 0.0},
-    }
-    base.update(overrides)
-    return aggregate.ExperimentMetrics(**base)
+def _run_texts(*runs: tuple[str, int, int]) -> list[tuple[Path, str]]:
+    """The records of runs, each (scheduler profile, iteration, second at which its one Pod
+    is placed). A Pod created at second 0 and placed at second N waited N seconds."""
+    texts = []
+    for profile, iteration, placed_at in runs:
+        b = RecordBuilder()
+        b.create_task(0, "task-1", "instance-1")
+        b.create_task(10, "task-2", "instance-2")
+        b.bind(placed_at, "task-1", "instance-1", "node-1", {"cpu": "1"})
+        texts.append((Path(f"{profile}-{iteration}.jsonl"), _run_record_text(profile, 1.0, b, iteration=iteration)))
+    return texts
 
 
-def test_render_experiment_report_includes_two_columns_and_origin_for_every_decision12_metric() -> None:
-    fgd = _experiment_metrics(unallocatable_gpu_fraction=0.3, fragmentation_rate=0.2, jct_mean=30.0, makespan=1000.0)
-    tetris = _experiment_metrics(unallocatable_gpu_fraction=0.1, fragmentation_rate=0.05, jct_mean=10.0, makespan=1000.0)
-
-    report = aggregate.render_experiment_report(fgd, tetris, seed=0)
-
-    for label in ["割り当てられないGPUの割合", "使われたノードの数", "待機しているPodのGPUの要求の合計", "断片化率"]:
-        assert "FGD" in report and label in report
-    for label in ["JCTの平均", "JCTの中央値", "makespan"]:
-        assert label in report
-    assert "待機時間" in report
-    # 置けない空き資源の量は資源ごとに1行出て、ラベルが単位まで名乗る
-    # (round3レビューのMust 4、round4レビューのtest Must: 用語集の定義は
-    # 時間での積分なので、値の単位は「資源の量×秒」で、ほかの指標のような
-    # 時間平均ではない。報告を読む人にはラベルだけがそれを伝える)。
-    assert "置けない空き資源の量:cpu(資源の量×秒)" in report
-    # 各指標がFGD論文/Tetris論文/共通のどれかが分かる(decisions.mdの決まり12)。
-    assert report.count("FGDの論文") >= 1
-    assert report.count("Tetrisの論文") >= 1
-    assert report.count("共通") >= 1
-
-
-def test_render_experiment_report_includes_predictions_with_direction_and_magnitude() -> None:
-    fgd = _experiment_metrics(unallocatable_gpu_fraction=0.1, fragmentation_rate=0.05, jct_mean=10.0, makespan=1000.0)
-    tetris = _experiment_metrics(unallocatable_gpu_fraction=0.3, fragmentation_rate=0.2, jct_mean=30.0, makespan=1000.0)
-
-    report = aggregate.render_experiment_report(fgd, tetris, seed=0)
-
-    predictions = report.split("## 予測")[1]
-    assert "P1" in predictions and "P2" in predictions and "P3" in predictions
-    # P1: FGDの方が小さい(0.1-0.3 = -0.2)。
-    assert "-0.2000" in predictions
-    # 判定していないことと理由。
-    assert "版" in predictions and "反復" in predictions and "判定" in predictions
-
-
-def test_render_experiment_report_includes_limitations_section() -> None:
-    fgd = _experiment_metrics()
-    tetris = _experiment_metrics()
-
-    report = aggregate.render_experiment_report(fgd, tetris, seed=0)
-
-    limitations = report.split("## 結果の限界")[1]
-    assert "Tetris" in limitations
-    assert "縮めた" in limitations
-    # unplaceable_freeがGPUを求めていないことの明記(round1レビュー、correctness Must)。
-    assert "GPU" in limitations
-    # 置けない空き資源の量が、用語集の定義どおり時間での積分であることと、その
-    # 単位の明記(round3レビューのMust 4、round4レビューのtest Must)。ほかの
-    # 指標と同じ時間平均だと読まれると、報告の数値を1/投入期間の長さだけ
-    # 取り違えたまま論文に書くことになる。
-    assert "積分" in limitations
-    assert "資源の量×秒" in limitations
-
-
-class FakeExperimentWriter:
-    def __init__(self) -> None:
-        self.texts: dict[str, str] = {}
-
-    def write_text(self, relpath: str, content: str) -> None:
-        self.texts[relpath] = content
-
-
-def test_write_experiment_report_writes_the_rendered_report() -> None:
-    fgd = _experiment_metrics()
-    tetris = _experiment_metrics()
-    writer = FakeExperimentWriter()
-
-    aggregate.write_experiment_report(fgd, tetris, writer, seed=0)
-
-    assert "report.md" in writer.texts
-    assert "## 予測" in writer.texts["report.md"]
-
-
-# --- run (the CLI entry, rewired for U07's experiment report) ---
-
-
-def _fgd_tetris_records_texts() -> list[tuple[Path, str]]:
-    fgd = RecordBuilder()
-    fgd.create_task(0, "task-1", "instance-1")
-    fgd.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    tetris = RecordBuilder()
-    tetris.create_task(0, "task-1", "instance-1")
-    tetris.bind(2, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    return [
-        (Path("fgd.jsonl"), _run_record_text("FGD", 1.0, fgd)),
-        (Path("tetris.jsonl"), _run_record_text("Tetris", 1.0, tetris)),
-    ]
-
-
-def test_run_builds_the_experiment_report_from_fgd_and_tetris_records() -> None:
-    texts = _fgd_tetris_records_texts()
-    writer = FakeExperimentWriter()
-
+def _report_of(texts: list[tuple[Path, str]], *extra_args: str) -> str:
+    writer = FakeReportWriter()
     code = aggregate.run(
-        ["--records-dir", "unused", "--output-dir", "unused", "--seed", "0"],
+        ["--records-dir", "unused", "--output-dir", "unused", *extra_args],
         read_record_texts=lambda _: texts,
         writer_factory=lambda _: writer,
     )
-
     assert code == 0
-    assert "## 予測" in writer.texts["report.md"]
+    return writer.texts["report.md"]
 
 
-def test_run_fails_when_the_records_are_not_exactly_one_fgd_and_one_tetris() -> None:
-    fgd = RecordBuilder()
-    fgd.create_task(0, "task-1", "instance-1")
-    texts = [
-        (Path("fgd-1.jsonl"), _run_record_text("FGD", 1.0, fgd)),
-        (Path("fgd-2.jsonl"), _run_record_text("FGD", 1.0, fgd)),
-    ]
+def test_run_gives_the_metrics_of_every_scheduler_and_iteration_and_the_difference_between_schedulers() -> None:
+    # FGD's Pod waits 5 seconds and Tetris's 2, in both of two iterations.
+    texts = _run_texts(("FGD", 0, 5), ("FGD", 1, 5), ("Tetris", 0, 2), ("Tetris", 1, 2))
+
+    report = _report_of(texts)
+
+    header = next(line for line in report.splitlines() if line.startswith("| 指標 | 出どころ |"))
+    assert [c.strip() for c in header.strip("|").split("|")[2:]] == ["FGD #0", "FGD #1", "Tetris #0", "Tetris #1"]
+    waits = next(line for line in report.splitlines() if line.startswith("| 待機時間(秒)"))
+    assert [c.strip() for c in waits.strip("|").split("|")[2:]] == ["5.0000", "5.0000", "2.0000", "2.0000"]
+    differences = report.split("## スケジューラの間の差")[1]
+    assert "FGD − Tetris" in differences
+    # Two iterations give a confidence interval of the difference (here it has no spread).
+    assert "[3.0000, 3.0000]" in differences
+
+
+def test_run_gives_the_difference_itself_when_each_scheduler_ran_once() -> None:
+    texts = _run_texts(("FGD", 0, 5), ("Tetris", 0, 2))
+
+    report = _report_of(texts)
+
+    differences = report.split("## スケジューラの間の差")[1]
+    assert "| 待機時間(秒) | 3.0000 |" in differences
+
+
+def test_run_gives_the_difference_of_every_pair_of_three_schedulers() -> None:
+    texts = _run_texts(("A", 0, 1), ("B", 0, 3), ("C", 0, 7))
+
+    report = _report_of(texts)
+
+    differences = report.split("## スケジューラの間の差")[1]
+    assert "| 待機時間(秒) | -2.0000 |" in differences.split("### A − C")[0]  # A − B
+    assert "### A − C" in differences and "### B − C" in differences
+    assert "| 待機時間(秒) | -6.0000 |" in differences.split("### A − C")[1].split("### B − C")[0]
+    assert "| 待機時間(秒) | -4.0000 |" in differences.split("### B − C")[1]
+
+
+def test_run_takes_the_difference_over_the_iterations_both_schedulers_have() -> None:
+    # FGD ran iterations 0 and 1, Tetris only iteration 1: the difference is of iteration 1 alone.
+    texts = _run_texts(("FGD", 0, 9), ("FGD", 1, 5), ("Tetris", 1, 2))
+
+    report = _report_of(texts)
+
+    assert "| 待機時間(秒) | 3.0000 |" in report.split("## スケジューラの間の差")[1]
+
+
+def test_run_gives_no_difference_when_only_one_scheduler_ran() -> None:
+    texts = _run_texts(("FGD", 0, 5))
+
+    report = _report_of(texts)
+
+    assert "FGD #0" in report
+    assert "−" not in report.split("## スケジューラの間の差")[1]
+
+
+def test_run_fails_when_two_records_are_of_the_same_scheduler_and_iteration(capsys: pytest.CaptureFixture[str]) -> None:
+    texts = _run_texts(("FGD", 0, 5), ("FGD", 0, 6))
 
     code = aggregate.run(
         ["--records-dir", "unused", "--output-dir", "unused"],
         read_record_texts=lambda _: texts,
-        writer_factory=lambda _: FakeExperimentWriter(),
+        writer_factory=lambda _: FakeReportWriter(),
+    )
+
+    assert code == 1
+    assert "FGD" in capsys.readouterr().err
+
+
+# --- run: the text of the report comes from the experiment ---
+
+
+def _write_report_text(path: Path, **overrides) -> Path:
+    text = {
+        "title": "試験の報告",
+        "metric_origins": {"wait_time_mean": "試験の出どころ"},
+        "predictions": {
+            "intro": "流す前に書いた予測。",
+            "items": [
+                {"id": "P1", "metric": "wait_time_mean", "left": "FGD", "right": "Tetris", "claim": "待機時間はTetrisの方が短い"},
+                {"id": "P2", "metric": "makespan", "left": "FGD", "right": "Tetris", "claim": "makespanには差が出ない"},
+            ],
+            "note": "判定はしない。",
+        },
+        "limitations": ["縮めたクラスタで動かした。", "GPU以外は求めていない。"],
+    }
+    text.update(overrides)
+    path.write_text(json.dumps(text, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def test_run_takes_the_title_the_origins_the_predictions_and_the_limitations_from_the_report_text(tmp_path: Path) -> None:
+    report_text = _write_report_text(tmp_path / "report.json")
+    texts = _run_texts(("FGD", 0, 5), ("Tetris", 0, 2))
+
+    report = _report_of(texts, "--report-text", str(report_text))
+
+    assert report.startswith("# 試験の報告")
+    waits = next(line for line in report.splitlines() if line.startswith("| 待機時間(秒)"))
+    assert "試験の出どころ" in waits
+    predictions = report.split("## 予測")[1].split("## 結果の限界")[0]
+    assert "流す前に書いた予測。" in predictions
+    assert "- P1: 待機時間はTetrisの方が短い — 差 3.0000（Tetrisの方が小さい）" in predictions
+    assert "判定はしない。" in predictions
+    limitations = report.split("## 結果の限界")[1]
+    assert "- 縮めたクラスタで動かした。" in limitations and "- GPU以外は求めていない。" in limitations
+
+
+def test_run_says_a_prediction_is_not_available_when_its_metric_could_not_be_computed(tmp_path: Path) -> None:
+    report_text = _write_report_text(tmp_path / "report.json")
+    texts = _run_texts(("FGD", 0, 5), ("Tetris", 0, 2))
+
+    report = _report_of(texts, "--report-text", str(report_text))
+
+    # No Pod ever completed, so there is no makespan to compare.
+    assert "- P2: makespanには差が出ない — n/a" in report
+
+
+def test_run_says_the_direction_of_a_prediction_by_the_scheduler_it_names(tmp_path: Path) -> None:
+    report_text = _write_report_text(tmp_path / "report.json")
+    texts = _run_texts(("FGD", 0, 2), ("Tetris", 0, 5))
+
+    report = _report_of(texts, "--report-text", str(report_text))
+
+    assert "- P1: 待機時間はTetrisの方が短い — 差 -3.0000（FGDの方が小さい）" in report
+
+
+def test_run_writes_a_report_without_predictions_when_no_report_text_is_given() -> None:
+    texts = _run_texts(("FGD", 0, 5), ("Tetris", 0, 2))
+
+    report = _report_of(texts)
+
+    assert "## 予測" not in report and "## 結果の限界" not in report
+    assert "## 指標" in report
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not json",
+        json.dumps({"metric_origins": {}}),
+        json.dumps({"title": "t", "predictions": {"items": [{"id": "P1"}]}}),
+    ],
+)
+def test_run_fails_when_the_report_text_is_not_one_the_report_can_use(
+    tmp_path: Path, content: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    report_text = tmp_path / "report.json"
+    report_text.write_text(content, encoding="utf-8")
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--report-text", str(report_text)],
+        read_record_texts=lambda _: _run_texts(("FGD", 0, 5)),
+        writer_factory=lambda _: FakeReportWriter(),
+    )
+
+    assert code == 1
+    assert str(report_text) in capsys.readouterr().err
+
+
+def test_run_fails_when_the_report_text_does_not_exist(tmp_path: Path) -> None:
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--report-text", str(tmp_path / "missing.json")],
+        read_record_texts=lambda _: _run_texts(("FGD", 0, 5)),
+        writer_factory=lambda _: FakeReportWriter(),
     )
 
     assert code == 1
 
 
-def _write_fragmentation_csv(dir_path: Path, profile: str, rows: list[tuple[str, float, float, float]]) -> None:
+# --- run: the fragmentation series of each record ---
+
+
+def _write_series(dir_path: Path, stem: str, rows: list[tuple[str, float, float, float]]) -> None:
     dir_path.mkdir(parents=True, exist_ok=True)
     lines = ["time,fragmentation_amount_milli,gpu_free_milli,pending_gpu_request_milli"]
     lines += [f"{t},{a},{f},{p}" for t, a, f, p in rows]
-    (dir_path / f"{profile}.csv").write_text("\n".join(lines) + "\n")
+    (dir_path / f"{stem}.csv").write_text("\n".join(lines) + "\n")
 
 
-# round1レビュー、test Must: --fragmentation-dirの読み込み・<profile>.csvの
-# 命名規約での対応付け・読み込み失敗時のエラー処理を、どのテストも通していなかった。
-def _fgd_tetris_records_texts_with_a_submission_window() -> list[tuple[Path, str]]:
-    # submission_period は最初と最後の create_task の時刻から決まるので、
-    # 投入期間に幅を持たせるため2つのcreate_taskを置く。
-    fgd = RecordBuilder()
-    fgd.create_task(0, "task-1", "instance-1")
-    fgd.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    fgd.create_task(10, "task-2", "instance-2")
-    tetris = RecordBuilder()
-    tetris.create_task(0, "task-1", "instance-1")
-    tetris.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    tetris.create_task(10, "task-2", "instance-2")
-    return [
-        (Path("fgd.jsonl"), _run_record_text("FGD", 1.0, fgd)),
-        (Path("tetris.jsonl"), _run_record_text("Tetris", 1.0, tetris)),
-    ]
+def test_run_pairs_each_records_series_by_the_name_of_the_record_file(tmp_path: Path) -> None:
+    texts = _run_texts(("FGD", 0, 5), ("Tetris", 0, 2))
+    series_dir = tmp_path / "series"
+    _write_series(series_dir, "FGD-0", [("2024-01-01T00:00:00.000000000Z", 500, 1000, 0)])
+    _write_series(series_dir, "Tetris-0", [("2024-01-01T00:00:00.000000000Z", 100, 1000, 0)])
+
+    report = _report_of(texts, "--fragmentation-dir", str(series_dir))
+
+    rate = next(line for line in report.splitlines() if line.startswith("| 断片化率"))
+    assert [c.strip() for c in rate.strip("|").split("|")[2:]] == ["0.5000", "0.1000"]
 
 
-def test_run_includes_fragmentation_rate_from_fragmentation_dir(tmp_path: Path) -> None:
-    texts = _fgd_tetris_records_texts_with_a_submission_window()
-    fragmentation_dir = tmp_path / "fragmentation"
-    _write_fragmentation_csv(fragmentation_dir, "FGD", [("2024-01-01T00:00:00.000000000Z", 500, 1000, 0)])
-    _write_fragmentation_csv(fragmentation_dir, "Tetris", [("2024-01-01T00:00:00.000000000Z", 100, 1000, 0)])
-    writer = FakeExperimentWriter()
+def test_run_gives_n_a_for_the_fragmentation_without_a_series_directory(capsys: pytest.CaptureFixture[str]) -> None:
+    texts = _run_texts(("FGD", 0, 5), ("Tetris", 0, 2))
 
-    code = aggregate.run(
-        ["--records-dir", "unused", "--output-dir", "unused", "--fragmentation-dir", str(fragmentation_dir)],
-        read_record_texts=lambda _: texts,
-        writer_factory=lambda _: writer,
-    )
+    report = _report_of(texts)
 
-    assert code == 0
-    report = writer.texts["report.md"]
-    # FGDは0.5、Tetrisは0.1の断片化率が、n/aではなく実際の値として報告に乗る。
-    assert "0.5000" in report
-    assert "0.1000" in report
+    rate = next(line for line in report.splitlines() if line.startswith("| 断片化率"))
+    assert [c.strip() for c in rate.strip("|").split("|")[2:]] == ["n/a", "n/a"]
+    assert "--fragmentation-dir" in capsys.readouterr().err
 
 
-def test_run_fails_when_a_fragmentation_file_is_missing(tmp_path: Path) -> None:
-    texts = _fgd_tetris_records_texts()
-    fragmentation_dir = tmp_path / "fragmentation"
-    fragmentation_dir.mkdir()
-    _write_fragmentation_csv(fragmentation_dir, "FGD", [("2024-01-01T00:00:00.000000000Z", 500, 1000, 0)])
-    # Tetris.csv を置かない。
+def test_run_fails_when_a_records_series_is_missing(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    texts = _run_texts(("FGD", 0, 5), ("Tetris", 0, 2))
+    series_dir = tmp_path / "series"
+    _write_series(series_dir, "FGD-0", [("2024-01-01T00:00:00.000000000Z", 500, 1000, 0)])
 
     code = aggregate.run(
-        ["--records-dir", "unused", "--output-dir", "unused", "--fragmentation-dir", str(fragmentation_dir)],
+        ["--records-dir", "unused", "--output-dir", "unused", "--fragmentation-dir", str(series_dir)],
         read_record_texts=lambda _: texts,
-        writer_factory=lambda _: FakeExperimentWriter(),
+        writer_factory=lambda _: FakeReportWriter(),
     )
 
     assert code == 1
+    assert "Tetris-0.csv" in capsys.readouterr().err
 
 
-def test_run_fails_when_a_fragmentation_file_is_malformed(tmp_path: Path) -> None:
-    texts = _fgd_tetris_records_texts()
-    fragmentation_dir = tmp_path / "fragmentation"
-    fragmentation_dir.mkdir()
-    _write_fragmentation_csv(fragmentation_dir, "FGD", [("2024-01-01T00:00:00.000000000Z", 500, 1000, 0)])
-    (fragmentation_dir / "Tetris.csv").write_text("not,the,right,columns\n1,2,3,4\n")
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not,the,right,columns\n1,2,3,4\n",
+        "time,fragmentation_amount_milli,gpu_free_milli,pending_gpu_request_milli\n2024-01-01T00:00:00.000000000Z,500\n",
+        "time,fragmentation_amount_milli,gpu_free_milli,pending_gpu_request_milli\n2024-01-01T00:00:00.000000000Z,a,b,c\n",
+    ],
+)
+def test_run_fails_when_a_series_is_not_one_the_report_can_read(tmp_path: Path, content: str, capsys: pytest.CaptureFixture[str]) -> None:
+    texts = _run_texts(("FGD", 0, 5))
+    series_dir = tmp_path / "series"
+    series_dir.mkdir()
+    (series_dir / "FGD-0.csv").write_text(content)
 
     code = aggregate.run(
-        ["--records-dir", "unused", "--output-dir", "unused", "--fragmentation-dir", str(fragmentation_dir)],
+        ["--records-dir", "unused", "--output-dir", "unused", "--fragmentation-dir", str(series_dir)],
         read_record_texts=lambda _: texts,
-        writer_factory=lambda _: FakeExperimentWriter(),
+        writer_factory=lambda _: FakeReportWriter(),
     )
 
     assert code == 1
+    assert "FGD-0.csv" in capsys.readouterr().err
 
 
-def test_run_fails_when_a_fragmentation_row_has_fewer_columns_than_the_header(tmp_path: Path) -> None:
-    # round2レビュー、correctness nits: 列が足りない行では csv.DictReader が
-    # 欠けた列を None で埋めるので float(None) の TypeError になり、
-    # 「どのファイルが壊れていたか」を言うexceptに入らずに素のtracebackで
-    # 落ちていた。
-    texts = _fgd_tetris_records_texts()
-    fragmentation_dir = tmp_path / "fragmentation"
-    fragmentation_dir.mkdir()
-    _write_fragmentation_csv(fragmentation_dir, "FGD", [("2024-01-01T00:00:00.000000000Z", 500, 1000, 0)])
-    (fragmentation_dir / "Tetris.csv").write_text(
-        "time,fragmentation_amount_milli,gpu_free_milli,pending_gpu_request_milli\n2024-01-01T00:00:00.000000000Z,500\n"
-    )
-
-    code = aggregate.run(
-        ["--records-dir", "unused", "--output-dir", "unused", "--fragmentation-dir", str(fragmentation_dir)],
-        read_record_texts=lambda _: texts,
-        writer_factory=lambda _: FakeExperimentWriter(),
-    )
-
-    assert code == 1
+# --- run: real folders ---
 
 
 @pytest.mark.integration
-def test_run_includes_fragmentation_rate_from_a_real_fragmentation_dir(tmp_path: Path) -> None:
+def test_run_writes_the_report_to_a_real_output_dir_from_real_records_and_series(tmp_path: Path) -> None:
     records_dir = tmp_path / "records"
     records_dir.mkdir()
+    series_dir = tmp_path / "series"
     output_dir = tmp_path / "out"
-    fragmentation_dir = tmp_path / "fragmentation"
-    fgd = RecordBuilder()
-    fgd.create_task(0, "task-1", "instance-1")
-    fgd.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    fgd.create_task(10, "task-2", "instance-2")
-    tetris = RecordBuilder()
-    tetris.create_task(0, "task-1", "instance-1")
-    tetris.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    tetris.create_task(10, "task-2", "instance-2")
-    (records_dir / "fgd.jsonl").write_text(_run_record_text("FGD", 1.0, fgd))
-    (records_dir / "tetris.jsonl").write_text(_run_record_text("Tetris", 1.0, tetris))
-    _write_fragmentation_csv(fragmentation_dir, "FGD", [("2024-01-01T00:00:00.000000000Z", 500, 1000, 0)])
-    _write_fragmentation_csv(fragmentation_dir, "Tetris", [("2024-01-01T00:00:00.000000000Z", 100, 1000, 0)])
+    for profile, iteration, placed_at in [("FGD", 0, 5), ("FGD", 1, 5), ("Tetris", 0, 2), ("Tetris", 1, 2)]:
+        b = RecordBuilder()
+        b.create_task(0, "task-1", "instance-1")
+        b.create_task(10, "task-2", "instance-2")
+        b.bind(placed_at, "task-1", "instance-1", "node-1", {"cpu": "1"})
+        stem = f"{profile}-{iteration}"
+        (records_dir / f"{stem}.jsonl").write_text(_run_record_text(profile, 1.0, b, iteration=iteration))
+        _write_series(series_dir, stem, [("2024-01-01T00:00:00.000000000Z", 500, 1000, 0)])
+    report_text = _write_report_text(tmp_path / "report.json")
 
     code = aggregate.run(
         [
-            "--records-dir",
-            str(records_dir),
-            "--output-dir",
-            str(output_dir),
-            "--fragmentation-dir",
-            str(fragmentation_dir),
+            "--records-dir", str(records_dir),
+            "--output-dir", str(output_dir),
+            "--fragmentation-dir", str(series_dir),
+            "--report-text", str(report_text),
         ]
-    )
+    )  # fmt: skip
 
     assert code == 0
     report = (output_dir / "report.md").read_text(encoding="utf-8")
-    assert "0.5000" in report
-    assert "0.1000" in report
-
-
-@pytest.mark.integration
-def test_run_writes_the_experiment_report_to_a_real_output_dir(tmp_path: Path) -> None:
-    records_dir = tmp_path / "records"
-    records_dir.mkdir()
-    output_dir = tmp_path / "out"
-    fgd = RecordBuilder()
-    fgd.create_task(0, "task-1", "instance-1")
-    fgd.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    tetris = RecordBuilder()
-    tetris.create_task(0, "task-1", "instance-1")
-    tetris.bind(2, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    (records_dir / "fgd.jsonl").write_text(_run_record_text("FGD", 1.0, fgd))
-    (records_dir / "tetris.jsonl").write_text(_run_record_text("Tetris", 1.0, tetris))
-
-    code = aggregate.run(["--records-dir", str(records_dir), "--output-dir", str(output_dir)])
-
-    assert code == 0
-    report = (output_dir / "report.md").read_text(encoding="utf-8")
+    assert "FGD #1" in report and "Tetris #1" in report
     assert "## 予測" in report
 
 
