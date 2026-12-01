@@ -218,3 +218,46 @@ func TestRun_DevicesRecordCanBeAggregated(t *testing.T) {
 		t.Errorf("the report has no column for the run:\n%s", report)
 	}
 }
+
+// 配置の制約のシナリオを、制約を見るスケジューラで流すと、run が最後まで進み、
+// 記録では Pod が zone=a のノードに置かれて完了する。
+func TestRun_ConstraintPlacedOnTheMatchingNodeByTheSchedulerThatReadsIt(t *testing.T) {
+	lines := runScenarioWith(t, "constraint", "zone-aware")
+
+	var assigned []map[string]any
+	for _, l := range lines {
+		if l["operation"] == "assign_node" && l["state"] == "node_id" {
+			assigned = append(assigned, l)
+		}
+	}
+	if len(assigned) != 1 || assigned[0]["after"] != "smoke-node-a" {
+		t.Errorf("assign_node records = %v, want one Pod assigned to smoke-node-a", assigned)
+	}
+	if got := transitions(lines, "complete"); len(got) != 1 {
+		t.Errorf("complete records = %d, want 1", len(got))
+	}
+}
+
+// 制約を無視して zone=b に置くスケジューラは、その決定を適用せずに run が失敗し、
+// どの Pod がどの制約を破ったかを標準エラーに出す。制約を破る配置は記録に入らない。
+func TestRun_ConstraintViolatedByTheSchedulerThatIgnoresItFailsTheRun(t *testing.T) {
+	gitrepo.Init(t)
+	outDir := t.TempDir()
+	var stderr bytes.Buffer
+
+	code := run([]string{"--scenario=constraint", "--schedulers=zone-blind", "--iterations=1", "--out=" + outDir}, &stderr)
+
+	if code == 0 {
+		t.Fatalf("exit code = 0, want a failure (stderr: %s)", stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "nodeSelector") || !strings.Contains(stderr.String(), "zone") {
+		t.Errorf("stderr = %q, want it to name the broken nodeSelector zone=a", stderr.String())
+	}
+	entries, _ := os.ReadDir(outDir)
+	for _, e := range entries {
+		data, _ := os.ReadFile(filepath.Join(outDir, e.Name()))
+		if strings.Contains(string(data), "smoke-node-b") {
+			t.Errorf("the record %s has the Pod on smoke-node-b: %s", e.Name(), data)
+		}
+	}
+}
