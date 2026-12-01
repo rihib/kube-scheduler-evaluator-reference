@@ -1,6 +1,11 @@
 package adapter
 
-import "testing"
+import (
+	"slices"
+	"testing"
+
+	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
+)
 
 func TestKey_JoinsTheKindAndTheNumberWithAHash(t *testing.T) {
 	if got, want := Key("gpu", 3), "gpu#3"; got != want {
@@ -20,5 +25,33 @@ func TestParseKey_RefusesWhatIsNotAKey(t *testing.T) {
 		if kind, index, ok := ParseKey(name); ok {
 			t.Errorf("ParseKey(%q) = %q, %d, true, want it refused", name, kind, index)
 		}
+	}
+}
+
+func TestIndexesOf_ListsTheNumbersOfOneKindsKeysInAscendingOrder(t *testing.T) {
+	r := definition.NewResources(map[string]int64{"cpu": 4000, "gpu#10": 1, "gpu#2": 1, "fpga#0": 1})
+
+	got, err := IndexesOf("gpu", r)
+
+	if err != nil {
+		t.Fatalf("IndexesOf: %v", err)
+	}
+	if want := []int{2, 10}; !slices.Equal(got, want) {
+		t.Errorf("IndexesOf = %v, want %v", got, want)
+	}
+}
+
+func TestIndexesOf_FailsOnAKeyOfTheKindThatDoesNotReadAsOne(t *testing.T) {
+	r := definition.NewResources(map[string]int64{"gpu#0": 1, "gpu#x": 1})
+
+	if got, err := IndexesOf("gpu", r); err == nil {
+		t.Errorf("IndexesOf = %v, want an error naming gpu#x", got)
+	}
+}
+
+func TestIndexesOf_AcceptsNothingAsNoIndexes(t *testing.T) {
+	got, err := IndexesOf("gpu", definition.Resources{})
+	if err != nil || len(got) != 0 {
+		t.Errorf("IndexesOf = %v, %v, want none", got, err)
 	}
 }

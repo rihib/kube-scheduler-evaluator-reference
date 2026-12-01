@@ -47,3 +47,9 @@ func ForEvaluator(as []Adapter) []definition.Adapter {
 	}
 	return out
 }
+
+// IndexesOf lists the numbers of the keys of kind that r holds, in ascending order. Keys
+// of other kinds (and names that are no adapter's key, such as "cpu") are left out. A
+// key that is written as one of kind's but does not read as one is an error: leaving it
+// out would hide it.
+func IndexesOf(kind string, r definition.Resources) ([]int, error) { return nil, nil }

@@ -681,3 +681,73 @@ func TestSchedule_FailsWhenTheAdaptersChooseFails(t *testing.T) {
 		t.Error("Schedule returned no error although the adapter's Choose failed")
 	}
 }
+
+// Within one Schedule, the keys a Pod takes are no longer free for the next Pod placed on
+// the same node: with one slot and two Pods that each want it, only one is placed.
+func TestSchedule_DoesNotGiveTheSameKeyToTwoPodsOfOneRound(t *testing.T) {
+	s := definition.ClusterState{
+		Nodes: []definition.Node{slotsNode("n", 1000, map[string]int{"fpga": 1})},
+		Pending: []definition.PendingPod{
+			slotsPod(t, "first", 100, map[string]int{"fpga": 1}),
+			slotsPod(t, "second", 100, map[string]int{"fpga": 1}),
+		},
+	}
+
+	decisions, err := scheduleWith(s, slotAdapter{kind: "fpga"})
+	if err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+	if len(decisions) != 1 {
+		t.Fatalf("got %d decisions, want 1 (the node has one slot): %+v", len(decisions), decisions)
+	}
+	if got := bindOf(t, decisions[0]).Pod; got != podKey("first") {
+		t.Errorf("placed %v, want first", got)
+	}
+}
+
+// The next Pod of the round is offered the keys that remain: two Pods that each want one
+// of two slots get different ones.
+func TestSchedule_OffersTheNextPodOfARoundOnlyTheKeysThatRemain(t *testing.T) {
+	s := definition.ClusterState{
+		Nodes: []definition.Node{slotsNode("n", 1000, map[string]int{"fpga": 2})},
+		Pending: []definition.PendingPod{
+			slotsPod(t, "first", 100, map[string]int{"fpga": 1}),
+			slotsPod(t, "second", 100, map[string]int{"fpga": 1}),
+		},
+	}
+
+	decisions, err := scheduleWith(s, slotAdapter{kind: "fpga"})
+	if err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+	if len(decisions) != 2 {
+		t.Fatalf("got %d decisions, want 2: %+v", len(decisions), decisions)
+	}
+	a, b := bindOf(t, decisions[0]).Allocation, bindOf(t, decisions[1]).Allocation
+	if a == b {
+		t.Errorf("both Pods were given %v, want different slots", a)
+	}
+}
+
+// Every resource the node counts is a dimension of alignment, not only CPU and memory: of
+// two Pods asking for the same CPU, the one asking for most of the node's ephemeral
+// storage goes first though it was submitted second.
+func TestSchedule_WeighsEveryResourceTheNodeCountsInAlignment(t *testing.T) {
+	capacity := definition.NewResources(map[string]int64{"cpu": 1000, "ephemeral-storage": 1000})
+	node := definition.NewNode("n", capacity, 10, nil)
+	pod := func(name string, storage int64) definition.PendingPod {
+		return definition.PendingPod{Key: podKey(name), Request: definition.NewResources(map[string]int64{"cpu": 100, "ephemeral-storage": storage})}
+	}
+	s := definition.ClusterState{
+		Nodes:   []definition.Node{node},
+		Pending: []definition.PendingPod{pod("small-storage", 0), pod("large-storage", 900)},
+	}
+
+	decisions := schedule(t, s)
+	if len(decisions) != 2 {
+		t.Fatalf("got %d decisions, want 2: %+v", len(decisions), decisions)
+	}
+	if got := bindOf(t, decisions[0]).Pod; got != podKey("large-storage") {
+		t.Errorf("first round placed %v, want large-storage (its storage request raises its alignment)", got)
+	}
+}

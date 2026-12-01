@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
@@ -133,5 +134,19 @@ func TestDeviceEvents_CreateANodeWithManyOfBothKindsAndPodsAskingForOneOfEach(t 
 				t.Errorf("%s asked for by %s = %s, %v, want 1", a.Kind(), rs.Name, detail.JSON(), err)
 			}
 		}
+	}
+}
+
+// Allocation says what is wrong: a request that cannot be read is reported as that, and a
+// Pod that asks for devices but holds none is reported as that, without a stray error value.
+func TestDeviceAdapters_AllocationNamesTheRealProblemOfAPod(t *testing.T) {
+	_, err := gpuAdapter.Allocation(podOfDevices(map[string]string{gpuRequestKey: "many"}))
+	if err == nil || !strings.Contains(err.Error(), gpuRequestKey) || strings.Contains(err.Error(), gpuAllocationKey) {
+		t.Errorf("Allocation of an unreadable request = %v, want an error about %s only", err, gpuRequestKey)
+	}
+
+	_, err = gpuAdapter.Allocation(podOfDevices(map[string]string{gpuRequestKey: "1"}))
+	if err == nil || !strings.Contains(err.Error(), gpuAllocationKey) || strings.Contains(err.Error(), "nil") {
+		t.Errorf("Allocation of an unplaced Pod = %v, want an error about %s without nil", err, gpuAllocationKey)
 	}
 }

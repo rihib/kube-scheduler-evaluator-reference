@@ -151,10 +151,12 @@ func TestAllocation_FailsOnABoundPodThatAskedForAGPUButHoldsNone(t *testing.T) {
 
 func TestAllocation_FailsOnAPlacementThatDisagreesWithTheRequest(t *testing.T) {
 	cases := map[string]map[string]string{
-		"fewer GPUs than the count":      {MilliKey: "500", CountKey: "2", IndexKey: "0"},
-		"the same GPU twice":             {MilliKey: "500", CountKey: "2", IndexKey: "1-1"},
-		"a GPU number that is no number": {MilliKey: "500", IndexKey: "x"},
-		"a placement without a share":    {IndexKey: "0"},
+		"fewer GPUs than the count":       {MilliKey: "500", CountKey: "2", IndexKey: "0"},
+		"the same GPU twice":              {MilliKey: "500", CountKey: "2", IndexKey: "1-1"},
+		"a GPU number that is no number":  {MilliKey: "500", IndexKey: "x"},
+		"a placement without a share":     {IndexKey: "0"},
+		"a placed share of 0":             {MilliKey: "0", IndexKey: "0"},
+		"a placed share over a whole GPU": {MilliKey: "1001", IndexKey: "0"},
 	}
 	for name, annotations := range cases {
 		if _, err := (Adapter{}).Allocation(podWith(annotations)); err == nil {
