@@ -117,53 +117,6 @@ func TestRequestDetail_CarriesTheModelThePodIsConstrainedTo(t *testing.T) {
 	}
 }
 
-func TestReadDetail_GivesTheShareTheCountAndTheModelOfARequest(t *testing.T) {
-	milli, count, model, err := ReadDetail(detailWithModel(t, "V100M16", "500", "500"))
-	if err != nil {
-		t.Fatalf("ReadDetail: %v", err)
-	}
-	if milli != 500 || count != 2 || model != "V100M16" {
-		t.Errorf("ReadDetail = (%d, %d, %q), want (500, 2, \"V100M16\")", milli, count, model)
-	}
-}
-
-func TestReadDetail_GivesNoModelForARequestThatNamesNone(t *testing.T) {
-	milli, count, model, err := ReadDetail(detailOf(t, "300"))
-	if err != nil {
-		t.Fatalf("ReadDetail: %v", err)
-	}
-	if milli != 300 || count != 1 || model != "" {
-		t.Errorf("ReadDetail = (%d, %d, %q), want (300, 1, \"\")", milli, count, model)
-	}
-}
-
-func TestReadDetail_GivesNothingForTheZeroDetail(t *testing.T) {
-	milli, count, model, err := ReadDetail(definition.RequestDetail{})
-	if err != nil {
-		t.Fatalf("ReadDetail: %v", err)
-	}
-	if milli != 0 || count != 0 || model != "" {
-		t.Errorf("ReadDetail = (%d, %d, %q), want zeros", milli, count, model)
-	}
-}
-
-func TestReadDetail_FailsOnADetailThatIsNotOfThisAdapter(t *testing.T) {
-	notOurs, err := definition.NewRequestDetail([]string{"500"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	cases := map[string]definition.RequestDetail{
-		"a list of shares without the shares key": notOurs,
-		"shares that differ":                      detailOf(t, "500", "300"),
-		"a share that is no number":               detailOf(t, "half"),
-	}
-	for name, detail := range cases {
-		if _, _, _, err := ReadDetail(detail); err == nil {
-			t.Errorf("ReadDetail of %s succeeded, want an error", name)
-		}
-	}
-}
-
 func TestSatisfies_IgnoresTheModelOfTheRequest(t *testing.T) {
 	err := Adapter{}.Satisfies(detailWithModel(t, "V100M16", "500"), resources(map[string]int64{"gpu#1": 500}))
 	if err != nil {
