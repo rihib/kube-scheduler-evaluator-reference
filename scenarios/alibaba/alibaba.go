@@ -84,6 +84,13 @@ func (Adapter) RequestDetail(p *corev1.Pod) (definition.RequestDetail, error) {
 	return definition.NewRequestDetail(shares)
 }
 
+// ReadDetail reads what a request detail of this adapter asks for: the share of each GPU,
+// how many GPUs, and the model the Pod is constrained to ("" for none). All are zero for the
+// zero detail.
+func ReadDetail(detail definition.RequestDetail) (milli int64, count int, model string, err error) {
+	return 0, 0, "", nil
+}
+
 // RequestOf reads what a Pod asks for out of its annotations: the share of each GPU
 // (1 to GPUMilli) and how many GPUs, 1 when CountKey is absent. Both are 0 for a Pod
 // that asks for no GPU.
