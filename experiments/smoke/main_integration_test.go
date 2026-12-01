@@ -238,8 +238,9 @@ func TestRun_ConstraintPlacedOnTheMatchingNodeByTheSchedulerThatReadsIt(t *testi
 	}
 }
 
-// 制約を無視して zone=b に置くスケジューラは、その決定を適用せずに run が失敗し、
-// どの Pod がどの制約を破ったかを標準エラーに出す。制約を破る配置は記録に入らない。
+// 制約を無視して zone=b に置くスケジューラは、その決定を適用せずに run が失敗する
+// （どの Pod のどの制約を破ったかは evaluator のログに出る。Apply の文面は単体テストで確かめる）。
+// 制約を破る配置は記録に入らない。
 func TestRun_ConstraintViolatedByTheSchedulerThatIgnoresItFailsTheRun(t *testing.T) {
 	gitrepo.Init(t)
 	outDir := t.TempDir()
@@ -250,14 +251,16 @@ func TestRun_ConstraintViolatedByTheSchedulerThatIgnoresItFailsTheRun(t *testing
 	if code == 0 {
 		t.Fatalf("exit code = 0, want a failure (stderr: %s)", stderr.String())
 	}
-	if !strings.Contains(stderr.String(), "nodeSelector") || !strings.Contains(stderr.String(), "zone") {
-		t.Errorf("stderr = %q, want it to name the broken nodeSelector zone=a", stderr.String())
-	}
 	entries, _ := os.ReadDir(outDir)
 	for _, e := range entries {
-		data, _ := os.ReadFile(filepath.Join(outDir, e.Name()))
-		if strings.Contains(string(data), "smoke-node-b") {
-			t.Errorf("the record %s has the Pod on smoke-node-b: %s", e.Name(), data)
+		data, err := os.ReadFile(filepath.Join(outDir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, op := range []string{`"operation":"assign_node"`, `"operation":"start"`} {
+			if strings.Contains(string(data), op) {
+				t.Errorf("the record %s has %s although the decision was refused:\n%s", e.Name(), op, data)
+			}
 		}
 	}
 }
