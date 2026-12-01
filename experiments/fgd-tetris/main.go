@@ -16,6 +16,8 @@ import (
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/experiments/fgd-tetris/scenario"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/runner"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 )
 
@@ -98,6 +100,7 @@ func run(
 		Iterations:          *iterations,
 		OutDir:              *outDir,
 		Identity:            scenario.Identity(inputID, *seed, *targetRho, *nodeShrinkRatio),
+		Adapters:            []adapter.Adapter{alibaba.Adapter{}},
 		MetricsURL:          *metricsURL,
 		RecordWriterFactory: recordWriterFactory,
 		ReferenceCommit:     referenceCommitProvider,

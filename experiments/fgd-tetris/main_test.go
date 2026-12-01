@@ -708,3 +708,53 @@ func TestRun_FailsWhenPodsFileDoesNotStartWithTraceName(t *testing.T) {
 		t.Errorf("run count = %d, want 0", len(store.runs))
 	}
 }
+
+// FGD と Tetris のどちらの記録も、GPU のノードの容量に gpu#0・gpu#1 のような 1 個ごとの
+// キーが並び、GPU を求めるタスクの作成の行の request_detail に、そのタスクが求める GPU
+// の 1 個ずつの量が出る。GPU の書き方は reference のアダプターだけが知っていても、実験者
+// は記録から GPU の容量・割当・要求を読める。
+func TestRun_BothSchedulersRecordsTellEachGPUOfANodeAndTheGPUsAPodAsksFor(t *testing.T) {
+	nodesPath := writeTempCSV(t, "nodes.csv", "sn,cpu_milli,memory_mib,gpu,model\n"+
+		"openb-node-0000,32000,262144,2,V100M16\n")
+	podsPath := writeTempCSV(t, runTestPodsFile, "name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu_spec,qos,pod_phase,creation_time,deletion_time,scheduled_time\n"+
+		"openb-pod-gpu,1000,1024,2,500,,LS,Running,0,1000,0\n"+
+		"openb-pod-cpu,1000,1024,0,0,,LS,Running,30,1030,30\n")
+	store := &fakeRecordStore{}
+
+	var stderr bytes.Buffer
+	code := run([]string{
+		"--nodes=" + nodesPath,
+		"--pods=" + podsPath,
+		"--seed=1",
+		"--shrink=1.0",
+		"--rho=0.03",
+	}, &stderr, store.factory, func() (string, error) { return "fake-reference-commit", nil })
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+
+	for _, profile := range []string{fgdSchedulerProfile, tetrisSchedulerProfile} {
+		r := runForProfile(t, store.runs, profile)
+		wantCapacity := map[string]any{"gpu#0": "1000", "gpu#1": "1000"}
+		var gotCapacity map[string]any
+		var gotDetails []any
+		for _, tr := range r.transitions {
+			if tr["operation"] == "register_node" && tr["state"] == "resource_capacity" {
+				gotCapacity, _ = tr["after"].(map[string]any)
+			}
+			if imm, ok := tr["task_immutable"].(map[string]any); ok && tr["operation"] == "create_task" {
+				if detail, ok := imm["request_detail"].(map[string]any); ok {
+					gotDetails = append(gotDetails, detail["gpu"])
+				}
+			}
+		}
+		for key, want := range wantCapacity {
+			if gotCapacity[key] != want {
+				t.Errorf("%s: node capacity = %v, want %s: %v", profile, gotCapacity, key, want)
+			}
+		}
+		if len(gotDetails) != 1 || !reflect.DeepEqual(gotDetails[0], []any{"500", "500"}) {
+			t.Errorf("%s: request_detail of the tasks that ask for a GPU = %v, want one task asking [500 500]", profile, gotDetails)
+		}
+	}
+}
