@@ -1198,10 +1198,21 @@ def _prediction(**overrides) -> dict:
     [
         {"title": "t", "predictions": {"items": [_prediction(metric="wait_time")]}},
         {"title": "t", "metric_origins": {"fragmentation": "FGDの論文"}},
+        {"title": "t", "metric_origins": {"unplaceable_free:cpu": "共通"}},
+        {"title": "t", "predictions": {"items": [_prediction(metric="unplaceable_free")]}},
+        {"title": "t", "predictions": {"items": [_prediction(metric="unplaceable_free:")]}},
         {"title": "t", "predictions": {"intro": 3, "items": []}},
         {"title": "t", "predictions": {"note": ["a"], "items": []}},
     ],
-    ids=["unknown metric of a prediction", "unknown metric of an origin", "intro is not a string", "note is not a string"],
+    ids=[
+        "unknown metric of a prediction",
+        "unknown metric of an origin",
+        "an origin names one resource of unplaceable_free",
+        "a prediction names unplaceable_free without a resource",
+        "a prediction names unplaceable_free with an empty resource",
+        "intro is not a string",
+        "note is not a string",
+    ],
 )
 def test_run_fails_when_the_report_text_names_a_metric_that_does_not_exist_or_has_text_of_the_wrong_type(
     tmp_path: Path, report_text: dict, capsys: pytest.CaptureFixture[str]
@@ -1227,6 +1238,26 @@ def test_run_says_a_prediction_names_a_scheduler_that_has_no_record(tmp_path: Pa
 
     assert "Nope の記録が無い" in report
     assert "求まらなかった" not in report
+
+
+def test_run_says_a_prediction_names_a_resource_of_unplaceable_free_that_no_record_has(tmp_path: Path) -> None:
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps({"title": "t", "predictions": {"items": [_prediction(metric="unplaceable_free:fpga")]}}), encoding="utf-8")
+
+    report = _report_of(_run_texts(("FGD", 0, 5), ("Tetris", 0, 2)), "--report-text", str(path))
+
+    assert "- P1: c — n/a（fpga がどの記録にも無い）" in report
+    assert "求まらなかった" not in report
+
+
+def test_run_gives_the_difference_of_a_prediction_on_one_resource_of_unplaceable_free(tmp_path: Path) -> None:
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps({"title": "t", "predictions": {"items": [_prediction(metric="unplaceable_free:cpu")]}}), encoding="utf-8")
+
+    report = _report_of(_run_texts(("FGD", 0, 5), ("Tetris", 0, 2)), "--report-text", str(path))
+
+    # Both records leave 0 cpu unplaceable; the point is that the prediction reaches its row.
+    assert "- P1: c — 差 0.0000（差が無い）" in report
 
 
 def test_run_fails_when_the_report_text_does_not_exist(tmp_path: Path) -> None:
