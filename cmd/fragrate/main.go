@@ -1,3 +1,7 @@
+// Command fragrate reads one scheduler's transition record and writes the time series of
+// the fragmentation of its cluster, the free GPU share, and the GPU share requested by the
+// Pods still waiting. It takes nothing but the record: the nodes, their GPU models and
+// every task's request are all in it.
 package main
 
 import (
@@ -8,113 +12,45 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
-
-	"github.com/pfnet/kube-scheduler-evaluator-reference/experiments/fgd-tetris/scenario"
-	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 )
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stderr))
 }
 
-// run parses args in the same shape as experiments/fgd-tetris (the --nodes/--pods/--seed/
-// --rho/--shrink flags that build the same input version a run already
-// produced its --record from, units/U07.md "入力の版を渡す"), plus --record
-// and --output, and writes --record's fragmentation time series to --output
-// as CSV.
+// run parses args (--record and --output), replays the record, and writes its
+// fragmentation time series to --output as CSV. It returns the exit code.
 func run(args []string, stderr io.Writer) int {
-	fs := parseFragrateFlags(args, stderr)
-	if fs == nil {
+	fs := flag.NewFlagSet("fragrate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	recordPath := fs.String("record", "", "path to one scheduler's transition record (JSONL)")
+	outputPath := fs.String("output", "", "path to write the fragmentation time series to, as CSV")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *recordPath == "" || *outputPath == "" {
+		fmt.Fprintf(stderr, "fragrate: --record and --output are required\n")
 		return 2
 	}
 
-	nodesCSV, err := os.ReadFile(fs.nodesPath)
+	recordText, err := os.ReadFile(*recordPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "fragrate: %v\n", err)
 		return 1
 	}
-	podsCSV, err := os.ReadFile(fs.podsPath)
+	rows, err := buildFragmentationSeries(string(recordText))
 	if err != nil {
-		fmt.Fprintf(stderr, "fragrate: %v\n", err)
+		fmt.Fprintf(stderr, "fragrate: %s: %v\n", *recordPath, err)
 		return 1
 	}
-	recordText, err := os.ReadFile(fs.recordPath)
-	if err != nil {
-		fmt.Fprintf(stderr, "fragrate: %v\n", err)
-		return 1
-	}
-
-	events, _, err := scenario.Build(strings.NewReader(string(nodesCSV)), strings.NewReader(string(podsCSV)), fs.seed, fs.rho, fs.shrink)
-	if err != nil {
-		fmt.Fprintf(stderr, "fragrate: %v\n", err)
-		return 1
-	}
-	requests, err := fgd.RequestsFromEvents(events)
-	if err != nil {
-		fmt.Fprintf(stderr, "fragrate: %v\n", err)
-		return 1
-	}
-
-	expectedNodes, err := expectedNodesFromEvents(events)
-	if err != nil {
-		fmt.Fprintf(stderr, "fragrate: %v\n", err)
-		return 1
-	}
-
-	expected := expectedInput{
-		Identity: scenario.Identity(scenario.InputID(fs.podsPath), fs.seed, fs.rho, fs.shrink),
-		Nodes:    expectedNodes,
-	}
-
-	rows, err := buildFragmentationSeries(string(recordText), requests, expected)
-	if err != nil {
-		fmt.Fprintf(stderr, "fragrate: %v\n", err)
-		return 1
-	}
-
-	if err := writeSeriesCSV(fs.outputPath, rows); err != nil {
+	if err := writeSeriesCSV(*outputPath, rows); err != nil {
 		fmt.Fprintf(stderr, "fragrate: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-type fragrateFlags struct {
-	nodesPath, podsPath, recordPath, outputPath string
-	seed                                        int64
-	rho, shrink                                 float64
-}
-
-// parseFragrateFlags parses args and validates them, returning the parsed
-// *fragrateFlags or nil on any failure (round1 review, maintainability nits:
-// renamed from flagSetWithArgs, which read as if it returned a *flag.FlagSet).
-func parseFragrateFlags(args []string, stderr io.Writer) *fragrateFlags {
-	fs := flag.NewFlagSet("fragrate", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	nodesPath := fs.String("nodes", ".cache/clusterdata/openb_node_list_all_node.csv", "openb node list CSV (the same one --record's run used)")
-	podsPath := fs.String("pods", ".cache/clusterdata/openb_pod_list_default.csv", "openb pod list CSV (the same one --record's run used)")
-	seed := fs.Int64("seed", 1, "the seed --record's run used")
-	rho := fs.Float64("rho", 1.0, "the target rho --record's run used")
-	shrink := fs.Float64("shrink", 0.05, "the node shrink ratio --record's run used")
-	recordPath := fs.String("record", "", "path to one scheduler's transition record (JSONL)")
-	outputPath := fs.String("output", "", "path to write the fragmentation time series to, as CSV")
-	if err := fs.Parse(args); err != nil {
-		return nil
-	}
-	if *recordPath == "" || *outputPath == "" {
-		fmt.Fprintf(stderr, "fragrate: --record and --output are required\n")
-		return nil
-	}
-	return &fragrateFlags{
-		nodesPath: *nodesPath, podsPath: *podsPath, recordPath: *recordPath, outputPath: *outputPath,
-		seed: *seed, rho: *rho, shrink: *shrink,
-	}
-}
-
-// writeSeriesCSV writes rows as CSV to path, creating its parent directories
-// if needed (units/U07.md: the command's own output directory may not exist
-// yet).
+// writeSeriesCSV writes rows as CSV to path, creating its parent directories if needed.
 func writeSeriesCSV(path string, rows []seriesRow) error {
 	if dir := filepath.Dir(path); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
