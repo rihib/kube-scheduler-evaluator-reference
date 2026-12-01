@@ -242,3 +242,27 @@ func TestSettledNodeState_LeavesAnotherNodesAllocationsAlone(t *testing.T) {
 		t.Errorf("node-1's GPUFreeMilli = %v, want [1000 600]: settling node-0 says nothing about node-1", free)
 	}
 }
+
+// ノードに GPU の型のラベルがあれば NodeState.GPUType になり、無ければ空になる。
+// 型の付いた Pod が、型の付いたノードでは配置できないと見なされないために要る。
+func TestNodeState_ReadsGPUTypeFromTheNodesLabel(t *testing.T) {
+	typed := gpuNodeInfo("node-0", 2)
+	typed.Node().Labels = map[string]string{ModelAnnotationKey: "V100M32"}
+	untyped := gpuNodeInfo("node-1", 2)
+
+	typedState, err := newPendingGPUAllocations().nodeState(typed)
+	if err != nil {
+		t.Fatalf("nodeState error = %v, want nil", err)
+	}
+	untypedState, err := newPendingGPUAllocations().nodeState(untyped)
+	if err != nil {
+		t.Fatalf("nodeState error = %v, want nil", err)
+	}
+
+	if typedState.GPUType != "V100M32" {
+		t.Errorf("GPUType = %q, want %q", typedState.GPUType, "V100M32")
+	}
+	if untypedState.GPUType != "" {
+		t.Errorf("GPUType = %q, want empty when the node names no model", untypedState.GPUType)
+	}
+}
