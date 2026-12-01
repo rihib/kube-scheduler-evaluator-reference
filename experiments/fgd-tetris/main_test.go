@@ -54,8 +54,7 @@ func TestRun_ScenarioIDDiffersByRhoAndHasNoDot(t *testing.T) {
 	}
 }
 
-// このコマンドが作る入力の版は、GPU のあるノードだけのクラスタ
-// （units/U02.md の「GPU のあるノードの一覧（1213台）」）なので、テストの
+// このコマンドが作る入力の版は、GPU のあるノードだけのクラスタなので、テストの
 // ノードも GPU を持つ行にする。
 const runTestNodesCSV = "sn,cpu_milli,memory_mib,gpu,model\n" +
 	"openb-node-0000,32000,262144,8,V100M16\n"
@@ -79,7 +78,7 @@ func writeTempCSV(t *testing.T, name, content string) string {
 }
 
 // fakeRecordStore stands in for where runs' records are written
-// (experiment1-pilot's units/U03.md: "記録の書き出し先と reference のコミットに Fake を渡す")。
+// （記録の書き出し先と reference の commit には Fake を渡す）。
 // It keeps each run's header (its first WriteLine call) as parsed JSON and
 // counts the transitions written after it.
 type fakeRecordStore struct {
@@ -254,7 +253,7 @@ func TestRun_HeaderTellsInputSettingsAndEnvironmentAndOnlyTheSchedulerDiffers(t 
 	}
 }
 
-// GPU を要求する Pod を含む入力を FGD で流すと（units/U05.md）、すべての Pod が
+// GPU を要求する Pod を含む入力を FGD で流すと、すべての Pod が
 // 完了し（instance_status が "completed" になる遷移が、Pod の数だけ記録される）、
 // FGD の plugin（scenarios/fgd の GPUShare/FGDScore）がその Pod に GPU の番号を割り
 // 当てる（allocated_resource の state_key が "gpu#" で始まる遷移が記録される）。
@@ -306,9 +305,9 @@ func TestRun_FGDPlacesGPUPodAndCompletesIt(t *testing.T) {
 	}
 }
 
-// runForProfile returns the one run in runs whose header names profile (units/U06.md:
-// every run now also has a counterpart from the other scheduler, so a scheduler-
-// specific assertion must not assume store.runs[0] is the one it wants).
+// runForProfile returns the one run in runs whose header names profile: every run has
+// a counterpart from the other scheduler, so a scheduler-specific assertion must not
+// assume store.runs[0] is the one it wants.
 func runForProfile(t *testing.T, runs []*fakeRun, profile string) *fakeRun {
 	t.Helper()
 	for _, r := range runs {
@@ -321,11 +320,10 @@ func runForProfile(t *testing.T, runs []*fakeRun, profile string) *fakeRun {
 	return nil
 }
 
-// Tetris のこの本番での実行は、置けるかの規則は共有しつつも乱数を使わない（testing.md
-// 「Tetris は決定的なので、配置先のノード名と GPU の番号まで確かめてよい」）ので、
+// Tetris は乱数を使わず決定的なので、配置先のノード名と GPU の番号まで確かめてよい。
 // FGD の同じ入力（TestRun_FGDPlacesGPUPodAndCompletesIt と同じCSV）を Tetris で流す
 // と、GPU を要求する Pod が唯一のノード (openb-node-0000) の gpu#0 に（同点の2枚の
-// うち番号の小さい方、units/U06.md「何枚目に置くか」）milli=300 で割り当てられ、完了
+// うち番号の小さい方）milli=300 で割り当てられ、完了
 // する。
 func TestRun_TetrisPlacesGPUPodDeterministicallyAndCompletesIt(t *testing.T) {
 	nodesPath := writeTempCSV(t, "nodes.csv", "sn,cpu_milli,memory_mib,gpu,model\n"+
@@ -379,9 +377,8 @@ func TestRun_TetrisPlacesGPUPodDeterministicallyAndCompletesIt(t *testing.T) {
 }
 
 // gpuIndexesUsed collects, from a run's transitions, the set of "gpu#N" keys that
-// appear in any allocated_resource transition's after map (round1 レビューの
-// correctness Must・test Must: GPU の二重割り当てが無いこと、GPU 共有の経路が
-// 通ることを確かめるのに使う).
+// appear in any allocated_resource transition's after map (it is used to check that no
+// GPU is allocated twice and that the GPU-sharing path is taken).
 func gpuIndexesUsed(transitions []map[string]any) map[string]int {
 	counts := map[string]int{}
 	for _, tr := range transitions {
@@ -402,9 +399,8 @@ func gpuIndexesUsed(transitions []map[string]any) map[string]int {
 }
 
 // 1枚に満たない要求を持つ2つのPodが同じ創建時刻（投入の間隔0）で同時に届くと
-// （round1 レビューの correctness Must: kube-scheduler は assume の直後に
-// binding を別の goroutine へ投げ、2つ目の Pod の Filter/Reserve が1つ目の Bind
-// より先に走りうる）、1つ目の Pod の GPU の割り当てがまだ annotation に見えない
+// （kube-scheduler は assume の直後に binding を別の goroutine へ投げ、2つ目の
+// Pod の Filter/Reserve が1つ目の Bind より先に走りうる）、1つ目の Pod の GPU の割り当てがまだ annotation に見えない
 // まま2つ目の Pod を置くことになる。ノードに GPU が2枚あり、どちらの Pod も
 // milli=600（2つ合わせると1000を超える）を要求するので、2つの Pod が同じ GPU に
 // 二重に割り当てられていないか（どちらも "gpu#0" になっていないか）で、二重割り
@@ -490,9 +486,8 @@ func peakGPUMilli(t *testing.T, transitions []map[string]any) map[string]int64 {
 }
 
 // 同時に届く、1枚に満たない要求の Pod は、同じ物理 GPU に相乗りする（FGD の
-// "GPU share" そのものの振る舞い。round2 レビューの test Must: 2つ目の Pod が
-// 1つ目の確定済みの annotation を読み戻して残りの空きを求める経路が、どのテスト
-// でも通っていなかった）。
+// "GPU share" そのものの振る舞い。2つ目の Pod が1つ目の確定済みの annotation を
+// 読み戻して残りの空きを求める経路を通す）。
 //
 // GPU が1枚だけのノードに、milli=400 の Pod を3つ同時に投げる。2つまでなら
 // 1枚（1000 milli）に収まり、3つは収まらないので、1枚が同時に抱えた milli の
@@ -541,8 +536,7 @@ func TestRun_FGDSharesOneGPUBetweenTwoFractionalPods(t *testing.T) {
 
 // 2枚以上を要求するPod（num_gpu=2, gpu_milli=1000）が、配線（Filter/Reserve/Bind
 // の annotation の書き込みと読み戻し）を通してもGPU 1枚ごとに正しく記録される
-// ことを確かめる（round1 レビューの test Must: whole-GPU の経路が統合テストで
-// 一度も通っていなかった）。
+// ことを確かめる。
 func TestRun_FGDPlacesWholeGPURequestOnTwoCards(t *testing.T) {
 	nodesPath := writeTempCSV(t, "nodes.csv", "sn,cpu_milli,memory_mib,gpu,model\n"+
 		"openb-node-0000,32000,262144,2,V100M16\n")
@@ -581,8 +575,7 @@ func TestRun_FGDPlacesWholeGPURequestOnTwoCards(t *testing.T) {
 }
 
 // openb のノードの一覧は GPU の無いノードも含むが、このコマンドが作る入力の
-// 版は GPU のあるノードだけのクラスタである（spec.md の決まり8、units/U02.md の
-// 「GPU のあるノードの一覧（1213台）」）。GPU の無い大きなノードと GPU のある
+// 版は GPU のあるノードだけのクラスタである。GPU の無い大きなノードと GPU のある
 // 小さなノードが混ざった一覧を渡し、小さなノードには載らない Pod を入れると、
 // GPU の無いノードが落ちていれば「どのノードの容量も超える」として作る時点で
 // エラーになり、落ちていなければそのまま実行できてしまう。

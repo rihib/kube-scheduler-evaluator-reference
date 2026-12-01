@@ -99,8 +99,8 @@ func TestScoreAndGPUIndexes_WholeGPURequest_ErrorsWhenNotEnoughIdleGPUs(t *testi
 
 // MilliGPU がちょうど 1000（1枚に満たない要求とフルGPUの要求の境界）のときは、
 // 1枚以上の要求と同じ扱いになり、空いている（満タンの）GPU を番号の小さい順に
-// 取る。decisions.md の「1 枚以上の要求」は「GPUCount>1、または MilliGPU==1000」
-// なので、GPUCount==1 であっても 1000 ちょうどは「1 枚に満たない要求」側
+// 取る。1 枚以上の要求は「GPUCount>1、または MilliGPU==1000」なので、GPUCount==1
+// であっても 1000 ちょうどは「1 枚に満たない要求」側
 // （`req.MilliGPU < gpuCapacityMilli`）に落ちてはならない。
 func TestScoreAndGPUIndexes_WholeGPURequest_MilliGPUExactly1000WithGPUCountOne(t *testing.T) {
 	node := NodeState{MilliCPUFree: 100000, GPUFreeMilli: []int64{500, 1000, 1000}}

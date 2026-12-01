@@ -72,8 +72,7 @@ func TestBuildDistribution_KeepsClassesUpToCumulative95Percent(t *testing.T) {
 	}
 }
 
-// 重みは出現した Pod の件数だけで決まり、GPU の枚数で重みをつけない
-// （decisions.md「GPU の枚数で重みをつけない」）。1 枚要求のクラスと 4 枚要求の
+// 重みは出現した Pod の件数だけで決まり、GPU の枚数で重みをつけない。1 枚要求のクラスと 4 枚要求の
 // クラスが同数（10件ずつ）出現したら、重みは等しくなる。
 func TestBuildDistribution_DoesNotWeightByGPUCount(t *testing.T) {
 	oneGPU := Request{MilliCPU: 1000, MilliGPU: 1000, GPUCount: 1}
@@ -94,8 +93,7 @@ func TestBuildDistribution_DoesNotWeightByGPUCount(t *testing.T) {
 	}
 }
 
-// CPU だけの Pod（GPUCount が 0）も、ほかのクラスと同じようにクラスの一つになる
-// （decisions.md「CPU だけの Pod も含める」）。
+// CPU だけの Pod（GPUCount が 0）も、ほかのクラスと同じようにクラスの一つになる。
 func TestBuildDistribution_IncludesCPUOnlyPods(t *testing.T) {
 	cpuOnly := Request{MilliCPU: 500}
 	dist := BuildDistribution(repeatRequest(cpuOnly, 3))

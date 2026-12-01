@@ -121,7 +121,7 @@ func gpuFree(t *testing.T, node NodeState) []int64 {
 // kube-scheduler が assume しただけの Pod（まだ Bind が走っておらず、GPU の番号が
 // 自分の annotation に見えない）の GPU の割り当ては、Reserve が記録した pending の
 // 表から空きに引かれる。これが引かれないと、次の Pod が同じ空きを二重に割り当て
-// られる（round1 レビューの correctness Must）。
+// られる。
 func TestNodeState_CountsAPendingAllocationAgainstTheNodesFreeGPU(t *testing.T) {
 	pod := gpuPod("assumed", "uid-assumed", nil)
 	pending := newPendingGPUAllocations()
@@ -137,8 +137,7 @@ func TestNodeState_CountsAPendingAllocationAgainstTheNodesFreeGPU(t *testing.T) 
 }
 
 // 同じ GPU 1 枚に複数の Pod が乗ったら（FGD の "GPU share"）、その GPU の空きは
-// 乗っている分の合計だけ減る（round3 レビューの test Must: 合算が単体で一度も
-// 確かめられていなかった）。
+// 乗っている分の合計だけ減る。
 func TestNodeState_SumsTheAllocationsOfTwoPodsSharingOneGPU(t *testing.T) {
 	small := gpuPod("small", "uid-small", map[string]string{
 		alibaba.IndexKey: "0",
@@ -183,7 +182,7 @@ func TestNodeState_SumsABoundAndAnAssumedPodSharingOneGPU(t *testing.T) {
 // その割り当ては、掃除をする側（Score・Reserve が使う settledNodeState）から何度
 // 見ても引かれたままである。annotation に見える前に落とすと、その Pod の GPU の
 // 割り当てが annotation にも表にも無い状態になり、次の Pod が同じ GPU を二重に
-// 割り当てられる（round2 レビューの correctness Must の窓そのもの）。
+// 割り当てられる。
 func TestSettledNodeState_KeepsCountingAnAllocationThatIsNotYetOnThePodsAnnotation(t *testing.T) {
 	pod := gpuPod("assumed", "uid-assumed", nil)
 	pending := newPendingGPUAllocations()
@@ -202,9 +201,8 @@ func TestSettledNodeState_KeepsCountingAnAllocationThatIsNotYetOnThePodsAnnotati
 }
 
 // Bind が書いた GPU の番号が Pod の annotation に見えたら、空きはその annotation
-// から引かれ、代役だった pending の項目は二重には引かれない（round2 レビューの
-// test Must: GPU 共有の読み戻しの経路）。表に古い番号（別の GPU）が残っていても、
-// annotation が正である。
+// から引かれ、代役だった pending の項目は二重には引かれない。表に古い番号（別の
+// GPU）が残っていても、annotation が正である。
 func TestSettledNodeState_CountsABoundPodsAllocationOnceOffItsAnnotation(t *testing.T) {
 	pod := gpuPod("bound", "uid-bound", map[string]string{
 		alibaba.IndexKey: "1",
