@@ -64,12 +64,11 @@ class RunHeader:
     evaluation_id: str
     scenario_id: str
     iteration: int
-    trace_name: str
-    trace_version: str
-    reference_commit: str
-    input_seed: str
-    rho: float
-    evaluator_commit: str
+    input_id: str
+    seed: str
+    params: dict[str, str]
+    evaluator_version: str
+    caller_commit: str
     hardware: str
     scheduler_profile: str
 
@@ -600,12 +599,11 @@ def parse_record(text: str) -> RunRecord:
         evaluation_id=h["evaluation_id"],
         scenario_id=h["scenario_id"],
         iteration=h["iteration"],
-        trace_name=h["input"]["trace_name"],
-        trace_version=h["input"]["trace_version"],
-        reference_commit=h["input"]["reference_commit"],
-        input_seed=h["input"]["input_seed"],
-        rho=h["input"]["rho"],
-        evaluator_commit=h["execution"]["evaluator_commit"],
+        input_id=h["input"]["id"],
+        seed=h["input"]["seed"],
+        params=h["input"]["params"],
+        evaluator_version=h["execution"]["evaluator_version"],
+        caller_commit=h["execution"]["caller_commit"],
         hardware=h["execution"]["hardware"],
         scheduler_profile=h["scheduler"]["profile"],
     )
