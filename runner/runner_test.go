@@ -106,7 +106,10 @@ func oneNodeOnePodScenario() Scenario {
 
 	labels := map[string]string{"app": "job"}
 	job := &appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{Name: "job-0", Namespace: "default"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "job-0", Namespace: "default",
+			Annotations: map[string]string{definition.DeadlineDurationAnnotationKey(consts.UserID): (2 * time.Hour).String()},
+		},
 		Spec: appsv1.ReplicaSetSpec{
 			Replicas: ptr.To[int32](1),
 			Selector: &metav1.LabelSelector{MatchLabels: labels},
@@ -150,7 +153,12 @@ func baseParams(store *fakeRecordStore, stderr *bytes.Buffer, schedulers ...stri
 		Identity:            definition.RunIdentity{TraceName: "trace", TraceVersion: "v1", InputSeed: "7", Rho: 0.5},
 		RecordWriterFactory: store.factory,
 		ReferenceCommit:     func() (string, error) { return "fake-commit", nil },
-		Stderr:              stderr,
+		// A test binary of this package carries no module information, so the
+		// evaluator cannot find its own commit there.
+		EvaluatorOptions: []evaluator.ConfigOption{
+			evaluator.WithCommitProvider(func() (string, error) { return "fake-evaluator-commit", nil }),
+		},
+		Stderr: stderr,
 	}
 }
 
@@ -230,10 +238,10 @@ func TestRun_ScenarioIDJoinsScenarioNameAndSchedulerName(t *testing.T) {
 	if len(store.runs) != 2 {
 		t.Fatalf("run count = %d, want 2", len(store.runs))
 	}
-	if got, want := store.runs[0].scenarioID, "test-input-tetris"; got != want {
+	if got, want := store.runs[0].scenarioID, "scenario-test-input-tetris"; got != want {
 		t.Errorf("first scenarioID = %q, want %q", got, want)
 	}
-	if got, want := store.runs[1].scenarioID, "test-input-fgd"; got != want {
+	if got, want := store.runs[1].scenarioID, "scenario-test-input-fgd"; got != want {
 		t.Errorf("second scenarioID = %q, want %q", got, want)
 	}
 }
