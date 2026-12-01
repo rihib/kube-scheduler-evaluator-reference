@@ -226,7 +226,7 @@ func TestRun_ConstraintPlacedOnTheMatchingNodeByTheSchedulerThatReadsIt(t *testi
 
 	var assigned []map[string]any
 	for _, l := range lines {
-		if l["operation"] == "assign_node" && l["state"] == "node_id" {
+		if l["operation"] == "assign_node" && l["state"] == "assigned_node" {
 			assigned = append(assigned, l)
 		}
 	}
