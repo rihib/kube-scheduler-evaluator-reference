@@ -257,7 +257,7 @@ func TestRun_HeaderTellsInputSettingsAndEnvironmentAndOnlyTheSchedulerDiffers(t 
 // GPU を要求する Pod を含む入力を FGD で流すと（units/U05.md）、すべての Pod が
 // 完了し（instance_status が "completed" になる遷移が、Pod の数だけ記録される）、
 // FGD の plugin（scenarios/fgd の GPUShare/FGDScore）がその Pod に GPU の番号を割り
-// 当てる（allocated_resource の state_key が "gpu-" で始まる遷移が記録される）。
+// 当てる（allocated_resource の state_key が "gpu#" で始まる遷移が記録される）。
 func TestRun_FGDPlacesGPUPodAndCompletesIt(t *testing.T) {
 	nodesPath := writeTempCSV(t, "nodes.csv", "sn,cpu_milli,memory_mib,gpu,model\n"+
 		"openb-node-0000,32000,262144,2,V100M16\n")
@@ -291,7 +291,7 @@ func TestRun_FGDPlacesGPUPodAndCompletesIt(t *testing.T) {
 		if tr["state"] == "allocated_resource" {
 			if after, ok := tr["after"].(map[string]any); ok {
 				for key := range after {
-					if strings.HasPrefix(key, "gpu-") {
+					if strings.HasPrefix(key, "gpu#") {
 						gpuAllocated = true
 					}
 				}
@@ -324,7 +324,7 @@ func runForProfile(t *testing.T, runs []*fakeRun, profile string) *fakeRun {
 // Tetris のこの本番での実行は、置けるかの規則は共有しつつも乱数を使わない（testing.md
 // 「Tetris は決定的なので、配置先のノード名と GPU の番号まで確かめてよい」）ので、
 // FGD の同じ入力（TestRun_FGDPlacesGPUPodAndCompletesIt と同じCSV）を Tetris で流す
-// と、GPU を要求する Pod が唯一のノード (openb-node-0000) の gpu-0 に（同点の2枚の
+// と、GPU を要求する Pod が唯一のノード (openb-node-0000) の gpu#0 に（同点の2枚の
 // うち番号の小さい方、units/U06.md「何枚目に置くか」）milli=300 で割り当てられ、完了
 // する。
 func TestRun_TetrisPlacesGPUPodDeterministicallyAndCompletesIt(t *testing.T) {
@@ -360,7 +360,7 @@ func TestRun_TetrisPlacesGPUPodDeterministicallyAndCompletesIt(t *testing.T) {
 		}
 		if tr["state"] == "allocated_resource" {
 			if after, ok := tr["after"].(map[string]any); ok {
-				if milli, ok := after["gpu-0"].(string); ok {
+				if milli, ok := after["gpu#0"].(string); ok {
 					gotNode, _ = tr["component_id"].(string)
 					gotMilli = milli
 				}
@@ -371,14 +371,14 @@ func TestRun_TetrisPlacesGPUPodDeterministicallyAndCompletesIt(t *testing.T) {
 		t.Errorf("no transition recorded the GPU pod completing: %+v", tetris.transitions)
 	}
 	if gotNode != "openb-node-0000" {
-		t.Errorf("gpu-0 was allocated on node %q, want openb-node-0000 (the input's only node)", gotNode)
+		t.Errorf("gpu#0 was allocated on node %q, want openb-node-0000 (the input's only node)", gotNode)
 	}
 	if gotMilli != "300" {
-		t.Errorf("gpu-0 allocated_resource = %q, want \"300\"", gotMilli)
+		t.Errorf("gpu#0 allocated_resource = %q, want \"300\"", gotMilli)
 	}
 }
 
-// gpuIndexesUsed collects, from a run's transitions, the set of "gpu-N" keys that
+// gpuIndexesUsed collects, from a run's transitions, the set of "gpu#N" keys that
 // appear in any allocated_resource transition's after map (round1 レビューの
 // correctness Must・test Must: GPU の二重割り当てが無いこと、GPU 共有の経路が
 // 通ることを確かめるのに使う).
@@ -393,7 +393,7 @@ func gpuIndexesUsed(transitions []map[string]any) map[string]int {
 			continue
 		}
 		for key := range after {
-			if strings.HasPrefix(key, "gpu-") {
+			if strings.HasPrefix(key, "gpu#") {
 				counts[key]++
 			}
 		}
@@ -407,7 +407,7 @@ func gpuIndexesUsed(transitions []map[string]any) map[string]int {
 // より先に走りうる）、1つ目の Pod の GPU の割り当てがまだ annotation に見えない
 // まま2つ目の Pod を置くことになる。ノードに GPU が2枚あり、どちらの Pod も
 // milli=600（2つ合わせると1000を超える）を要求するので、2つの Pod が同じ GPU に
-// 二重に割り当てられていないか（どちらも "gpu-0" になっていないか）で、二重割り
+// 二重に割り当てられていないか（どちらも "gpu#0" になっていないか）で、二重割り
 // 当てが起きていないことを確かめられる。
 func TestRun_FGDDoesNotDoubleAllocateGPUWhenPodsArriveTogether(t *testing.T) {
 	nodesPath := writeTempCSV(t, "nodes.csv", "sn,cpu_milli,memory_mib,gpu,model\n"+
@@ -448,7 +448,7 @@ func TestRun_FGDDoesNotDoubleAllocateGPUWhenPodsArriveTogether(t *testing.T) {
 
 // peakGPUMilli replays a run's allocated_resource transitions in the order they were
 // recorded (assign_node adds what a Pod took, release gives it back) and reports, for
-// each "gpu-N" key, the largest share held on it at any one moment. 1枚の容量
+// each "gpu#N" key, the largest share held on it at any one moment. 1枚の容量
 // （1000 milli）を超える値は、同じ GPU を二重に割り当てた証拠になり、1つの Pod の
 // 要求を超える値は、その GPU を複数の Pod が同時に使った（相乗りした）証拠になる。
 func peakGPUMilli(t *testing.T, transitions []map[string]any) map[string]int64 {
@@ -469,7 +469,7 @@ func peakGPUMilli(t *testing.T, transitions []map[string]any) map[string]int64 {
 			continue
 		}
 		for key, value := range resources {
-			if !strings.HasPrefix(key, "gpu-") {
+			if !strings.HasPrefix(key, "gpu#") {
 				continue
 			}
 			raw, ok := value.(string)
@@ -529,8 +529,8 @@ func TestRun_FGDSharesOneGPUBetweenTwoFractionalPods(t *testing.T) {
 	fgd := runForProfile(t, store.runs, fgdSchedulerProfile)
 
 	peak := peakGPUMilli(t, fgd.transitions)
-	if got := peak["gpu-0"]; got != 800 {
-		t.Errorf("peak milli held on gpu-0 = %d, want 800 (two of the three milli=400 pods sharing the node's one GPU)", got)
+	if got := peak["gpu#0"]; got != 800 {
+		t.Errorf("peak milli held on gpu#0 = %d, want 800 (two of the three milli=400 pods sharing the node's one GPU)", got)
 	}
 	for key, got := range peak {
 		if got > 1000 {
@@ -572,11 +572,11 @@ func TestRun_FGDPlacesWholeGPURequestOnTwoCards(t *testing.T) {
 	if len(gpuKeys) != 2 {
 		t.Fatalf("GPU keys used = %v, want exactly 2 distinct keys (one pod asking for 2 whole GPUs)", gpuKeys)
 	}
-	if _, ok := gpuKeys["gpu-0"]; !ok {
-		t.Errorf("GPU keys used = %v, want gpu-0 among them (idle GPUs are taken in ascending order)", gpuKeys)
+	if _, ok := gpuKeys["gpu#0"]; !ok {
+		t.Errorf("GPU keys used = %v, want gpu#0 among them (idle GPUs are taken in ascending order)", gpuKeys)
 	}
-	if _, ok := gpuKeys["gpu-1"]; !ok {
-		t.Errorf("GPU keys used = %v, want gpu-1 among them (idle GPUs are taken in ascending order)", gpuKeys)
+	if _, ok := gpuKeys["gpu#1"]; !ok {
+		t.Errorf("GPU keys used = %v, want gpu#1 among them (idle GPUs are taken in ascending order)", gpuKeys)
 	}
 }
 
