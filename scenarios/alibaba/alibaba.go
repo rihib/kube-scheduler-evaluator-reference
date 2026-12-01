@@ -4,6 +4,12 @@
 package alibaba
 
 import (
+	"fmt"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 	corev1 "k8s.io/api/core/v1"
@@ -32,22 +38,261 @@ type Adapter struct{}
 
 var _ adapter.Adapter = Adapter{}
 
-func (Adapter) Kind() string { return "" }
+func (Adapter) Kind() string { return Kind }
 
 func (Adapter) OwnedResources() []string { return nil }
 
-func (Adapter) NodeKeys(*corev1.Node) (definition.Resources, error) { return definition.Resources{}, nil }
-
-func (Adapter) RequestDetail(*corev1.Pod) (definition.RequestDetail, error) {
-	return definition.RequestDetail{}, nil
+// NodeKeys lists one key for each of the GPUs the node's CountKey annotation names, each
+// with the capacity of a whole GPU.
+func (Adapter) NodeKeys(n *corev1.Node) (definition.Resources, error) {
+	count, err := NodeGPUCount(n)
+	if err != nil {
+		return definition.Resources{}, err
+	}
+	capacity := make(map[string]int64, count)
+	for i := range count {
+		capacity[adapter.Key(Kind, i)] = GPUMilli
+	}
+	return definition.NewResources(capacity), nil
 }
 
-func (Adapter) Allocation(*corev1.Pod) (definition.Resources, error) { return definition.Resources{}, nil }
+// NodeGPUCount is the number of GPUs the node's CountKey annotation names, 0 for a node
+// without the annotation.
+func NodeGPUCount(n *corev1.Node) (int, error) {
+	raw, ok := n.Annotations[CountKey]
+	if !ok {
+		return 0, nil
+	}
+	count, err := strconv.Atoi(raw)
+	if err != nil || count < 0 {
+		return 0, fmt.Errorf("alibaba: node %s: invalid %s annotation %q", n.Name, CountKey, raw)
+	}
+	return count, nil
+}
 
-func (Adapter) Satisfies(definition.RequestDetail, definition.Resources) error { return nil }
+func (Adapter) RequestDetail(p *corev1.Pod) (definition.RequestDetail, error) {
+	milli, count, err := RequestOf(p.Annotations)
+	if err != nil {
+		return definition.RequestDetail{}, fmt.Errorf("alibaba: pod %s/%s: %w", p.Namespace, p.Name, err)
+	}
+	if count == 0 {
+		return definition.RequestDetail{}, nil
+	}
+	shares := make([]string, count)
+	for i := range shares {
+		shares[i] = strconv.FormatInt(milli, 10)
+	}
+	return definition.NewRequestDetail(shares)
+}
 
-func (Adapter) WriteAllocation(*corev1.Binding, definition.Resources) error { return nil }
+// RequestOf reads what a Pod asks for out of its annotations: the share of each GPU
+// (1 to GPUMilli) and how many GPUs, 1 when CountKey is absent. Both are 0 for a Pod
+// that asks for no GPU.
+func RequestOf(annotations map[string]string) (milli int64, count int, err error) {
+	milliRaw, hasMilli := annotations[MilliKey]
+	countRaw, hasCount := annotations[CountKey]
+	if !hasMilli {
+		if hasCount {
+			return 0, 0, fmt.Errorf("%s is set but %s is missing", CountKey, MilliKey)
+		}
+		return 0, 0, nil
+	}
+	milli, err = strconv.ParseInt(milliRaw, 10, 64)
+	if err != nil {
+		return 0, 0, fmt.Errorf("invalid %s annotation %q: %w", MilliKey, milliRaw, err)
+	}
+	if milli < 1 || milli > GPUMilli {
+		return 0, 0, fmt.Errorf("%s %q must be between 1 and %d", MilliKey, milliRaw, GPUMilli)
+	}
+	count = 1
+	if hasCount {
+		count, err = strconv.Atoi(countRaw)
+		if err != nil || count < 1 {
+			return 0, 0, fmt.Errorf("%s %q must be a number of at least 1", CountKey, countRaw)
+		}
+	}
+	return milli, count, nil
+}
 
-func (Adapter) Choose(definition.Resources, definition.RequestDetail) (definition.Resources, bool, error) {
+// Allocation reads the GPUs a bound Pod holds, each with the share MilliKey names. A Pod
+// that asked for a GPU must carry IndexKey by the time it is bound: reading it as one
+// that holds none would let it vanish from the usage the record shows.
+func (Adapter) Allocation(p *corev1.Pod) (definition.Resources, error) {
+	indexes, milli, err := PlacementOf(p)
+	if err != nil {
+		return definition.Resources{}, err
+	}
+	if indexes == nil {
+		_, hasMilli := p.Annotations[MilliKey]
+		_, hasCount := p.Annotations[CountKey]
+		if hasMilli || hasCount {
+			return definition.Resources{}, fmt.Errorf("alibaba: pod %s/%s asks for a GPU but %s is missing", p.Namespace, p.Name, IndexKey)
+		}
+		return definition.Resources{}, nil
+	}
+	if countRaw, ok := p.Annotations[CountKey]; ok {
+		if count, err := strconv.Atoi(countRaw); err != nil || count != len(indexes) {
+			return definition.Resources{}, fmt.Errorf("alibaba: pod %s/%s: %s %q names %d GPUs but %s is %q", p.Namespace, p.Name, IndexKey, p.Annotations[IndexKey], len(indexes), CountKey, countRaw)
+		}
+	}
+	allocation := make(map[string]int64, len(indexes))
+	for _, index := range indexes {
+		key := adapter.Key(Kind, index)
+		if _, dup := allocation[key]; dup {
+			return definition.Resources{}, fmt.Errorf("alibaba: pod %s/%s: %s %q names GPU %d more than once", p.Namespace, p.Name, IndexKey, p.Annotations[IndexKey], index)
+		}
+		allocation[key] = milli
+	}
+	return definition.NewResources(allocation), nil
+}
+
+// PlacementOf reads which GPUs a Pod was placed on and the share of each, from IndexKey
+// and MilliKey. indexes is nil for a Pod with no IndexKey: not placed on any GPU yet, or
+// not asking for one.
+func PlacementOf(p *corev1.Pod) (indexes []int, milli int64, err error) {
+	indexRaw, ok := p.Annotations[IndexKey]
+	if !ok || indexRaw == "" {
+		return nil, 0, nil
+	}
+	milliRaw, ok := p.Annotations[MilliKey]
+	if !ok {
+		return nil, 0, fmt.Errorf("alibaba: %s is set but %s is missing on pod %s/%s", IndexKey, MilliKey, p.Namespace, p.Name)
+	}
+	milli, err = strconv.ParseInt(milliRaw, 10, 64)
+	if err != nil {
+		return nil, 0, fmt.Errorf("alibaba: invalid %s annotation %q on pod %s/%s: %w", MilliKey, milliRaw, p.Namespace, p.Name, err)
+	}
+	for _, part := range strings.Split(indexRaw, "-") {
+		index, err := strconv.Atoi(part)
+		if err != nil || index < 0 {
+			return nil, 0, fmt.Errorf("alibaba: invalid GPU number %q in %s %q on pod %s/%s", part, IndexKey, indexRaw, p.Namespace, p.Name)
+		}
+		indexes = append(indexes, index)
+	}
+	return indexes, milli, nil
+}
+
+// Satisfies accepts an allocation that holds, on each of as many GPUs as the request has
+// shares, the share the request names.
+func (Adapter) Satisfies(detail definition.RequestDetail, allocation definition.Resources) error {
+	var want []string
+	if !detail.IsZero() {
+		if err := detail.Decode(&want); err != nil {
+			return err
+		}
+	}
+	var got []string
+	for _, name := range allocation.Names() {
+		got = append(got, strconv.FormatInt(allocation.Get(name), 10))
+	}
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(want, got) {
+		return fmt.Errorf("allocated shares %v do not match the requested shares %v", got, want)
+	}
+	return nil
+}
+
+// WriteAllocation writes the numbers of the GPUs of allocation to IndexKey, in order.
+func (Adapter) WriteAllocation(b *corev1.Binding, allocation definition.Resources) error {
+	names := allocation.Names()
+	if len(names) == 0 {
+		return nil
+	}
+	indexes := make([]int, len(names))
+	for i, name := range names {
+		kind, index, ok := adapter.ParseKey(name)
+		if !ok || kind != Kind {
+			return fmt.Errorf("alibaba: %q is not the key of a GPU", name)
+		}
+		indexes[i] = index
+	}
+	sort.Ints(indexes)
+	parts := make([]string, len(indexes))
+	for i, index := range indexes {
+		parts[i] = strconv.Itoa(index)
+	}
+	if b.Annotations == nil {
+		b.Annotations = make(map[string]string, 1)
+	}
+	b.Annotations[IndexKey] = strings.Join(parts, "-")
+	return nil
+}
+
+// Choose picks the GPUs for detail out of the GPUs free names. A request for a share of
+// one GPU (a count of 1 and a share below a whole GPU) takes the GPU with the smallest
+// free share that still fits, the lowest number among equals. Any other request takes
+// the lowest-numbered GPUs that are entirely free, as many as it asks for.
+func (Adapter) Choose(free definition.Resources, detail definition.RequestDetail) (definition.Resources, bool, error) {
+	if detail.IsZero() {
+		return definition.Resources{}, true, nil
+	}
+	var shares []string
+	if err := detail.Decode(&shares); err != nil {
+		return definition.Resources{}, false, fmt.Errorf("alibaba: the request detail is not a list of shares: %w", err)
+	}
+	var milli int64
+	for i, share := range shares {
+		m, err := strconv.ParseInt(share, 10, 64)
+		if err != nil {
+			return definition.Resources{}, false, fmt.Errorf("alibaba: the share %q is not a number: %w", share, err)
+		}
+		if i > 0 && m != milli {
+			return definition.Resources{}, false, fmt.Errorf("alibaba: the shares %v differ, which this adapter does not choose for", shares)
+		}
+		milli = m
+	}
+	gpus, err := freeGPUs(free)
+	if err != nil {
+		return definition.Resources{}, false, err
+	}
+	if len(shares) == 1 && milli < GPUMilli {
+		best := -1
+		for i, g := range gpus {
+			if g.free >= milli && (best == -1 || g.free < gpus[best].free) {
+				best = i
+			}
+		}
+		if best == -1 {
+			return definition.Resources{}, false, nil
+		}
+		return definition.NewResources(map[string]int64{gpus[best].key: milli}), true, nil
+	}
+	chosen := make(map[string]int64, len(shares))
+	for _, g := range gpus {
+		if g.free == GPUMilli {
+			chosen[g.key] = milli
+			if len(chosen) == len(shares) {
+				return definition.NewResources(chosen), true, nil
+			}
+		}
+	}
 	return definition.Resources{}, false, nil
+}
+
+// gpu is one GPU of a node and its free share.
+type gpu struct {
+	key   string
+	index int
+	free  int64
+}
+
+// freeGPUs lists the GPUs among the keys of free, in number order. A GPU with no free
+// share is not in free at all. A key of this adapter's kind that does not read as a GPU
+// is an error: skipping it would hide that GPU's free share and leave Pods pending
+// without saying why.
+func freeGPUs(free definition.Resources) ([]gpu, error) {
+	var gpus []gpu
+	for _, name := range free.Names() {
+		if !strings.HasPrefix(name, Kind+"#") {
+			continue
+		}
+		kind, index, ok := adapter.ParseKey(name)
+		if !ok || kind != Kind {
+			return nil, fmt.Errorf("alibaba: the key %q does not read as a GPU key (%s)", name, adapter.Key(Kind, 0))
+		}
+		gpus = append(gpus, gpu{key: name, index: index, free: free.Get(name)})
+	}
+	sort.Slice(gpus, func(i, j int) bool { return gpus[i].index < gpus[j].index })
+	return gpus, nil
 }
