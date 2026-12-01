@@ -88,12 +88,12 @@ def _parsed_resources(raw: dict[str, str] | None) -> dict[str, float]:
     return {k: parse_quantity(v) for k, v in (raw or {}).items()}
 
 
-_GPU_RESOURCE_KEY_RE = re.compile(r"^gpu-\d+$")
+_GPU_RESOURCE_KEY_RE = re.compile(r"^gpu#\d+$")
 
 
 def _gpu_sum(resources: dict[str, float]) -> float:
     """Sums only resources' GPU-indexed entries (keys matching
-    _GPU_RESOURCE_KEY_RE, e.g. "gpu-0"), for incrementally maintaining
+    _GPU_RESOURCE_KEY_RE, e.g. "gpu#0"), for incrementally maintaining
     _World's running GPU totals."""
     return sum(v for r, v in resources.items() if _GPU_RESOURCE_KEY_RE.match(r))
 
@@ -815,7 +815,7 @@ def compute_experiment_metrics(
     would really be CPU/memory's blocked state relabeled with a GPU's name.
     Restricting the resources checked here to the ones that appear in some
     task's own request (tracked_resources below: always cpu/memory, never
-    gpu-N) keeps that mislabeling from happening, and also keeps this loop
+    gpu#N) keeps that mislabeling from happening, and also keeps this loop
     from rescanning every GPU-indexed resource on every node for a check that
     resource could never fail (see the "結果の限界" this report writes).
     """
@@ -832,7 +832,7 @@ def compute_experiment_metrics(
     # produce no rows for this metric at all.
     #
     # Taken off every task's own request (task_immutable.resource_request,
-    # always cpu/memory, never a gpu-N key), with any gpu-N key filtered out
+    # always cpu/memory, never a gpu#N key), with any gpu#N key filtered out
     # explicitly to keep this function's "unplaceable_free never gets a GPU
     # entry" promise (see its docstring) true of the code and not just of the
     # data.

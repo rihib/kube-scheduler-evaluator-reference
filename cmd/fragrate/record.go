@@ -47,9 +47,8 @@ type taskImmutableLine struct {
 }
 
 // gpuResourceKeyRE matches a node's per-GPU resource_capacity/allocated_resource
-// key (decisions.md "遷移の記録のallocated_resourceには、GPU1枚ごとの値を残す";
-// evaluator's prependreactor.go writes these as "gpu-0", "gpu-1", ...).
-var gpuResourceKeyRE = regexp.MustCompile(`^gpu-(\d+)$`)
+// key: the Alibaba adapter writes these as "gpu#0", "gpu#1", ... (adapter.Key).
+var gpuResourceKeyRE = regexp.MustCompile(`^gpu#(\d+)$`)
 
 // parseTransitionLines parses recordText's lines (the header line, then one
 // transition per line) into (header, transitions), sorted chronologically the
@@ -94,13 +93,12 @@ func parseTransitionLines(recordText string) (recordHeader, []transitionLine, er
 // parseResourceMap parses a transition's after/before resource map (JSON
 // object of resource name -> quantity string) into milli-unit integers.
 //
-// A gpu-N key (gpuResourceKeyRE) is parsed as a bare integer that already *is*
-// the milli-GPU amount (evaluator's pod.gpuAllocatedResourceOf and
-// pod.NodeGPUCapacityOf both write it via strconv.Itoa, e.g. "500" or "1000",
-// never a Kubernetes quantity suffix): round1 review, correctness Must. Every
+// A gpu#N key (gpuResourceKeyRE) is parsed as a bare integer that already *is*
+// the milli-GPU amount (the adapter's resources are plain integers, e.g. "500" or
+// "1000", never a Kubernetes quantity suffix). Every
 // other key (e.g. "cpu") is a Kubernetes quantity string ("500m", "1Gi", ...,
 // evaluator's resourceMapOf/capacityOf, which call quantity.String()), parsed
-// via resource.ParseQuantity().MilliValue(). Treating a gpu-N value as a
+// via resource.ParseQuantity().MilliValue(). Treating a gpu#N value as a
 // Kubernetes quantity too — the previous version of this function used one
 // parse for every key — read "500" as 500 *cores*, a thousandfold error that
 // made every GPU look permanently far too large to ever be the "too small to
