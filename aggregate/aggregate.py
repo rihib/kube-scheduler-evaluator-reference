@@ -937,7 +937,7 @@ def compute_experiment_metrics(
     )
 
 
-# FGD_PROFILE and TETRIS_PROFILE must match cmd/run/main.go's
+# FGD_PROFILE and TETRIS_PROFILE must match experiments/fgd-tetris/main.go's
 # fgdSchedulerProfile/tetrisSchedulerProfile: the record header's
 # scheduler.profile string is the only way this module tells which record is
 # which (units/U07.md "各指標が...FGDの論文の指標か、Tetrisの論文の指標か、
