@@ -32,7 +32,7 @@ func hasKey(annotations map[string]string, suffix string) bool {
 	return false
 }
 
-// サービスのシナリオは、ノードと、締め切りも実行時間も付けない 1 Pod の ReplicaSet を作り、
+// サービスのシナリオは、ノードと、実行時間を付けない 1 Pod の ReplicaSet を作り、
 // 100 秒後にその ReplicaSet を消す。
 func TestServiceEvents_CreatesAServiceAndDeletesItAfter100Seconds(t *testing.T) {
 	events := serviceEvents()
