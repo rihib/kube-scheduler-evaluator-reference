@@ -76,6 +76,20 @@ func TestReadPods_ErrorsOnEmptyScheduledTimeOfANonPendingPod(t *testing.T) {
 	}
 }
 
+// 数値であるべき列（cpu_milli、gpu_milli）が数字でない Pod の行は、エラーで返す。
+func TestReadPods_ErrorsOnNonNumericField(t *testing.T) {
+	for name, row := range map[string]string{
+		"cpu_milli": "openb-pod-0000,not-a-number,1024,0,0,,LS,Running,0,100,10\n",
+		"gpu_milli": "openb-pod-0000,1000,1024,1,not-a-number,,LS,Running,0,100,10\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := ReadPods(strings.NewReader(podsHeader + row)); err == nil {
+				t.Error("ReadPods returned no error, want one")
+			}
+		})
+	}
+}
+
 // 実行時間（deletion_time - scheduled_time）が負の行は、エラーで返す。
 func TestReadPods_ErrorsOnNegativeExecutionDuration(t *testing.T) {
 	_, err := ReadPods(strings.NewReader(podsHeader + "openb-pod-0000,1000,1024,0,0,,LS,Running,5,10,20\n"))

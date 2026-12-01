@@ -45,7 +45,7 @@ type nodeShapeKey struct {
 }
 
 // NodeShapeSummary is how many openb nodes of one shape (GPU count, GPU
-// model, CPU, memory) ended up in the shrunk cluster Compose
+// model, CPU, memory) ended up in the shrunk cluster compose
 // built.
 type NodeShapeSummary struct {
 	GPUCount  int64
@@ -69,7 +69,7 @@ func (r ResourceRho) Max() float64 {
 	return max(r.CPUMilli, r.MemoryMiB, r.GPU)
 }
 
-// Summary describes how Compose turned the openb
+// Summary describes how compose turned the openb
 // trace into one input: which nodes it kept out of the shrunk
 // cluster, how many pods ended up in it (and how many were excluded or
 // Failed), and the load factor (rho) before and after the interval scaling
@@ -90,7 +90,7 @@ type Summary struct {
 }
 
 // Build reads the openb node and pod CSVs and builds the experiment's input:
-// the trace's GPU nodes and its non-Pending pods, composed by Compose.
+// the trace's GPU nodes and its non-Pending pods, composed by compose.
 func Build(
 	nodesCSV, podsCSV io.Reader,
 	seed int64,
@@ -104,7 +104,7 @@ func Build(
 	if err != nil {
 		return nil, Summary{}, err
 	}
-	return Compose(gpuNodes(nodes), pods, seed, targetRho, nodeShrinkRatio)
+	return compose(gpuNodes(nodes), pods, seed, targetRho, nodeShrinkRatio)
 }
 
 // gpuNodes keeps the nodes that have at least one GPU. openb publishes one node
@@ -120,7 +120,7 @@ func gpuNodes(nodes []clusterdata.NodeRecord) []clusterdata.NodeRecord {
 	return kept
 }
 
-// Compose turns openb node and pod rows into one input: a sequence of events
+// compose turns openb node and pod rows into one input: a sequence of events
 // (node creation, pod creation, and the final node deletion) together with a
 // summary of how it was built. Pending pods are left out, the nodes are shrunk
 // shape by shape, pods are mixed, and submission intervals are scaled to reach
@@ -129,7 +129,7 @@ func gpuNodes(nodes []clusterdata.NodeRecord) []clusterdata.NodeRecord {
 // seed selects which nodes of each shape are kept when the cluster is
 // shrunk by nodeShrinkRatio, and how pods sharing the same creation_time are
 // ordered.
-func Compose(
+func compose(
 	nodeRecords []clusterdata.NodeRecord, allPods []clusterdata.PodRecord,
 	seed int64,
 	targetRho, nodeShrinkRatio float64,
@@ -171,10 +171,6 @@ func Compose(
 	if len(used) > 0 && periodBeforeScaling <= 0 {
 		return nil, Summary{}, fmt.Errorf("scenario: submission period is zero; every used pod shares the same creation_time, so rho cannot be computed")
 	}
-	if len(used) > 0 && capacity.cpuMilli <= 0 && capacity.memoryMiB <= 0 && capacity.gpu <= 0 {
-		return nil, Summary{}, fmt.Errorf("scenario: no node has any capacity; rho cannot be computed")
-	}
-
 	var multiplier float64
 	var rhoBeforeScaling, rhoAfterScaling ResourceRho
 	if len(used) > 0 {
