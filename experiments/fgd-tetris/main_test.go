@@ -616,7 +616,7 @@ func TestRun_FailsWhenReferenceCommitCannotBeObtained(t *testing.T) {
 }
 
 // --rho が有限な数でなければ、何も実行せずに失敗する。+Inf は
-// clusterdata.BuildInputVersion の検証（NaN と 0 以下だけを弾く）を素通りし、
+// scenario.Build の検証（NaN と 0 以下だけを弾く）を素通りし、
 // scenarioID が作る "rho+Inf" が definition.NewScenario の ID の制約
 // （^[a-zA-Z][a-zA-Z0-9-]*$）に外れて panic するためである。
 func TestRun_FailsWhenRhoIsNotFinite(t *testing.T) {

@@ -1,14 +1,14 @@
-package clusterdata
+package main
 
 import (
 	"encoding/csv"
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/consts"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 	appsv1 "k8s.io/api/apps/v1"
@@ -16,27 +16,17 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 )
 
-// GPU2023Name is the name of the scenario built by GPU2023Events.
-const GPU2023Name = "gpu2023"
+// scenarioName is the name of the scenario built by gpu2023Events.
+const scenarioName = "gpu2023"
 
-const (
-	schedulerName   = "default-scheduler"
-	defaultInterval = time.Second
+const schedulerName = "default-scheduler"
 
-	// nodeDeletionDelay is the interval between the last pod creation and the node deletions.
-	// It must be long enough for every pod to finish, because the nodes are deleted
-	// so that the next iteration or scenario starts from an empty cluster.
-	// If a pod is still running or pending when the nodes are deleted,
-	// the pending pods cannot be scheduled and the evaluator fails at the finish event.
-	nodeDeletionDelay = 100 * 365 * 24 * time.Hour
-)
-
-// GPU2023Events builds the events of the full openb scenario from the node list and
+// gpu2023Events builds the events of the full openb scenario from the node list and
 // the pod list in openb's CSV shape: the nodes are created, the pods arrive, and the
 // nodes are deleted after every pod has finished. GPUs are the nvidia.com/gpu
 // extended resource.
-func GPU2023Events(nodeList, podList io.Reader) ([]definition.Event, error) {
-	nodes, events, err := parseNodeRecords(nodeList)
+func gpu2023Events(nodeList, podList io.Reader) ([]definition.Event, error) {
+	nodes, events, err := nodeCreations(nodeList)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +44,7 @@ func nodeDeletions(nodes []*corev1.Node) []definition.Event {
 	for i, node := range nodes {
 		interval := time.Duration(0)
 		if i == 0 {
-			interval = nodeDeletionDelay
+			interval = clusterdata.NodeDeletionDelay
 		}
 		events = append(events, definition.NewEvent(definition.EventTypeDelete, node, interval))
 	}
@@ -62,19 +52,13 @@ func nodeDeletions(nodes []*corev1.Node) []definition.Event {
 }
 
 // buildNode builds a Node whose GPUs (if any) are the nvidia.com/gpu
-// extended resource, the representation gpu2023.go's full openb pipeline
-// uses. It shares buildNodeBase/finalizeNodeCapacity with
-// buildInputVersionNode (input_version.go), which instead represents GPUs
-// with the alibabacloud.com/* capacity keys (decisions.md's "GPU の
-// annotation の形"); everything else about a Node (CPU/memory capacity, the
-// model label, ObjectMeta, GVK) is common to both and lives in those two
-// helpers.
+// extended resource.
 func buildNode(name string, cpuMilli, memoryMiB, gpuCount int64, model string) *corev1.Node {
-	node := buildNodeBase(name, cpuMilli, memoryMiB, model)
+	node := clusterdata.NodeBase(name, cpuMilli, memoryMiB, model)
 	if gpuCount > 0 {
 		node.Status.Capacity[corev1.ResourceName("nvidia.com/gpu")] = resource.MustParse(fmt.Sprintf("%d", gpuCount))
 	}
-	finalizeNodeCapacity(node)
+	clusterdata.FinalizeNodeCapacity(node)
 	return node
 }
 
@@ -111,29 +95,29 @@ func podEvents(podList io.Reader, schedulerName string) ([]definition.Event, err
 		if podName == "" {
 			return nil, fmt.Errorf("clusterdata: record with empty pod name")
 		}
-		cpuMilli, err := parseIntField(record[1], "cpu_milli")
+		cpuMilli, err := clusterdata.ParseIntField(record[1], "cpu_milli")
 		if err != nil {
 			return nil, err
 		}
-		memoryMiB, err := parseIntField(record[2], "memory_mib")
+		memoryMiB, err := clusterdata.ParseIntField(record[2], "memory_mib")
 		if err != nil {
 			return nil, err
 		}
-		gpuCount, err := parseIntField(record[3], "num_gpu")
+		gpuCount, err := clusterdata.ParseIntField(record[3], "num_gpu")
 		if err != nil {
 			return nil, err
 		}
-		gpuMilli, err := parseIntField(record[4], "gpu_milli")
+		gpuMilli, err := clusterdata.ParseIntField(record[4], "gpu_milli")
 		if err != nil {
 			return nil, err
 		}
 		gpuSpec := strings.TrimSpace(record[5])
 		qos := strings.TrimSpace(record[6])
-		creationTime, err := parseIntField(record[8], "creation_time")
+		creationTime, err := clusterdata.ParseIntField(record[8], "creation_time")
 		if err != nil {
 			return nil, err
 		}
-		deletionTime, err := parseIntField(record[9], "deletion_time")
+		deletionTime, err := clusterdata.ParseIntField(record[9], "deletion_time")
 		if err != nil {
 			return nil, err
 		}
@@ -166,7 +150,7 @@ func podEvents(podList io.Reader, schedulerName string) ([]definition.Event, err
 		}
 		interval := time.Duration(intervalSeconds) * time.Second
 		if interval <= 0 {
-			interval = defaultInterval
+			interval = clusterdata.DefaultInterval
 		}
 
 		events = append(events, definition.NewEvent(
@@ -193,7 +177,7 @@ func podEvents(podList io.Reader, schedulerName string) ([]definition.Event, err
 		events = append(events, definition.NewEvent(
 			definition.EventTypeCreate,
 			previousJob,
-			defaultInterval,
+			clusterdata.DefaultInterval,
 		))
 	}
 
@@ -202,20 +186,14 @@ func podEvents(podList io.Reader, schedulerName string) ([]definition.Event, err
 
 // buildJob builds the ReplicaSet for a pod whose GPU request (if any) is
 // the nvidia.com/gpu extended resource plus gpu2023's own gpu-milli
-// annotation, the representation gpu2023.go's full openb pipeline uses. It
-// shares buildJobBase with buildInputVersionJob (input_version.go), which
-// instead represents GPUs with the alibabacloud.com/* annotations
-// (decisions.md's "GPU の annotation の形"); everything else about the Job
-// (ObjectMeta, Selector, deadline/execution-duration/qos/gpu-spec
-// annotations, the container's cpu/memory Requests/Limits) is common to
-// both and lives in that helper.
+// annotation.
 func buildJob(
 	schedulerName, podName string,
 	cpuMilli, memoryMiB, gpuCount, gpuMilli int64,
 	gpuSpec, qos string,
 	executionDuration time.Duration,
 ) *appsv1.ReplicaSet {
-	job := buildJobBase(schedulerName, podName, cpuMilli, memoryMiB, gpuSpec, qos, executionDuration)
+	job := clusterdata.JobBase(schedulerName, podName, cpuMilli, memoryMiB, gpuSpec, qos, executionDuration)
 
 	gpuMilliAnnotationKey := fmt.Sprintf("%s/gpu-milli", consts.UserID)
 	job.Spec.Template.Annotations[gpuMilliAnnotationKey] = fmt.Sprintf("%d", gpuMilli)
@@ -231,14 +209,21 @@ func buildJob(
 	return job
 }
 
-func parseIntField(raw, field string) (int64, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return 0, fmt.Errorf("%s field is empty", field)
-	}
-	value, err := strconv.ParseInt(trimmed, 10, 64)
+// nodeCreations reads the openb node CSV from r and builds a Node and a
+// Create event for every row.
+func nodeCreations(r io.Reader) ([]*corev1.Node, []definition.Event, error) {
+	records, err := clusterdata.ReadNodes(r)
 	if err != nil {
-		return 0, fmt.Errorf("invalid %s value %q: %w", field, raw, err)
+		return nil, nil, err
 	}
-	return value, nil
+
+	nodes := make([]*corev1.Node, 0, len(records))
+	events := make([]definition.Event, 0, len(records))
+	for _, rec := range records {
+		node := buildNode(rec.Name, rec.CPUMilli, rec.MemoryMiB, rec.GPUCount, rec.Model)
+		nodes = append(nodes, node)
+		events = append(events, definition.NewEvent(definition.EventTypeCreate, node, clusterdata.DefaultInterval))
+	}
+
+	return nodes, events, nil
 }

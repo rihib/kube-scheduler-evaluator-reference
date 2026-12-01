@@ -1,1 +1,6 @@
 # [alibaba/clusterdata](https://github.com/alibaba/clusterdata)
+
+Reads the openb trace into typed node and pod rows (`ReadNodes`, `ReadPods`) and
+holds what more than one experiment uses: mixing the pods (`MixPods`) and the
+pieces of the Node and ReplicaSet every GPU representation shares. Each
+experiment's directory decides how the rows become events.

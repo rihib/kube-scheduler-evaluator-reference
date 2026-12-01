@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/experiments/fgd-tetris/scenario"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 )
 
@@ -45,12 +45,7 @@ func run(args []string, stderr io.Writer) int {
 		return 1
 	}
 
-	gpuNodes, err := clusterdata.FilterGPUNodes(strings.NewReader(string(nodesCSV)))
-	if err != nil {
-		fmt.Fprintf(stderr, "fragrate: %v\n", err)
-		return 1
-	}
-	events, _, err := clusterdata.BuildInputVersion(gpuNodes, strings.NewReader(string(podsCSV)), fs.seed, fs.rho, fs.shrink)
+	events, _, err := scenario.Build(strings.NewReader(string(nodesCSV)), strings.NewReader(string(podsCSV)), fs.seed, fs.rho, fs.shrink)
 	if err != nil {
 		fmt.Fprintf(stderr, "fragrate: %v\n", err)
 		return 1

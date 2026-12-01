@@ -1,4 +1,7 @@
-package clusterdata
+// Package scenario builds the fgd-tetris experiment's input: the openb trace
+// restricted to GPU nodes and non-Pending pods, shrunk node shape by node shape,
+// with submission intervals scaled to a target load factor (rho).
+package scenario
 
 import (
 	"fmt"
@@ -9,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/consts"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 	appsv1 "k8s.io/api/apps/v1"
@@ -21,19 +25,17 @@ import (
 // implementation (hkust-adsl/kubernetes-scheduler-simulator,
 // pkg/type/open-gpu-share/utils/const.go) uses to represent GPU requests and
 // capacity that are not whole GPUs: a GPU-milli share (1000 == 1 GPU) and a
-// GPU count. decisions.md's "GPU の annotation の形" adopts the same keys so
-// the FGD plugin (a later unit) can read input versions built here without
+// GPU count. Using the same keys lets the FGD port read this input without
 // any translation.
 const (
 	alibabacloudGPUMilliKey = "alibabacloud.com/gpu-milli"
 	alibabacloudGPUCountKey = "alibabacloud.com/gpu-count"
 )
 
-// nodeShapeKey groups openb nodes the way decisions.md's node-shrinking
-// rule does: by GPU count, GPU model, CPU, and memory. Nodes with the same
-// GPU count and model still differ in CPU/memory in openb (three CPU/memory
-// combinations share 2x P100, for instance; spec.md's decision 8), so the
-// shape has to include CPU and memory too, or two differently-sized node
+// nodeShapeKey groups openb nodes for shrinking: by GPU count, GPU model, CPU,
+// and memory. Nodes with the same GPU count and model still differ in
+// CPU/memory in openb (three CPU/memory combinations share 2x P100, for
+// instance), so the shape has to include CPU and memory too, or two differently-sized node
 // types would be shrunk as if they were interchangeable.
 type nodeShapeKey struct {
 	gpuCount  int64
@@ -43,7 +45,7 @@ type nodeShapeKey struct {
 }
 
 // NodeShapeSummary is how many openb nodes of one shape (GPU count, GPU
-// model, CPU, memory) ended up in the shrunk cluster BuildInputVersion
+// model, CPU, memory) ended up in the shrunk cluster Compose
 // built.
 type NodeShapeSummary struct {
 	GPUCount  int64
@@ -53,7 +55,7 @@ type NodeShapeSummary struct {
 	Count     int
 }
 
-// ResourceRho is the load factor (rho, spec.md's decision 7 / glossary
+// ResourceRho is the load factor (rho,
 // definition A) for each of the three resources rho is computed over, and
 // their maximum, which is rho itself.
 type ResourceRho struct {
@@ -67,19 +69,19 @@ func (r ResourceRho) Max() float64 {
 	return max(r.CPUMilli, r.MemoryMiB, r.GPU)
 }
 
-// InputVersionSummary describes how BuildInputVersion turned the openb
-// trace into one input version: which nodes it kept out of the shrunk
+// Summary describes how Compose turned the openb
+// trace into one input: which nodes it kept out of the shrunk
 // cluster, how many pods ended up in it (and how many were excluded or
 // Failed), and the load factor (rho) before and after the interval scaling
 // that targets targetRho.
-type InputVersionSummary struct {
+type Summary struct {
 	SelectedNodeCount       int
 	NodeShapes              []NodeShapeSummary
 	UsedPodCount            int
 	ExcludedPendingPodCount int
 	FailedPodCount          int
 	Multiplier              float64
-	// SubmissionPeriod is the input version's actual submission period
+	// SubmissionPeriod is the input's actual submission period
 	// (after Multiplier has scaled it), not the openb trace's original
 	// period.
 	SubmissionPeriod time.Duration
@@ -87,57 +89,78 @@ type InputVersionSummary struct {
 	RhoAfterScaling  ResourceRho
 }
 
-// BuildInputVersion reads the openb node and pod CSVs and produces one
-// input version: a sequence of events (node creation, pod creation, and the
-// final node deletion) together with a summary of how the version was
-// built.
-//
-// seed selects which nodes of each shape are kept when the cluster is
-// shrunk by nodeShrinkRatio, and how pods sharing the same creation_time are
-// ordered. targetRho is the load factor the submission intervals are scaled
-// to reach.
-func BuildInputVersion(
+// Build reads the openb node and pod CSVs and builds the experiment's input:
+// the trace's GPU nodes and its non-Pending pods, composed by Compose.
+func Build(
 	nodesCSV, podsCSV io.Reader,
 	seed int64,
 	targetRho, nodeShrinkRatio float64,
-) ([]definition.Event, InputVersionSummary, error) {
+) ([]definition.Event, Summary, error) {
+	nodes, err := clusterdata.ReadNodes(nodesCSV)
+	if err != nil {
+		return nil, Summary{}, err
+	}
+	pods, err := clusterdata.ReadPods(podsCSV)
+	if err != nil {
+		return nil, Summary{}, err
+	}
+	return Compose(gpuNodes(nodes), pods, seed, targetRho, nodeShrinkRatio)
+}
+
+// gpuNodes keeps the nodes that have at least one GPU. openb publishes one node
+// list covering every node whether or not it has a GPU, and the experiment runs
+// on the GPU nodes only.
+func gpuNodes(nodes []clusterdata.NodeRecord) []clusterdata.NodeRecord {
+	var kept []clusterdata.NodeRecord
+	for _, n := range nodes {
+		if n.GPUCount > 0 {
+			kept = append(kept, n)
+		}
+	}
+	return kept
+}
+
+// Compose turns openb node and pod rows into one input: a sequence of events
+// (node creation, pod creation, and the final node deletion) together with a
+// summary of how it was built. Pending pods are left out, the nodes are shrunk
+// shape by shape, pods are mixed, and submission intervals are scaled to reach
+// targetRho.
+//
+// seed selects which nodes of each shape are kept when the cluster is
+// shrunk by nodeShrinkRatio, and how pods sharing the same creation_time are
+// ordered.
+func Compose(
+	nodeRecords []clusterdata.NodeRecord, allPods []clusterdata.PodRecord,
+	seed int64,
+	targetRho, nodeShrinkRatio float64,
+) ([]definition.Event, Summary, error) {
 	if math.IsNaN(nodeShrinkRatio) || nodeShrinkRatio < 0 || nodeShrinkRatio > 1 {
-		return nil, InputVersionSummary{}, fmt.Errorf("clusterdata: nodeShrinkRatio must be between 0 and 1, got %v", nodeShrinkRatio)
+		return nil, Summary{}, fmt.Errorf("scenario: nodeShrinkRatio must be between 0 and 1, got %v", nodeShrinkRatio)
 	}
 	if math.IsNaN(targetRho) || targetRho <= 0 {
-		return nil, InputVersionSummary{}, fmt.Errorf("clusterdata: targetRho must be positive, got %v", targetRho)
-	}
-
-	nodeRecords, err := parseNodeCSVRecords(nodesCSV)
-	if err != nil {
-		return nil, InputVersionSummary{}, err
-	}
-
-	allPods, err := parseInputVersionPods(podsCSV)
-	if err != nil {
-		return nil, InputVersionSummary{}, err
+		return nil, Summary{}, fmt.Errorf("scenario: targetRho must be positive, got %v", targetRho)
 	}
 
 	rng := rand.New(rand.NewSource(seed))
 
 	selectedNodes, shapes := shrinkNodesByShape(nodeRecords, nodeShrinkRatio, rng)
 
-	var eligible []openbPodRecord
+	var eligible []clusterdata.PodRecord
 	for _, p := range allPods {
-		if strings.EqualFold(p.phase, "Pending") {
+		if strings.EqualFold(p.Phase, "Pending") {
 			continue
 		}
 		eligible = append(eligible, p)
 	}
-	used := orderPods(eligible, rng)
+	used := clusterdata.MixPods(eligible, rng)
 
 	if err := checkPodsFitSomeNode(used, selectedNodes); err != nil {
-		return nil, InputVersionSummary{}, err
+		return nil, Summary{}, err
 	}
 
 	failedCount := 0
 	for _, p := range used {
-		if strings.EqualFold(p.phase, "Failed") {
+		if strings.EqualFold(p.Phase, "Failed") {
 			failedCount++
 		}
 	}
@@ -146,10 +169,10 @@ func BuildInputVersion(
 	periodStart, periodEnd := submissionPeriodBounds(used)
 	periodBeforeScaling := float64(periodEnd - periodStart)
 	if len(used) > 0 && periodBeforeScaling <= 0 {
-		return nil, InputVersionSummary{}, fmt.Errorf("clusterdata: submission period is zero; every used pod shares the same creation_time, so rho cannot be computed")
+		return nil, Summary{}, fmt.Errorf("scenario: submission period is zero; every used pod shares the same creation_time, so rho cannot be computed")
 	}
 	if len(used) > 0 && capacity.cpuMilli <= 0 && capacity.memoryMiB <= 0 && capacity.gpu <= 0 {
-		return nil, InputVersionSummary{}, fmt.Errorf("clusterdata: no node has any capacity; rho cannot be computed")
+		return nil, Summary{}, fmt.Errorf("scenario: no node has any capacity; rho cannot be computed")
 	}
 
 	var multiplier float64
@@ -158,12 +181,13 @@ func BuildInputVersion(
 		demandBeforeScaling := demandAtMultiplier(used, periodStart, periodBeforeScaling, 1.0)
 		rhoBeforeScaling = rhoPerResource(demandBeforeScaling, capacity, periodBeforeScaling)
 		if rhoBeforeScaling.Max() <= 0 {
-			return nil, InputVersionSummary{}, fmt.Errorf("clusterdata: rho is zero; the used pods request nothing or overlap the submission period for no time, so the submission intervals cannot be scaled to the target rho")
+			return nil, Summary{}, fmt.Errorf("scenario: rho is zero; the used pods request nothing or overlap the submission period for no time, so the submission intervals cannot be scaled to the target rho")
 		}
 
+		var err error
 		multiplier, err = findMultiplier(used, capacity, periodStart, periodBeforeScaling, targetRho)
 		if err != nil {
-			return nil, InputVersionSummary{}, err
+			return nil, Summary{}, err
 		}
 		demandAfterScaling := demandAtMultiplier(used, periodStart, periodBeforeScaling, multiplier)
 		rhoAfterScaling = rhoPerResource(demandAfterScaling, capacity, periodBeforeScaling*multiplier)
@@ -171,15 +195,15 @@ func BuildInputVersion(
 
 	selectedCoreNodes := make([]*corev1.Node, 0, len(selectedNodes))
 	for _, n := range selectedNodes {
-		selectedCoreNodes = append(selectedCoreNodes, buildInputVersionNode(n))
+		selectedCoreNodes = append(selectedCoreNodes, buildNode(n))
 	}
 
 	events := make([]definition.Event, 0, len(selectedCoreNodes)*2+len(used))
-	events = append(events, inputVersionNodeCreateEvents(selectedCoreNodes)...)
-	events = append(events, buildInputVersionPodEvents(used, multiplier)...)
-	events = append(events, inputVersionNodeDeleteEvents(selectedCoreNodes)...)
+	events = append(events, nodeCreateEvents(selectedCoreNodes)...)
+	events = append(events, podEvents(used, multiplier)...)
+	events = append(events, nodeDeleteEvents(selectedCoreNodes)...)
 
-	summary := InputVersionSummary{
+	summary := Summary{
 		SelectedNodeCount:       len(selectedNodes),
 		NodeShapes:              shapes,
 		UsedPodCount:            len(used),
@@ -191,7 +215,7 @@ func BuildInputVersion(
 		// multiplying) keeps sub-second precision: time.Duration(x) floors
 		// x, so flooring whole seconds first can lose up to a full second
 		// once multiplier makes the scaled period fractional, the same
-		// reason buildInputVersionPodEvents scales before converting.
+		// reason podEvents scales before converting.
 		SubmissionPeriod: time.Duration(periodBeforeScaling * multiplier * float64(time.Second)),
 		RhoBeforeScaling: rhoBeforeScaling,
 		RhoAfterScaling:  rhoAfterScaling,
@@ -202,14 +226,13 @@ func BuildInputVersion(
 
 // shrinkNodesByShape groups nodes by shape (nodeShapeKey) and keeps
 // round(len(shape)*nodeShrinkRatio) of each shape, chosen by rng, with
-// every shape keeping at least one node (spec.md's decision 8: どの形も、
-// 最低1台は残す). Shapes are visited in a fixed order (sorted by key) so
+// every shape keeping at least one node. Shapes are visited in a fixed order (sorted by key) so
 // that, for a given seed, which nodes are kept does not depend on the CSV's
 // row order.
-func shrinkNodesByShape(nodes []openbNodeRecord, nodeShrinkRatio float64, rng *rand.Rand) ([]openbNodeRecord, []NodeShapeSummary) {
-	byShape := map[nodeShapeKey][]openbNodeRecord{}
+func shrinkNodesByShape(nodes []clusterdata.NodeRecord, nodeShrinkRatio float64, rng *rand.Rand) ([]clusterdata.NodeRecord, []NodeShapeSummary) {
+	byShape := map[nodeShapeKey][]clusterdata.NodeRecord{}
 	for _, n := range nodes {
-		key := nodeShapeKey{gpuCount: n.gpuCount, model: n.model, cpuMilli: n.cpuMilli, memoryMiB: n.memoryMiB}
+		key := nodeShapeKey{gpuCount: n.GPUCount, model: n.Model, cpuMilli: n.CPUMilli, memoryMiB: n.MemoryMiB}
 		byShape[key] = append(byShape[key], n)
 	}
 
@@ -231,7 +254,7 @@ func shrinkNodesByShape(nodes []openbNodeRecord, nodeShrinkRatio float64, rng *r
 		return a.memoryMiB < b.memoryMiB
 	})
 
-	var selected []openbNodeRecord
+	var selected []clusterdata.NodeRecord
 	shapes := make([]NodeShapeSummary, 0, len(keys))
 	for _, key := range keys {
 		shapeNodes := byShape[key]
@@ -260,41 +283,23 @@ func shrinkNodesByShape(nodes []openbNodeRecord, nodeShrinkRatio float64, rng *r
 	return selected, shapes
 }
 
-// orderPods shuffles pods into a random order with rng, then stably sorts
-// them by creation_time. rng.Perm puts them in a random order first, and
-// the stable sort by creation_time keeps that random order among pods that
-// share the same creation_time, which is how their submission order gets
-// shuffled.
-func orderPods(pods []openbPodRecord, rng *rand.Rand) []openbPodRecord {
-	perm := rng.Perm(len(pods))
-	ordered := make([]openbPodRecord, len(pods))
-	for i, from := range perm {
-		ordered[i] = pods[from]
-	}
-	sort.SliceStable(ordered, func(i, j int) bool {
-		return ordered[i].creationTime < ordered[j].creationTime
-	})
-	return ordered
-}
-
 // checkPodsFitSomeNode returns an error naming the first pod whose request
-// (CPU, memory, GPU count) exceeds every node in nodes. units/U02.md's
-// Implementation Decisions treats this as a defensive check: with every
-// shape keeping at least one node (spec.md's decision 8), it should not
-// normally trigger, but if it did go unchecked, the
-// pod would stay pending for the rest of the run and evaluator would fail
-// at the scenario's finish event instead of at input-version build time.
-func checkPodsFitSomeNode(pods []openbPodRecord, nodes []openbNodeRecord) error {
+// (CPU, memory, GPU count) exceeds every node in nodes. It is a defensive
+// check: with every shape keeping at least one node it should not normally
+// trigger, but if it went unchecked the pod would stay pending for the rest
+// of the run and evaluator would fail at the scenario's finish event instead
+// of while the input is built.
+func checkPodsFitSomeNode(pods []clusterdata.PodRecord, nodes []clusterdata.NodeRecord) error {
 	for _, p := range pods {
 		fits := false
 		for _, n := range nodes {
-			if p.cpuMilli <= n.cpuMilli && p.memoryMiB <= n.memoryMiB && p.gpuCount <= n.gpuCount {
+			if p.CPUMilli <= n.CPUMilli && p.MemoryMiB <= n.MemoryMiB && p.GPUCount <= n.GPUCount {
 				fits = true
 				break
 			}
 		}
 		if !fits {
-			return fmt.Errorf("clusterdata: pod %s requests more than any node in the shrunk cluster provides (cpu=%dm, memory=%dMi, gpu=%d)", p.name, p.cpuMilli, p.memoryMiB, p.gpuCount)
+			return fmt.Errorf("scenario: pod %s requests more than any node in the shrunk cluster provides (cpu=%dm, memory=%dMi, gpu=%d)", p.Name, p.CPUMilli, p.MemoryMiB, p.GPUCount)
 		}
 	}
 	return nil
@@ -302,8 +307,8 @@ func checkPodsFitSomeNode(pods []openbPodRecord, nodes []openbNodeRecord) error 
 
 // resourceTotals holds a quantity (a demand or a capacity) for each of the
 // three resources rho is computed over. gpu is in units of whole GPUs
-// (fractional for demand, since spec.md's decision 7 uses the GPU share
-// request uncapped; whole-number for node capacity, since a node has an
+// (fractional for demand, since the GPU share request is used
+// uncapped; whole-number for node capacity, since a node has an
 // integer GPU count).
 type resourceTotals struct {
 	cpuMilli  float64
@@ -314,17 +319,17 @@ type resourceTotals struct {
 // submissionPeriodBounds is the earliest and latest creation_time among
 // pods, the observation window rho's definition A measures each pod's
 // overlap against.
-func submissionPeriodBounds(pods []openbPodRecord) (start, end int64) {
+func submissionPeriodBounds(pods []clusterdata.PodRecord) (start, end int64) {
 	if len(pods) == 0 {
 		return 0, 0
 	}
-	start, end = pods[0].creationTime, pods[0].creationTime
+	start, end = pods[0].CreationTime, pods[0].CreationTime
 	for _, p := range pods[1:] {
-		if p.creationTime < start {
-			start = p.creationTime
+		if p.CreationTime < start {
+			start = p.CreationTime
 		}
-		if p.creationTime > end {
-			end = p.creationTime
+		if p.CreationTime > end {
+			end = p.CreationTime
 		}
 	}
 	return start, end
@@ -332,22 +337,22 @@ func submissionPeriodBounds(pods []openbPodRecord) (start, end int64) {
 
 // demandAtMultiplier sums, for each resource, the request times the
 // overlap between a pod's run (from its creation_time, scaled by
-// multiplier the same way buildInputVersionPodEvents scales submission
+// multiplier the same way podEvents scales submission
 // gaps, to creation_time+duration) and the submission period [periodStart,
-// periodStart+periodBeforeScaling*multiplier) (glossary's rho definition
-// A). A pod's distance from periodStart (its creation_time minus
-// periodStart) scales by multiplier the same way its submission gap to the
+// periodStart+periodBeforeScaling*multiplier) (rho's definition: demand
+// weighted by overlap with the submission period). A pod's distance from
+// periodStart (its creation_time minus periodStart) scales by multiplier the same way its submission gap to the
 // previous pod does, so its scaled position is periodStart +
 // (creation_time-periodStart)*multiplier; the period's end scales the same
 // way. Writing gap = periodBeforeScaling - (creation_time-periodStart) (how
 // far, in unscaled seconds, the pod's creation_time is from the
 // unscaled period's end), the scaled overlap is gap*multiplier, clamped to
 // [0, duration].
-func demandAtMultiplier(pods []openbPodRecord, periodStart int64, periodBeforeScaling, multiplier float64) resourceTotals {
+func demandAtMultiplier(pods []clusterdata.PodRecord, periodStart int64, periodBeforeScaling, multiplier float64) resourceTotals {
 	var t resourceTotals
 	for _, p := range pods {
-		gap := periodBeforeScaling - float64(p.creationTime-periodStart)
-		duration := float64(p.deletionTime - p.scheduledTime)
+		gap := periodBeforeScaling - float64(p.CreationTime-periodStart)
+		duration := float64(p.DeletionTime - p.ScheduledTime)
 
 		overlap := gap * multiplier
 		if overlap < 0 {
@@ -357,22 +362,22 @@ func demandAtMultiplier(pods []openbPodRecord, periodStart int64, periodBeforeSc
 			overlap = duration
 		}
 
-		effectiveGPU := float64(p.gpuCount) * float64(p.gpuMilli) / 1000.0
+		effectiveGPU := float64(p.GPUCount) * float64(p.GPUMilli) / 1000.0
 
-		t.cpuMilli += float64(p.cpuMilli) * overlap
-		t.memoryMiB += float64(p.memoryMiB) * overlap
+		t.cpuMilli += float64(p.CPUMilli) * overlap
+		t.memoryMiB += float64(p.MemoryMiB) * overlap
 		t.gpu += effectiveGPU * overlap
 	}
 	return t
 }
 
 // nodeCapacityTotals sums the capacity of every node for each resource.
-func nodeCapacityTotals(nodes []openbNodeRecord) resourceTotals {
+func nodeCapacityTotals(nodes []clusterdata.NodeRecord) resourceTotals {
 	var t resourceTotals
 	for _, n := range nodes {
-		t.cpuMilli += float64(n.cpuMilli)
-		t.memoryMiB += float64(n.memoryMiB)
-		t.gpu += float64(n.gpuCount)
+		t.cpuMilli += float64(n.CPUMilli)
+		t.memoryMiB += float64(n.MemoryMiB)
+		t.gpu += float64(n.GPUCount)
 	}
 	return t
 }
@@ -401,7 +406,7 @@ func rhoPerResource(demand, capacity resourceTotals, periodSeconds float64) Reso
 
 // rhoAtMultiplier is rho (the maximum of the three resources' ratios) after
 // scaling submission gaps by multiplier.
-func rhoAtMultiplier(pods []openbPodRecord, capacity resourceTotals, periodStart int64, periodBeforeScaling, multiplier float64) float64 {
+func rhoAtMultiplier(pods []clusterdata.PodRecord, capacity resourceTotals, periodStart int64, periodBeforeScaling, multiplier float64) float64 {
 	periodSeconds := periodBeforeScaling * multiplier
 	if periodSeconds <= 0 {
 		return 0
@@ -417,11 +422,10 @@ func rhoAtMultiplier(pods []openbPodRecord, capacity resourceTotals, periodStart
 // shrinking the gaps compresses the period, but it cannot raise a pod's
 // contribution past its own duration, so rho approaches a ceiling as
 // multiplier shrinks towards 0 instead of growing without bound. This is
-// the same ceiling spec.md's decision 7 describes for the 1213-node
-// cluster's GPU rho (it caps at 0.094 no matter how far submission
-// intervals are compressed); shrinking the cluster (decision 8) is what
-// raises the ceiling enough to reach targetRho.
-func findMultiplier(pods []openbPodRecord, capacity resourceTotals, periodStart int64, periodBeforeScaling, targetRho float64) (float64, error) {
+// the same ceiling that caps the full 1213-node cluster's GPU rho at 0.094
+// no matter how far submission intervals are compressed; shrinking the
+// cluster is what raises the ceiling enough to reach targetRho.
+func findMultiplier(pods []clusterdata.PodRecord, capacity resourceTotals, periodStart int64, periodBeforeScaling, targetRho float64) (float64, error) {
 	const (
 		lowMultiplier = 1e-9
 		maxHigh       = 1e18
@@ -430,14 +434,14 @@ func findMultiplier(pods []openbPodRecord, capacity resourceTotals, periodStart 
 
 	rhoAtLow := rhoAtMultiplier(pods, capacity, periodStart, periodBeforeScaling, lowMultiplier)
 	if rhoAtLow < targetRho {
-		return 0, fmt.Errorf("clusterdata: target rho %v is unreachable; even at the shortest reachable submission period, rho is only %v", targetRho, rhoAtLow)
+		return 0, fmt.Errorf("scenario: target rho %v is unreachable; even at the shortest reachable submission period, rho is only %v", targetRho, rhoAtLow)
 	}
 
 	low, high := lowMultiplier, 1.0
 	for rhoAtMultiplier(pods, capacity, periodStart, periodBeforeScaling, high) > targetRho {
 		high *= 2
 		if high > maxHigh {
-			return 0, fmt.Errorf("clusterdata: could not find a multiplier reaching target rho %v", targetRho)
+			return 0, fmt.Errorf("scenario: could not find a multiplier reaching target rho %v", targetRho)
 		}
 	}
 
@@ -453,115 +457,102 @@ func findMultiplier(pods []openbPodRecord, capacity resourceTotals, periodStart 
 	return (low + high) / 2, nil
 }
 
-// buildInputVersionPodEvents builds the pod Create events in submission
+// podEvents builds the pod Create events in submission
 // order. evaluator adds an event's interval to the clock before that event
 // fires (internal/scenario/manager.go: nextRelativeTime += d.Interval()), so
 // an event's interval is its own wait, not the wait until the next one. The
 // first pod therefore gets interval 0, and every later pod gets the gap to
 // its predecessor's creation_time, scaled by multiplier so the resulting
 // rho matches targetRho.
-func buildInputVersionPodEvents(pods []openbPodRecord, multiplier float64) []definition.Event {
+func podEvents(pods []clusterdata.PodRecord, multiplier float64) []definition.Event {
 	events := make([]definition.Event, 0, len(pods))
 	for i, p := range pods {
 		interval := time.Duration(0)
 		if i > 0 {
-			gapSeconds := float64(p.creationTime - pods[i-1].creationTime)
+			gapSeconds := float64(p.CreationTime - pods[i-1].CreationTime)
 			interval = time.Duration(gapSeconds * multiplier * float64(time.Second))
 		}
-		events = append(events, definition.NewEvent(definition.EventTypeCreate, buildInputVersionJob(p), interval))
+		events = append(events, definition.NewEvent(definition.EventTypeCreate, buildJob(p), interval))
 	}
 	return events
 }
 
-// inputVersionNodeCreateEvents creates every node at the start of the input
-// version, the same way parseNodeRecords does for the full openb scenario.
-func inputVersionNodeCreateEvents(nodes []*corev1.Node) []definition.Event {
+// nodeCreateEvents creates every node at the start of the input.
+func nodeCreateEvents(nodes []*corev1.Node) []definition.Event {
 	events := make([]definition.Event, 0, len(nodes))
 	for _, node := range nodes {
-		events = append(events, definition.NewEvent(definition.EventTypeCreate, node, defaultInterval))
+		events = append(events, definition.NewEvent(definition.EventTypeCreate, node, clusterdata.DefaultInterval))
 	}
 	return events
 }
 
-// inputVersionNodeDeleteEvents deletes all nodes after all pods have
-// finished, the same way nodeDeleter does for the full openb scenario.
-func inputVersionNodeDeleteEvents(nodes []*corev1.Node) []definition.Event {
+// nodeDeleteEvents deletes all nodes after all pods have finished.
+func nodeDeleteEvents(nodes []*corev1.Node) []definition.Event {
 	events := make([]definition.Event, 0, len(nodes))
 	for i, node := range nodes {
 		interval := time.Duration(0)
 		if i == 0 {
-			interval = nodeDeletionDelay
+			interval = clusterdata.NodeDeletionDelay
 		}
 		events = append(events, definition.NewEvent(definition.EventTypeDelete, node, interval))
 	}
 	return events
 }
 
-// buildInputVersionNode builds the corev1.Node for one selected openb node,
-// representing its GPUs the way FGD's public implementation does
-// (decisions.md's "GPU の annotation の形"): a GPU count and a GPU-milli
-// capacity (gpuCount*1000, a whole node's GPUs are never shared), both as
-// capacity/allocatable resources under the alibabacloud.com keys, instead
-// of the nvidia.com/gpu extended resource buildNode (gpu2023.go's full
-// openb pipeline) uses. It shares buildNodeBase/finalizeNodeCapacity with
-// buildNode; see node_job_builders.go.
+// buildNode builds the corev1.Node for one selected openb node,
+// representing its GPUs the way FGD's public implementation does: a GPU count
+// and a GPU-milli capacity (gpuCount*1000, a whole node's GPUs are never
+// shared), both as capacity/allocatable resources under the alibabacloud.com
+// keys.
 //
-// The GPU count is also set as the alibabacloudGPUCountKey annotation
-// (decisions.md's "ノード: GPU の枚数と、1 枚ごとの使用状況"), in addition to
-// the capacity/allocatable entry above: evaluator's resource_capacity (units/U03.md)
-// only breaks a node's GPUs out into one "gpu-N" entry apiece when it finds this
-// annotation (its pod.NodeGPUCapacityOf reads the Node's annotations, not its
-// capacity), and the FGD plugin (scenarios/fgd, units/U05.md) records each Pod's
-// GPU allocation keyed the same way ("gpu-N") regardless of entry point; without the
-// annotation here, the node's resource_capacity would never register those keys, and
-// record.Manager would drop every GPU allocation FGD places as unregistered capacity.
-func buildInputVersionNode(n openbNodeRecord) *corev1.Node {
-	node := buildNodeBase(n.name, n.cpuMilli, n.memoryMiB, n.model)
-	if n.gpuCount > 0 {
-		node.Status.Capacity[corev1.ResourceName(alibabacloudGPUCountKey)] = resource.MustParse(fmt.Sprintf("%d", n.gpuCount))
-		node.Status.Capacity[corev1.ResourceName(alibabacloudGPUMilliKey)] = resource.MustParse(fmt.Sprintf("%d", n.gpuCount*gpuMilliPerGPU))
+// The GPU count is also set as the alibabacloudGPUCountKey annotation, in
+// addition to the capacity/allocatable entry above: evaluator only breaks a
+// node's GPUs out into one "gpu-N" entry apiece when it finds this annotation
+// (it reads the Node's annotations, not its capacity), and the FGD port
+// records each Pod's GPU allocation keyed the same way. Without the
+// annotation, the node's resource capacity would never register those keys,
+// and every GPU allocation FGD places would be dropped as unregistered
+// capacity.
+func buildNode(n clusterdata.NodeRecord) *corev1.Node {
+	node := clusterdata.NodeBase(n.Name, n.CPUMilli, n.MemoryMiB, n.Model)
+	if n.GPUCount > 0 {
+		node.Status.Capacity[corev1.ResourceName(alibabacloudGPUCountKey)] = resource.MustParse(fmt.Sprintf("%d", n.GPUCount))
+		node.Status.Capacity[corev1.ResourceName(alibabacloudGPUMilliKey)] = resource.MustParse(fmt.Sprintf("%d", n.GPUCount*gpuMilliPerGPU))
 		if node.Annotations == nil {
 			node.Annotations = make(map[string]string, 1)
 		}
-		node.Annotations[alibabacloudGPUCountKey] = fmt.Sprintf("%d", n.gpuCount)
+		node.Annotations[alibabacloudGPUCountKey] = fmt.Sprintf("%d", n.GPUCount)
 	}
-	finalizeNodeCapacity(node)
+	clusterdata.FinalizeNodeCapacity(node)
 	return node
 }
 
 // gpuMilliPerGPU is the GPU-milli share of a whole GPU (FGD's public
-// implementation treats 1000 as one full GPU, see
-// pkg/type/open-gpu-share/utils/const.go: ResourceName's comment).
+// implementation treats 1000 as one full GPU).
 const gpuMilliPerGPU = 1000
 
-// buildInputVersionJob builds the ReplicaSet for one used pod, representing
-// its GPU request the way FGD's public implementation does
-// (decisions.md's "GPU の annotation の形"): a gpu-milli share (the CSV's
-// gpu_milli field, uncapped per spec.md's decision 7, not rounded up to a
-// whole GPU) and a gpu-count, both as pod annotations under the
-// alibabacloud.com keys, instead of the nvidia.com/gpu extended resource
-// request buildJob (gpu2023.go's full openb pipeline) uses. It shares
-// buildJobBase with buildJob; see node_job_builders.go.
+// buildJob builds the ReplicaSet for one used pod, representing
+// its GPU request the way FGD's public implementation does: a gpu-milli share
+// (the CSV's gpu_milli field, uncapped, not rounded up to a whole GPU) and a
+// gpu-count, both as pod annotations under the alibabacloud.com keys.
 //
 // The two annotations are set only when the pod actually asks for a GPU
-// (p.gpuMilli > 0), not unconditionally to "0" for a CPU-only pod
-// (decisions.md "CPU だけの Pod も含める" talks about FGD's arrival distribution,
-// not about this annotation): evaluator's own RequestedGPUOf (units/U03.md)
-// requires alibabacloud.com/gpu-milli, when present at all, to be between 1 and
-// 1000, and its gpuAllocatedResourceOf treats the annotation being present at bind
-// time with no matching gpu-index annotation as an error (a GPU Pod that somehow
-// reached bind without one) — which a literal "0" would trigger for every CPU-only
-// Pod, since nothing ever gives a Pod that asks for no GPU a gpu-index.
-func buildInputVersionJob(p openbPodRecord) *appsv1.ReplicaSet {
-	executionDuration := time.Duration(p.deletionTime-p.scheduledTime) * time.Second
-	job := buildJobBase("default-scheduler", p.name, p.cpuMilli, p.memoryMiB, p.gpuSpec, p.qos, executionDuration)
+// (p.GPUMilli > 0), not unconditionally to "0" for a CPU-only pod: evaluator
+// requires alibabacloud.com/gpu-milli, when present at all, to be between 1
+// and 1000, and treats the annotation being present at bind time with no
+// matching gpu-index annotation as an error (a GPU Pod that somehow reached
+// bind without one), which a literal "0" would trigger for every CPU-only Pod,
+// since nothing ever gives a Pod that asks for no GPU a gpu-index.
+func buildJob(p clusterdata.PodRecord) *appsv1.ReplicaSet {
+	executionDuration := time.Duration(p.DeletionTime-p.ScheduledTime) * time.Second
+	job := clusterdata.JobBase("default-scheduler", p.Name, p.CPUMilli, p.MemoryMiB, p.GPUSpec, p.QoS, executionDuration)
 
-	if p.gpuMilli > 0 {
-		job.Spec.Template.Annotations[alibabacloudGPUMilliKey] = fmt.Sprintf("%d", p.gpuMilli)
-		job.Spec.Template.Annotations[alibabacloudGPUCountKey] = fmt.Sprintf("%d", p.gpuCount)
+	if p.GPUMilli > 0 {
+		job.Spec.Template.Annotations[alibabacloudGPUMilliKey] = fmt.Sprintf("%d", p.GPUMilli)
+		job.Spec.Template.Annotations[alibabacloudGPUCountKey] = fmt.Sprintf("%d", p.GPUCount)
 	}
 
-	if affinity := gpuSpecNodeAffinity(p.gpuSpec); affinity != nil {
+	if affinity := gpuSpecNodeAffinity(p.GPUSpec); affinity != nil {
 		job.Spec.Template.Spec.Affinity = affinity
 	}
 

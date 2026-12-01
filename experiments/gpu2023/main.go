@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/runner"
-	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 )
 
@@ -47,7 +46,7 @@ func run(args []string, stderr io.Writer) int {
 	}
 
 	return runner.Run(context.Background(), runner.Params{
-		Scenario:   runner.Scenario{Name: clusterdata.GPU2023Name, Events: events},
+		Scenario:   runner.Scenario{Name: scenarioName, Events: events},
 		Schedulers: runner.ParseSchedulers(*schedulers),
 		Iterations: *iterations,
 		OutDir:     *outDir,
@@ -67,7 +66,7 @@ func readEvents(nodesLocation, podsLocation string) ([]definition.Event, error) 
 		return nil, fmt.Errorf("pod list: %w", err)
 	}
 	defer pods.Close()
-	return clusterdata.GPU2023Events(nodes, pods)
+	return gpu2023Events(nodes, pods)
 }
 
 // open opens a CSV that is either an http(s) URL or a file path.

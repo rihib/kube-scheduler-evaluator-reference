@@ -13,14 +13,11 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-// buildNodeBase builds the parts of a Node common to every GPU
-// representation this package builds: its name, CPU/memory/pods capacity,
-// the model label, and the GVK. Callers add their own GPU capacity entries
-// to node.Status.Capacity (buildNode, gpu2023.go, adds nvidia.com/gpu;
-// buildInputVersionNode, input_version.go, adds the alibabacloud.com/*
-// keys) and then call finalizeNodeCapacity to copy the finished Capacity
-// into Allocatable.
-func buildNodeBase(name string, cpuMilli, memoryMiB int64, model string) *corev1.Node {
+// NodeBase builds the parts of a Node common to every GPU representation:
+// its name, CPU/memory/pods capacity, the model label, and the GVK. Callers
+// add their own GPU capacity entries to node.Status.Capacity and then call
+// FinalizeNodeCapacity to copy the finished Capacity into Allocatable.
+func NodeBase(name string, cpuMilli, memoryMiB int64, model string) *corev1.Node {
 	capacity := corev1.ResourceList{
 		corev1.ResourceCPU:    resource.MustParse(fmt.Sprintf("%dm", cpuMilli)),
 		corev1.ResourceMemory: resource.MustParse(fmt.Sprintf("%dMi", memoryMiB)),
@@ -46,10 +43,10 @@ func buildNodeBase(name string, cpuMilli, memoryMiB int64, model string) *corev1
 	return node
 }
 
-// finalizeNodeCapacity copies node.Status.Capacity (after a caller of
-// buildNodeBase has added its own GPU capacity entries) into
+// FinalizeNodeCapacity copies node.Status.Capacity (after a caller of
+// NodeBase has added its own GPU capacity entries) into
 // node.Status.Allocatable.
-func finalizeNodeCapacity(node *corev1.Node) {
+func FinalizeNodeCapacity(node *corev1.Node) {
 	allocatable := make(corev1.ResourceList, len(node.Status.Capacity))
 	for name, qty := range node.Status.Capacity {
 		allocatable[name] = qty
@@ -57,15 +54,12 @@ func finalizeNodeCapacity(node *corev1.Node) {
 	node.Status.Allocatable = allocatable
 }
 
-// buildJobBase builds the ReplicaSet parts common to every GPU
-// representation this package builds: ObjectMeta, Selector/Replicas, the
-// deadline/execution-duration/qos/gpu-spec annotations, the scheduler name,
-// and the container's cpu/memory Requests/Limits. Callers add their own GPU
-// representation (buildJob, gpu2023.go, adds the nvidia.com/gpu extended
-// resource and its own gpu-milli annotation; buildInputVersionJob,
-// input_version.go, adds the alibabacloud.com/* annotations) and any
+// JobBase builds the ReplicaSet parts common to every GPU representation:
+// ObjectMeta, Selector/Replicas, the deadline/execution-duration/qos/gpu-spec
+// annotations, the scheduler name, and the container's cpu/memory
+// Requests/Limits. Callers add their own GPU representation and any
 // nodeAffinity.
-func buildJobBase(
+func JobBase(
 	schedulerName, podName string,
 	cpuMilli, memoryMiB int64,
 	gpuSpec, qos string,

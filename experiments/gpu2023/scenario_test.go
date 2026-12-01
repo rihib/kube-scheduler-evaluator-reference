@@ -1,9 +1,10 @@
-package clusterdata
+package main
 
 import (
 	"strings"
 	"testing"
 
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -32,10 +33,10 @@ func TestGPU2023Events_RequestsNvidiaGPUOnlyForPodsThatWantGPUs(t *testing.T) {
 		"openb-pod-gpu,1000,1024,2,1000,,LS,Running,0,100,0\n" +
 		"openb-pod-cpu,1000,1024,0,0,,LS,Running,10,110,10\n"
 
-	events, err := GPU2023Events(strings.NewReader(gpu2023NodesCSV), strings.NewReader(pods))
+	events, err := gpu2023Events(strings.NewReader(gpu2023NodesCSV), strings.NewReader(pods))
 
 	if err != nil {
-		t.Fatalf("GPU2023Events failed: %v", err)
+		t.Fatalf("gpu2023Events failed: %v", err)
 	}
 	jobs := jobsOf(t, events)
 	if len(jobs) != 2 {
@@ -54,14 +55,14 @@ func TestGPU2023Events_RequestsNvidiaGPUOnlyForPodsThatWantGPUs(t *testing.T) {
 func TestGPU2023Events_DeletesNodesAfterEveryPod(t *testing.T) {
 	pods := gpu2023PodsHeader + "openb-pod-cpu,1000,1024,0,0,,LS,Running,0,100,0\n"
 
-	events, err := GPU2023Events(strings.NewReader(gpu2023NodesCSV), strings.NewReader(pods))
+	events, err := gpu2023Events(strings.NewReader(gpu2023NodesCSV), strings.NewReader(pods))
 
 	if err != nil {
-		t.Fatalf("GPU2023Events failed: %v", err)
+		t.Fatalf("gpu2023Events failed: %v", err)
 	}
 	last := events[len(events)-1]
-	if last.EventType() != definition.EventTypeDelete || last.Interval() != nodeDeletionDelay {
-		t.Errorf("last event = %v after %v, want a node deletion after %v", last.EventType(), last.Interval(), nodeDeletionDelay)
+	if last.EventType() != definition.EventTypeDelete || last.Interval() != clusterdata.NodeDeletionDelay {
+		t.Errorf("last event = %v after %v, want a node deletion after %v", last.EventType(), last.Interval(), clusterdata.NodeDeletionDelay)
 	}
 	if _, ok := last.Object().(*corev1.Node); !ok {
 		t.Errorf("last event's object is %T, want *corev1.Node", last.Object())
@@ -78,10 +79,10 @@ func TestGPU2023Events_ReturnsAnErrorForAMalformedPodList(t *testing.T) {
 		"number that is not a number": gpu2023PodsHeader + "openb-pod-0,many,1024,0,0,,LS,Running,0,100,0\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			events, err := GPU2023Events(strings.NewReader(gpu2023NodesCSV), strings.NewReader(pods))
+			events, err := gpu2023Events(strings.NewReader(gpu2023NodesCSV), strings.NewReader(pods))
 
 			if err == nil {
-				t.Errorf("GPU2023Events returned %d events and no error, want an error", len(events))
+				t.Errorf("gpu2023Events returned %d events and no error, want an error", len(events))
 			}
 		})
 	}

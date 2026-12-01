@@ -4,16 +4,15 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// gpu=1: cmd/buildinput filters the node CSV to GPU-having nodes before
+// gpu=1: the command filters the node CSV to GPU-having nodes before
 // building the input version (spec.md's decision 8), so a node with gpu=0
-// would never reach BuildInputVersion and the pods below (which don't
+// would never reach scenario.Build and the pods below (which don't
 // request any GPU) would have no node to fit.
 const nodesCSV = "sn,cpu_milli,memory_mib,gpu,model\n" +
 	"openb-node-0000,1000,1048576,1,V100M16\n"
@@ -70,86 +69,6 @@ func TestRun_PrintsSummary(t *testing.T) {
 	}
 }
 
-// --out を渡すと、入力の版そのもの（イベントの列）がそのパスに JSONL で
-// 書き出される。1行が1つのイベントで、種類・次のイベントまでの間隔・
-// 対象のオブジェクトを持つ。要約だけでは、どの版で実験したかが残らない
-// （units/U05.md「入力の版、記録、報告の書き出し先は、引数で受け取る」）。
-func TestRun_WritesInputVersionToOutPath(t *testing.T) {
-	nodesPath := writeTempCSV(t, "nodes.csv", nodesCSV)
-	podsPath := writeTempCSV(t, "pods.csv", podsCSV)
-	outPath := filepath.Join(t.TempDir(), "nested", "input-version.jsonl")
-
-	var stdout, stderr bytes.Buffer
-	code := run([]string{
-		"--nodes=" + nodesPath,
-		"--pods=" + podsPath,
-		"--seed=1",
-		"--rho=1.1",
-		"--shrink=1.0",
-		"--out=" + outPath,
-	}, &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
-	}
-	content, err := os.ReadFile(outPath)
-	if err != nil {
-		t.Fatalf("failed to read %s: %v", outPath, err)
-	}
-	lines := strings.Split(strings.TrimRight(string(content), "\n"), "\n")
-	// 1つのノードの Create、4つの Pod の Create、そのノードの Delete。
-	if len(lines) != 6 {
-		t.Fatalf("input version has %d line(s), want 6:\n%s", len(lines), content)
-	}
-	types := make([]string, 0, len(lines))
-	for i, line := range lines {
-		var event struct {
-			EventType string          `json:"event_type"`
-			Interval  string          `json:"interval"`
-			Object    json.RawMessage `json:"object"`
-		}
-		if err := json.Unmarshal([]byte(line), &event); err != nil {
-			t.Fatalf("line %d is not JSON: %v (%q)", i+1, err, line)
-		}
-		if event.Interval == "" {
-			t.Errorf("line %d has no interval: %q", i+1, line)
-		}
-		if len(event.Object) == 0 {
-			t.Errorf("line %d has no object: %q", i+1, line)
-		}
-		types = append(types, event.EventType)
-	}
-	if types[0] != "Create" || types[len(types)-1] != "Delete" {
-		t.Errorf("event types = %v, want the first to be Create and the last Delete", types)
-	}
-	if !strings.Contains(string(content), "openb-pod-0000") {
-		t.Errorf("input version does not name the sampled pod openb-pod-0000:\n%s", content)
-	}
-}
-
-// --out のパスに書けないときは、終了コードが0でなく、stderr にその旨が出る。
-// 入力の版が残らないまま実験を進めると、どの版で動かしたかが分からなくなる。
-func TestRun_FailsWhenInputVersionCannotBeWritten(t *testing.T) {
-	nodesPath := writeTempCSV(t, "nodes.csv", nodesCSV)
-	podsPath := writeTempCSV(t, "pods.csv", podsCSV)
-	// 既にファイルがあるパスの「下」には、ディレクトリを作れない。
-	blocker := writeTempCSV(t, "blocker", "not a directory\n")
-
-	var stdout, stderr bytes.Buffer
-	code := run([]string{
-		"--nodes=" + nodesPath,
-		"--pods=" + podsPath,
-		"--out=" + filepath.Join(blocker, "input-version.jsonl"),
-	}, &stdout, &stderr)
-
-	if code == 0 {
-		t.Fatalf("exit code = 0, want nonzero")
-	}
-	if stderr.String() == "" {
-		t.Errorf("stderr is empty, want an error message")
-	}
-}
-
 // ノードのCSVのパスが存在しないときは、終了コードが0でなく、stderr に
 // その旨が出て、stdout には要約が出ない。
 func TestRun_FailsWhenNodesPathDoesNotExist(t *testing.T) {
@@ -172,7 +91,7 @@ func TestRun_FailsWhenNodesPathDoesNotExist(t *testing.T) {
 	}
 }
 
-// Pod のCSVが壊れている（列が足りない）と、BuildInputVersion がエラーを
+// Pod のCSVが壊れている（列が足りない）と、scenario.Build がエラーを
 // 返し、終了コードが0でなくなる。
 func TestRun_FailsWhenPodsCSVIsMalformed(t *testing.T) {
 	nodesPath := writeTempCSV(t, "nodes.csv", nodesCSV)

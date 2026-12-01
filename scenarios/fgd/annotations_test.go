@@ -90,7 +90,7 @@ func TestRequestFromAnnotations_RejectsMalformedMilliGPU(t *testing.T) {
 
 // gpuNodeInfo builds the framework.NodeInfo a GPU node of gpuCount GPUs holding pods
 // looks like to a plugin: the GPU count as the Allocatable scalar resource
-// pendingGPUAllocations.nodeState reads (scenarios/clusterdata's buildInputVersionNode
+// pendingGPUAllocations.nodeState reads (the input's node builder
 // sets it the same way), plus enough CPU that the CPU side never decides a test's
 // outcome.
 func gpuNodeInfo(nodeName string, gpuCount int64, pods ...*v1.Pod) *framework.NodeInfo {
