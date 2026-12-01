@@ -1,0 +1,55 @@
+{
+  "title": "FGDとTetrisを比べる報告",
+  "metric_origins": {
+    "unallocatable_gpu_fraction": "FGDの論文",
+    "used_node_count": "FGDの論文",
+    "pending_gpu_request_milli": "FGDの論文",
+    "fragmentation_rate": "FGDの論文",
+    "jct_mean": "Tetrisの論文",
+    "jct_median": "Tetrisの論文",
+    "makespan": "Tetrisの論文",
+    "wait_time_mean": "共通",
+    "unplaceable_free": "共通"
+  },
+  "predictions": {
+    "intro": "流す前に書いた3つの予測と、結果の差（FGD − Tetris）の向きと大きさ。",
+    "items": [
+      {
+        "id": "P1a",
+        "metric": "unallocatable_gpu_fraction",
+        "left": "FGD",
+        "right": "Tetris",
+        "claim": "割り当てられないGPUの割合は、FGDの方が小さい（FGDの主張）"
+      },
+      {
+        "id": "P1b",
+        "metric": "fragmentation_rate",
+        "left": "FGD",
+        "right": "Tetris",
+        "claim": "断片化率は、FGDの方が小さい（FGDの主張）"
+      },
+      {
+        "id": "P2",
+        "metric": "jct_mean",
+        "left": "FGD",
+        "right": "Tetris",
+        "claim": "JCTの平均は、Tetrisの方が小さい（残りの仕事量の少ないPodを先に選ぶため）"
+      },
+      {
+        "id": "P3",
+        "metric": "makespan",
+        "left": "FGD",
+        "right": "Tetris",
+        "claim": "makespanには差が出ない"
+      }
+    ],
+    "note": "反復が1回では信頼区間を出せないため、当たり外れは判定しない。向きと大きさを並べるだけにする。予測していない違いが出た場合も、それは成果として扱う。"
+  },
+  "limitations": [
+    "この実験は判定（当たり外れの統計的な検定）を行わない。反復が1回では信頼区間を出せないため（上の「予測」を参照）。",
+    "Tetrisの再実装は、本文§3.2〜3.4からの拡張を含む: a − ε·pを最大化する形で符号を解釈し、GPUをCPU・メモリと並ぶ1つの資源としてノードの空きの合計に含めている。公平性のつまみ（f）とDAGのbarrierは使わず、ディスク・ネットワーク・リモート資源のペナルティは扱わない。",
+    "縮めたクラスタ（openbの約1/20、ノードの形ごとの割合を保って縮めたもの）の上で動かしている。元の1213台のクラスタでの結果とは異なりうる。",
+    "「置けない空き資源の量」は用語集の定義どおり、投入期間について時間で積分した量で、単位は資源の量×秒（cpuはコア×秒、memoryはバイト×秒）。ほかの指標のような時間平均ではない。",
+    "「置けない空き資源の量」はcpu・memoryについてだけ求めている。待機中のPodのGPUの要求（gpu-milli/gpu-count）は、評価器の記録のtask_immutable.resource_requestには乗らず（request_detailにある）、この指標はresource_requestだけを読むので、GPUについての置けない空き資源は求めていない。"
+  ]
+}

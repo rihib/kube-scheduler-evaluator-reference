@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +14,15 @@ import (
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/internal/gitrepo"
 )
+
+// repoRoot is this repository's root, resolved before any test changes directory.
+var repoRoot = func() string {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		panic(err)
+	}
+	return root
+}()
 
 // runScenario runs the named scenario once with kube-scheduler's default profile, with
 // the record in a temporary directory, and returns the lines of the record after its
@@ -25,19 +35,7 @@ func runScenario(t *testing.T, scenario string) []map[string]any {
 // runScenarioWith is runScenario with the scheduler named by schedulers.
 func runScenarioWith(t *testing.T, scenario, schedulers string) []map[string]any {
 	t.Helper()
-	gitrepo.Init(t)
-	outDir := t.TempDir()
-
-	var stderr bytes.Buffer
-	code := run([]string{
-		"--scenario=" + scenario,
-		"--schedulers=" + schedulers,
-		"--iterations=1",
-		"--out=" + outDir,
-	}, &stderr)
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
-	}
+	outDir := runScenarioInto(t, scenario, schedulers)
 
 	entries, err := os.ReadDir(outDir)
 	if err != nil || len(entries) != 1 {
@@ -56,6 +54,26 @@ func runScenarioWith(t *testing.T, scenario, schedulers string) []map[string]any
 		lines = append(lines, line)
 	}
 	return lines
+}
+
+// runScenarioInto runs the named scenario once with the scheduler named by schedulers and
+// returns the temporary directory its record was written to.
+func runScenarioInto(t *testing.T, scenario, schedulers string) string {
+	t.Helper()
+	gitrepo.Init(t)
+	outDir := t.TempDir()
+
+	var stderr bytes.Buffer
+	code := run([]string{
+		"--scenario=" + scenario,
+		"--schedulers=" + schedulers,
+		"--iterations=1",
+		"--out=" + outDir,
+	}, &stderr)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	return outDir
 }
 
 func transitions(lines []map[string]any, operation string) []map[string]any {
@@ -174,5 +192,29 @@ func TestRun_DevicesRecordsTheKeysAndTheRequestsOfBothKinds(t *testing.T) {
 	}
 	if got := transitions(lines, "complete"); len(got) != tasks {
 		t.Errorf("complete records = %d, want one for each of the %d tasks", len(got), tasks)
+	}
+}
+
+// The record of the devices scenario, whose nodes and Pods have two kinds of devices, is read
+// by the aggregation as it is: the keys and the request detail of the second kind are no
+// reason for it to fail, and the run gets its column in the report.
+func TestRun_DevicesRecordCanBeAggregated(t *testing.T) {
+	recordsDir := runScenarioInto(t, "devices", "tetris")
+	reportDir := t.TempDir()
+
+	// aggregate.py is a script with inline dependencies that uv resolves. Without uv this
+	// check would silently vanish, so the test fails instead of skipping.
+	aggregate := filepath.Join(repoRoot, "aggregate", "aggregate.py")
+	cmd := exec.Command("uv", "run", aggregate, "--records-dir="+recordsDir, "--output-dir="+reportDir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("aggregate.py could not read the record of the devices scenario: %v (output: %s)", err, out)
+	}
+
+	report, err := os.ReadFile(filepath.Join(reportDir, "report.md"))
+	if err != nil {
+		t.Fatalf("failed to read the report: %v", err)
+	}
+	if !strings.Contains(string(report), "Tetris #0") {
+		t.Errorf("the report has no column for the run:\n%s", report)
 	}
 }

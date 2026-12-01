@@ -746,8 +746,8 @@ func TestRun_BothSchedulersRecordsTellEachGPUOfANodeAndTheGPUsAPodAsksFor(t *tes
 				t.Errorf("%s: node capacity = %v, want %s: %v", profile, gotCapacity, key, want)
 			}
 		}
-		if len(gotDetails) != 1 || !reflect.DeepEqual(gotDetails[0], []any{"500", "500"}) {
-			t.Errorf("%s: request_detail of the tasks that ask for a GPU = %v, want one task asking [500 500]", profile, gotDetails)
+		if len(gotDetails) != 1 || !reflect.DeepEqual(gotDetails[0], map[string]any{"shares": []any{"500", "500"}}) {
+			t.Errorf("%s: request_detail of the tasks that ask for a GPU = %v, want one task asking for the shares [500 500]", profile, gotDetails)
 		}
 	}
 }

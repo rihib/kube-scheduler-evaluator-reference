@@ -100,13 +100,11 @@ func TestRun_WritesOneRecordFilePerSchedulerToRealOutputDir(t *testing.T) {
 	}
 }
 
-// このコマンドが書いた記録を、集計のコマンド（aggregate/aggregate.py）が
-// そのまま読んで報告にできる。記録を書く側と読む側は別の言語なので、ヘッダの
-// 項目の名前（aggregate.py の parse_record が必須で読む input.*・execution.*・
-// scheduler.profile）が食い違っても、どちらかのテストだけでは落ちない。報告の
-// 予測の節ができることまで確かめ、ヘッダの scheduler.profile（FGD/Tetris）が
-// 読み側に届いていることを見る（集計は scheduler.profile がちょうど FGD と Tetris
-// のとき報告を書く）。
+// このコマンドが書いた記録を、集計のコマンド（aggregate/aggregate.py）が、この実験の
+// ディレクトリの報告の文章（report.json）と一緒に読んで報告にできる。記録を書く側と
+// 読む側は別の言語なので、ヘッダの項目の名前（input.*・execution.*・scheduler.profile・
+// iteration）が食い違っても、どちらかのテストだけでは落ちない。報告の題と予測の節が
+// 実験の文章から出ていることまで確かめる。
 func TestRun_WritesRecordAggregateCanTurnIntoReport(t *testing.T) {
 	gitrepo.Init(t)
 	nodesPath := writeTempCSV(t, "nodes.csv", runTestNodesCSV)
@@ -133,7 +131,8 @@ func TestRun_WritesRecordAggregateCanTurnIntoReport(t *testing.T) {
 	// 落とす。
 	aggregate := filepath.Join(repoRoot, "aggregate", "aggregate.py")
 	cmd := exec.Command("uv", "run", aggregate,
-		"--records-dir="+recordsDir, "--output-dir="+reportDir)
+		"--records-dir="+recordsDir, "--output-dir="+reportDir,
+		"--report-text="+filepath.Join(repoRoot, "experiments", "fgd-tetris", "report.json"))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("aggregate.py could not read the record this command wrote: %v (output: %s)", err, out)
 	}
@@ -142,23 +141,25 @@ func TestRun_WritesRecordAggregateCanTurnIntoReport(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to read the report aggregate.py wrote: %v", err)
 	}
+	if !strings.HasPrefix(string(report), "# FGDとTetrisを比べる報告") {
+		t.Errorf("the report does not start with the title of the experiment's report text:\n%s", report)
+	}
 	if !strings.Contains(string(report), "## 予測") {
 		t.Errorf("report has no predictions section:\n%s", report)
 	}
 }
 
-// このコマンドが書いた記録を、断片化率の時系列のコマンド（cmd/fragrate）が
-// そのまま読んで系列にできる。fragrate は、記録のヘッダと、記録が
-// register_node で登録する GPU ノード（名前・GPUの枚数・CPUの容量）を、
-// 自分の --nodes/--pods/--seed/--rho/--shrink から組み立て直した入力の版と
-// 照合する。照合する側の
-// 組み立て方が本物の記録の書き方と食い違っていても、手書きの記録を使う
-// cmd/fragrate のテストだけでは落ちないので、ここで本物の記録に通す。
-func TestRun_WritesRecordFragrateCanTurnIntoAFragmentationSeries(t *testing.T) {
+// FGD と Tetris を反復 2 回ずつ流して書いた 4 つの記録を、計測のコマンド（cmd/fragrate）に
+// 記録だけを渡して 4 つの時系列にし、集計のコマンドに記録と時系列と報告の文章を渡すと、
+// スケジューラごと・反復の番号ごとの列と、スケジューラの間の差の信頼区間が出る。入力の
+// トレースも流したときの引数も、計測と集計には渡さない。
+func TestRun_FourRecordsAreMeasuredFromTheRecordsAloneAndAggregated(t *testing.T) {
 	gitrepo.Init(t)
 	nodesPath := writeTempCSV(t, "nodes.csv", runTestNodesCSV)
 	podsPath := writeTempCSV(t, runTestPodsFile, runTestPodsCSV)
 	recordsDir := t.TempDir()
+	seriesDir := t.TempDir()
+	reportDir := t.TempDir()
 
 	var stderr bytes.Buffer
 	code := run([]string{
@@ -167,7 +168,7 @@ func TestRun_WritesRecordFragrateCanTurnIntoAFragmentationSeries(t *testing.T) {
 		"--seed=1",
 		"--shrink=1.0",
 		"--rho=0.03",
-		"--iterations=1",
+		"--iterations=2",
 		"--out=" + recordsDir,
 	}, &stderr, nil, nil)
 	if code != 0 {
@@ -177,35 +178,57 @@ func TestRun_WritesRecordFragrateCanTurnIntoAFragmentationSeries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to read output dir: %v", err)
 	}
-	if len(entries) == 0 {
-		t.Fatalf("no record file was written")
+	if len(entries) != 4 {
+		t.Fatalf("record file count = %d, want 4 (two schedulers, two iterations): %v", len(entries), entries)
 	}
 
-	// fragrate は別のコマンド（別の main パッケージ）なので、本番と同じ形の
-	// 引数で go run から動かす。--seed/--rho/--shrink/--nodes/--pods は、
-	// 上の run に渡したものと同じでなければならない。
-	outputPath := filepath.Join(t.TempDir(), "fragmentation.csv")
-	cmd := exec.Command("go", "run", "./cmd/fragrate",
-		"--nodes="+nodesPath,
-		"--pods="+podsPath,
-		"--seed=1",
-		"--shrink=1.0",
-		"--rho=0.03",
-		"--record="+filepath.Join(recordsDir, entries[0].Name()),
-		"--output="+outputPath,
-	)
-	cmd.Dir = repoRoot
+	// fragrate は別のコマンド（別の main パッケージ）なので、本番と同じ形で動かす。毎回
+	// go run で作り直さないよう、一度だけ作る。
+	fragrate := filepath.Join(t.TempDir(), "fragrate")
+	build := exec.Command("go", "build", "-o", fragrate, "./cmd/fragrate")
+	build.Dir = repoRoot
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("failed to build fragrate: %v (output: %s)", err, out)
+	}
+	for _, e := range entries {
+		stem := strings.TrimSuffix(e.Name(), ".jsonl")
+		outputPath := filepath.Join(seriesDir, stem+".csv")
+		cmd := exec.Command(fragrate, "--record="+filepath.Join(recordsDir, e.Name()), "--output="+outputPath)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("fragrate could not read the record %s from the record alone: %v (output: %s)", e.Name(), err, out)
+		}
+		series, err := os.ReadFile(outputPath)
+		if err != nil {
+			t.Fatalf("failed to read the series fragrate wrote: %v", err)
+		}
+		if lines := strings.Split(strings.TrimRight(string(series), "\n"), "\n"); len(lines) < 2 {
+			t.Errorf("series of %s has %d line(s), want a header and at least one time point:\n%s", e.Name(), len(lines), series)
+		}
+	}
+
+	aggregate := filepath.Join(repoRoot, "aggregate", "aggregate.py")
+	cmd := exec.Command("uv", "run", aggregate,
+		"--records-dir="+recordsDir, "--fragmentation-dir="+seriesDir, "--output-dir="+reportDir,
+		"--report-text="+filepath.Join(repoRoot, "experiments", "fgd-tetris", "report.json"))
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("fragrate could not read the record this command wrote: %v (output: %s)", err, out)
+		t.Fatalf("aggregate.py could not aggregate the four records and their series: %v (output: %s)", err, out)
 	}
-
-	series, err := os.ReadFile(outputPath)
+	report, err := os.ReadFile(filepath.Join(reportDir, "report.md"))
 	if err != nil {
-		t.Fatalf("failed to read the series fragrate wrote: %v", err)
+		t.Fatalf("failed to read the report aggregate.py wrote: %v", err)
 	}
-	lines := strings.Split(strings.TrimRight(string(series), "\n"), "\n")
-	if len(lines) < 2 {
-		t.Errorf("series has %d line(s), want a header and at least one time point:\n%s", len(lines), series)
+	for _, column := range []string{"FGD #0", "FGD #1", "Tetris #0", "Tetris #1"} {
+		if !strings.Contains(string(report), column) {
+			t.Errorf("the report has no column %q:\n%s", column, report)
+		}
+	}
+	if !strings.Contains(string(report), "### FGD − Tetris") {
+		t.Errorf("the report has no difference between the schedulers:\n%s", report)
+	}
+	for _, line := range strings.Split(string(report), "\n") {
+		if strings.HasPrefix(line, "| 断片化率") && strings.Contains(line, "n/a") {
+			t.Errorf("the fragmentation rate of some run is n/a although every record has its series: %s", line)
+		}
 	}
 }
 
