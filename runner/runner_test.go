@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -150,10 +151,10 @@ func baseParams(store *fakeRecordStore, stderr *bytes.Buffer, schedulers ...stri
 		Scenario:            oneNodeOnePodScenario(),
 		Schedulers:          schedulers,
 		Iterations:          1,
-		Identity:            definition.RunIdentity{TraceName: "trace", TraceVersion: "v1", InputSeed: "7", Rho: 0.5},
+		Identity:            definition.RunIdentity{InputID: "input-v1", Seed: "7", Params: map[string]string{"rho": "0.5", "shrink": "0.05"}},
 		RecordWriterFactory: store.factory,
 		ReferenceCommit:     func() (string, error) { return "fake-commit", nil },
-		EvaluatorCommit:     func() (string, error) { return "fake-evaluator-commit", nil },
+		EvaluatorVersion:    func() (string, error) { return "fake-evaluator-version", nil },
 		Stderr:              stderr,
 	}
 }
@@ -256,15 +257,21 @@ func TestRun_FillsHeaderFromIdentityCommitAndSchedulerDescription(t *testing.T) 
 	if len(store.runs) != 1 {
 		t.Fatalf("run count = %d, want 1", len(store.runs))
 	}
-	input, _ := store.runs[0].header["input"].(map[string]any)
-	want := map[string]any{
-		"trace_name": "trace", "trace_version": "v1", "input_seed": "7",
-		"rho": 0.5, "reference_commit": "fake-commit",
+	header := store.runs[0].header
+	input, _ := header["input"].(map[string]any)
+	if input["id"] != "input-v1" || input["seed"] != "7" {
+		t.Errorf("header input.id, input.seed = %v, %v, want input-v1, 7", input["id"], input["seed"])
 	}
-	for k, v := range want {
-		if input[k] != v {
-			t.Errorf("header input.%s = %v, want %v", k, input[k], v)
-		}
+	wantParams := map[string]any{"rho": "0.5", "shrink": "0.05"}
+	if !reflect.DeepEqual(input["params"], wantParams) {
+		t.Errorf("header input.params = %v, want %v", input["params"], wantParams)
+	}
+	execution, _ := header["execution"].(map[string]any)
+	if execution["caller_commit"] != "fake-commit" {
+		t.Errorf("header execution.caller_commit = %v, want fake-commit", execution["caller_commit"])
+	}
+	if execution["evaluator_version"] != "fake-evaluator-version" {
+		t.Errorf("header execution.evaluator_version = %v, want fake-evaluator-version", execution["evaluator_version"])
 	}
 	if got := profileOf(store.runs[0]); got != "FGD" {
 		t.Errorf("header scheduler.profile = %q, want %q", got, "FGD")
@@ -332,13 +339,12 @@ func TestRun_FailsWhenReferenceCommitCannotBeObtained(t *testing.T) {
 	}
 }
 
-// アダプターと記録の先頭の key-value を渡しても、今は使われないだけで流れる。
-func TestRun_AcceptsAdapterAndHeaderKeyValues(t *testing.T) {
+// アダプターを渡しても、今は使われないだけで流れる。
+func TestRun_AcceptsAdapter(t *testing.T) {
 	store := &fakeRecordStore{}
 	var stderr bytes.Buffer
 	p := baseParams(store, &stderr, "tetris")
 	p.Adapter = struct{}{}
-	p.Header = map[string]string{"k": "v"}
 
 	code := Run(context.Background(), p)
 

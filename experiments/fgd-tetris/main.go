@@ -11,14 +11,12 @@ import (
 	"io"
 	"math"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/experiments/fgd-tetris/scenario"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/runner"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
-	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 )
 
 // traceName identifies the input trace in the transition record's header. This
@@ -80,9 +78,9 @@ func run(
 	// version (e.g. "openb_pod_list_default"), so it must name the openb
 	// trace this command only supports; a CSV from another trace would
 	// otherwise make the record's header lie about which trace it ran.
-	traceVersion := strings.TrimSuffix(filepath.Base(*podsPath), ".csv")
-	if !strings.HasPrefix(traceVersion, traceName) {
-		fmt.Fprintf(stderr, "run: --pods file name %q does not start with the %s trace name; this command only supports the %s trace\n", traceVersion, traceName, traceName)
+	inputID := scenario.InputID(*podsPath)
+	if !strings.HasPrefix(inputID, traceName) {
+		fmt.Fprintf(stderr, "run: --pods file name %q does not start with the %s trace name; this command only supports the %s trace\n", inputID, traceName, traceName)
 		return 2
 	}
 
@@ -95,16 +93,11 @@ func run(
 	}
 
 	return runner.Run(context.Background(), runner.Params{
-		Scenario:   runner.Scenario{Name: scenarioName(*targetRho), Events: events},
-		Schedulers: runner.ParseSchedulers(*schedulers),
-		Iterations: *iterations,
-		OutDir:     *outDir,
-		Identity: definition.RunIdentity{
-			TraceName:    traceName,
-			TraceVersion: traceVersion,
-			InputSeed:    strconv.FormatInt(*seed, 10),
-			Rho:          *targetRho,
-		},
+		Scenario:            runner.Scenario{Name: scenarioName(*targetRho), Events: events},
+		Schedulers:          runner.ParseSchedulers(*schedulers),
+		Iterations:          *iterations,
+		OutDir:              *outDir,
+		Identity:            scenario.Identity(inputID, *seed, *targetRho, *nodeShrinkRatio),
 		MetricsURL:          *metricsURL,
 		RecordWriterFactory: recordWriterFactory,
 		ReferenceCommit:     referenceCommitProvider,

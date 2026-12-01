@@ -32,7 +32,7 @@ var repoRoot = func() string {
 // (units/U01.md) this test needs.
 type recordHeader struct {
 	Input struct {
-		Rho float64 `json:"rho"`
+		Params map[string]string `json:"params"`
 	} `json:"input"`
 	Scheduler struct {
 		Profile string `json:"profile"`
@@ -55,7 +55,7 @@ func readHeader(t *testing.T, path string) recordHeader {
 
 // 本物の記録の出力先（一時フォルダ）に向けて動かすと、記録のファイルが2つ
 // できる（units/U06.md のシナリオ2: FGD と Tetris の2本を1つのコマンドで流
-// すと、同じ形の記録が2つ残る）。どちらの1行目も input.rho が指定した値を
+// すと、同じ形の記録が2つ残る）。どちらの1行目も input.params.rho が指定した値を
 // 持ち、scheduler.profile でどちらのスケジューラで動かしたかが区別できる。
 func TestRun_WritesOneRecordFilePerSchedulerToRealOutputDir(t *testing.T) {
 	gitrepo.Init(t)
@@ -88,8 +88,8 @@ func TestRun_WritesOneRecordFilePerSchedulerToRealOutputDir(t *testing.T) {
 	profiles := map[string]bool{}
 	for _, e := range entries {
 		h := readHeader(t, filepath.Join(outDir, e.Name()))
-		if h.Input.Rho != 0.03 {
-			t.Errorf("input.rho = %v, want 0.03", h.Input.Rho)
+		if got := h.Input.Params["rho"]; got != "0.03" {
+			t.Errorf("input.params.rho = %q, want 0.03", got)
 		}
 		profiles[h.Scheduler.Profile] = true
 	}
