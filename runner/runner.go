@@ -36,9 +36,10 @@ type Params struct {
 	// identifier, the seed and the key-values); Run fills in the reference commit and
 	// the scheduler's description.
 	Identity definition.RunIdentity
-	// Adapter is accepted for the evaluator to receive once it can use it; Run does
-	// not pass it on yet.
-	Adapter any
+	// Adapters are the adapters every run of the experiment is given: zero or more, one
+	// for each kind of thing the experiment's nodes and Pods carry beyond what
+	// Kubernetes counts.
+	Adapters []definition.Adapter
 
 	// MetricsURL is where metrics are sent. Empty means no metrics are sent.
 	MetricsURL string

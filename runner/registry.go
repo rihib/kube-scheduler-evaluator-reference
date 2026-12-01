@@ -22,7 +22,7 @@ type Assembly struct {
 	// name.
 	SchedulerName string
 
-	newScenario func(id string, iterations int, generator func(chan<- definition.Event), identity definition.RunIdentity) definition.Scenario
+	newScenario func(id string, iterations int, generator func(chan<- definition.Event), identity definition.RunIdentity, opts ...definition.ScenarioOption) definition.Scenario
 }
 
 // Builder assembles a scheduler for a scenario. It receives the scenario's events
@@ -64,8 +64,9 @@ func KubeScheduler(description, schedulerName string, registry frameworkruntime.
 	return Assembly{
 		Description:   description,
 		SchedulerName: schedulerName,
-		newScenario: func(id string, iterations int, generator func(chan<- definition.Event), identity definition.RunIdentity) definition.Scenario {
-			return evaluator.WithScenario(id, iterations, generator, registry, identity, opts...)
+		newScenario: func(id string, iterations int, generator func(chan<- definition.Event), identity definition.RunIdentity, scenarioOpts ...definition.ScenarioOption) definition.Scenario {
+			spec := definition.KubeSchedulerSpec{Registry: registry, Options: opts}
+			return evaluator.WithScenario(id, iterations, generator, identity, spec, scenarioOpts...)
 		},
 	}
 }
@@ -76,8 +77,9 @@ func Custom(description, schedulerName string, newScheduler func() (definition.S
 	return Assembly{
 		Description:   description,
 		SchedulerName: schedulerName,
-		newScenario: func(id string, iterations int, generator func(chan<- definition.Event), identity definition.RunIdentity) definition.Scenario {
-			return evaluator.WithCustomSchedulerScenario(id, iterations, generator, newScheduler, identity)
+		newScenario: func(id string, iterations int, generator func(chan<- definition.Event), identity definition.RunIdentity, scenarioOpts ...definition.ScenarioOption) definition.Scenario {
+			spec := definition.CustomSchedulerSpec{New: newScheduler}
+			return evaluator.WithScenario(id, iterations, generator, identity, spec, scenarioOpts...)
 		},
 	}
 }
