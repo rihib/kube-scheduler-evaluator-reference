@@ -106,7 +106,7 @@ func run(
 
 	return runner.Run(context.Background(), runner.Params{
 		Scenario:   runner.Scenario{Name: scenarioName(*targetRho), Events: events},
-		Schedulers: splitNames(*schedulers),
+		Schedulers: runner.ParseSchedulers(*schedulers),
 		Iterations: *iterations,
 		OutDir:     *outDir,
 		Identity: definition.RunIdentity{
@@ -120,17 +120,6 @@ func run(
 		ReferenceCommit:     referenceCommitProvider,
 		Stderr:              stderr,
 	})
-}
-
-// splitNames splits a comma-separated list, trimming blanks and dropping empty names.
-func splitNames(list string) []string {
-	var names []string
-	for _, n := range strings.Split(list, ",") {
-		if n = strings.TrimSpace(n); n != "" {
-			names = append(names, n)
-		}
-	}
-	return names
 }
 
 // scenarioName builds a scenario name unique to one target rho.

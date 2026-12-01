@@ -16,14 +16,15 @@ make clean # Stop and clean up
 
 ## Scenarios
 
-The kube-scheduler-evaluator-reference implements the following scenarios:
+Each experiment has its own directory under `experiments/` with its entry point. Choose the schedulers with `--schedulers` (comma-separated names, run in the order written; `default`, `fgd`, `tetris`), where records go with `--out`, and, when you want metrics, where to send them with `--metrics-url`.
 
-- example: A simple scenario that includes an explanation of how to create your own scenario.
-- clusterdata: A scenario for replaying trace data from [alibaba/clusterdata](https://github.com/alibaba/clusterdata).
+- `experiments/example`: A simple scenario that includes an explanation of how to create your own scenario.
+- `experiments/gpu2023`: A scenario for replaying trace data from [alibaba/clusterdata](https://github.com/alibaba/clusterdata). `--nodes` and `--pods` take a file path or a URL.
+- `experiments/fgd-tetris`: Runs FGD and Tetris on a shrunk openb input version.
 
 ## `externalMode`
 
-To enable `externalMode`, pass `true` as the 5th argument to the `evaluator.WithConfig` function.
+To enable `externalMode`, pass `true` as the 5th argument to the `evaluator.WithConfig` function (in `runner/runner.go`).
 
 ```bash
 make ext  # Up and run evaluation in externalMode

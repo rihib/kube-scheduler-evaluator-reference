@@ -54,6 +54,18 @@ type Params struct {
 	Stderr io.Writer
 }
 
+// ParseSchedulers splits a comma-separated list of scheduler names, trimming blanks and
+// dropping empty names.
+func ParseSchedulers(list string) []string {
+	var names []string
+	for _, n := range strings.Split(list, ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			names = append(names, n)
+		}
+	}
+	return names
+}
+
 // Run runs p.Scenario once per scheduler in p.Schedulers, in the order named, and
 // returns the process exit code. Nothing runs if any scheduler is unknown, p.Iterations
 // is below 1, or the reference commit cannot be found.

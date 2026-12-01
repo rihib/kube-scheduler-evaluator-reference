@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -17,12 +16,11 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 )
 
-const Name = "gpu2023"
+// GPU2023Name is the name of the scenario built by GPU2023Events.
+const GPU2023Name = "gpu2023"
 
 const (
 	schedulerName   = "default-scheduler"
-	nodeListURL     = "https://raw.githubusercontent.com/alibaba/clusterdata/refs/heads/master/cluster-trace-gpu-v2023/csv/openb_node_list_all_node.csv"
-	podListURL      = "https://raw.githubusercontent.com/alibaba/clusterdata/refs/heads/master/cluster-trace-gpu-v2023/csv/openb_pod_list_default.csv"
 	defaultInterval = time.Second
 
 	// nodeDeletionDelay is the interval between the last pod creation and the node deletions.
@@ -33,51 +31,34 @@ const (
 	nodeDeletionDelay = 100 * 365 * 24 * time.Hour
 )
 
-func Generator(ch chan<- definition.Event) {
-	nodes, err := nodeGenerator(ch)
+// GPU2023Events builds the events of the full openb scenario from the node list and
+// the pod list in openb's CSV shape: the nodes are created, the pods arrive, and the
+// nodes are deleted after every pod has finished. GPUs are the nvidia.com/gpu
+// extended resource.
+func GPU2023Events(nodeList, podList io.Reader) ([]definition.Event, error) {
+	nodes, events, err := parseNodeRecords(nodeList)
 	if err != nil {
-		panic(err)
+		return nil, err
 	}
-	if err := podGenerator(ch, schedulerName); err != nil {
-		panic(err)
+	podEvents, err := podEvents(podList, schedulerName)
+	if err != nil {
+		return nil, err
 	}
-	nodeDeleter(ch, nodes)
+	events = append(events, podEvents...)
+	return append(events, nodeDeletions(nodes)...), nil
 }
 
-// nodeDeleter deletes all nodes after all pods have finished.
-func nodeDeleter(ch chan<- definition.Event, nodes []*corev1.Node) {
+// nodeDeletions deletes all nodes after all pods have finished.
+func nodeDeletions(nodes []*corev1.Node) []definition.Event {
+	events := make([]definition.Event, 0, len(nodes))
 	for i, node := range nodes {
 		interval := time.Duration(0)
 		if i == 0 {
 			interval = nodeDeletionDelay
 		}
-		ch <- definition.NewEvent(
-			definition.EventTypeDelete,
-			node,
-			interval,
-		)
+		events = append(events, definition.NewEvent(definition.EventTypeDelete, node, interval))
 	}
-}
-
-func nodeGenerator(ch chan<- definition.Event) ([]*corev1.Node, error) {
-	resp, err := http.Get(nodeListURL)
-	if err != nil {
-		return nil, fmt.Errorf("failed to download node list: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status %s while downloading node list", resp.Status)
-	}
-
-	nodes, events, err := parseNodeRecords(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	for _, event := range events {
-		ch <- event
-	}
-
-	return nodes, nil
+	return events
 }
 
 // buildNode builds a Node whose GPUs (if any) are the nvidia.com/gpu
@@ -99,16 +80,9 @@ func buildNode(name string, cpuMilli, memoryMiB, gpuCount int64, model string) *
 
 // name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu_spec,qos,pod_phase,creation_time,deletion_time,scheduled_time
 // openb-pod-0035,16000,32768,1,1000,V100M16|V100M32,LS,Running,9967058,9968575,9967063
-func podGenerator(ch chan<- definition.Event, schedulerName string) error {
-	resp, err := http.Get(podListURL)
-	if err != nil {
-		return fmt.Errorf("failed to download pod list: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("unexpected status %s while downloading pod list", resp.Status)
-	}
-	reader := csv.NewReader(resp.Body)
+func podEvents(podList io.Reader, schedulerName string) ([]definition.Event, error) {
+	var events []definition.Event
+	reader := csv.NewReader(podList)
 	reader.FieldsPerRecord = -1
 	reader.TrimLeadingSpace = true
 
@@ -124,10 +98,10 @@ func podGenerator(ch chan<- definition.Event, schedulerName string) error {
 			break
 		}
 		if err != nil {
-			return fmt.Errorf("csv read error: %w", err)
+			return nil, fmt.Errorf("csv read error: %w", err)
 		}
 		if len(record) < 11 {
-			return fmt.Errorf("clusterdata: malformed record (len=%d)", len(record))
+			return nil, fmt.Errorf("clusterdata: malformed record (len=%d)", len(record))
 		}
 
 		podName := strings.TrimSpace(record[0])
@@ -135,37 +109,37 @@ func podGenerator(ch chan<- definition.Event, schedulerName string) error {
 			continue
 		}
 		if podName == "" {
-			return fmt.Errorf("clusterdata: record with empty pod name")
+			return nil, fmt.Errorf("clusterdata: record with empty pod name")
 		}
 		cpuMilli, err := parseIntField(record[1], "cpu_milli")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		memoryMiB, err := parseIntField(record[2], "memory_mib")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		gpuCount, err := parseIntField(record[3], "num_gpu")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		gpuMilli, err := parseIntField(record[4], "gpu_milli")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		gpuSpec := strings.TrimSpace(record[5])
 		qos := strings.TrimSpace(record[6])
 		creationTime, err := parseIntField(record[8], "creation_time")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		deletionTime, err := parseIntField(record[9], "deletion_time")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		durationSeconds := deletionTime - creationTime
 		if durationSeconds < 0 {
-			return fmt.Errorf("clusterdata: negative execution duration for %s", podName)
+			return nil, fmt.Errorf("clusterdata: negative execution duration for %s", podName)
 		}
 		executionDuration := time.Duration(durationSeconds) * time.Second
 
@@ -188,19 +162,18 @@ func podGenerator(ch chan<- definition.Event, schedulerName string) error {
 
 		intervalSeconds := creationTime - previousCreation
 		if intervalSeconds < 0 {
-			return fmt.Errorf("clusterdata: negative interval between pod creations: %d - %d", creationTime, previousCreation)
+			return nil, fmt.Errorf("clusterdata: negative interval between pod creations: %d - %d", creationTime, previousCreation)
 		}
 		interval := time.Duration(intervalSeconds) * time.Second
 		if interval <= 0 {
 			interval = defaultInterval
 		}
 
-		event := definition.NewEvent(
+		events = append(events, definition.NewEvent(
 			definition.EventTypeCreate,
 			previousJob,
 			interval,
-		)
-		ch <- event
+		))
 
 		previousJob = buildJob(
 			schedulerName,
@@ -217,15 +190,14 @@ func podGenerator(ch chan<- definition.Event, schedulerName string) error {
 	}
 
 	if havePreviousEvent {
-		event := definition.NewEvent(
+		events = append(events, definition.NewEvent(
 			definition.EventTypeCreate,
 			previousJob,
 			defaultInterval,
-		)
-		ch <- event
+		))
 	}
 
-	return nil
+	return events, nil
 }
 
 // buildJob builds the ReplicaSet for a pod whose GPU request (if any) is
@@ -248,9 +220,13 @@ func buildJob(
 	gpuMilliAnnotationKey := fmt.Sprintf("%s/gpu-milli", consts.UserID)
 	job.Spec.Template.Annotations[gpuMilliAnnotationKey] = fmt.Sprintf("%d", gpuMilli)
 
-	gpuQuantity := resource.MustParse(fmt.Sprintf("%d", gpuCount))
-	job.Spec.Template.Spec.Containers[0].Resources.Requests["nvidia.com/gpu"] = gpuQuantity
-	job.Spec.Template.Spec.Containers[0].Resources.Limits["nvidia.com/gpu"] = gpuQuantity
+	// A Pod that needs no GPU asks for none: a zero request would be recorded against
+	// whatever node it lands on, including nodes that have no GPU capacity to hold it.
+	if gpuCount > 0 {
+		gpuQuantity := resource.MustParse(fmt.Sprintf("%d", gpuCount))
+		job.Spec.Template.Spec.Containers[0].Resources.Requests["nvidia.com/gpu"] = gpuQuantity
+		job.Spec.Template.Spec.Containers[0].Resources.Limits["nvidia.com/gpu"] = gpuQuantity
+	}
 
 	return job
 }

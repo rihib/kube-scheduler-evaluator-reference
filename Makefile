@@ -11,22 +11,30 @@ open:
 .PHONY: ext
 ext: down up-ext run
 
+# Each experiment has its own entry point under experiments/. run runs the upstream
+# example scenario; gpu2023 replays the openb trace (downloaded unless --nodes and
+# --pods name local files).
 .PHONY: build
-build: bin/kube-scheduler-evaluator
+build: bin/example bin/gpu2023
 
-bin/kube-scheduler-evaluator: $(shell find . -name '*.go')
-	$(MAKE) do-build
+bin/example: $(shell find . -name '*.go')
+	go build -o bin/example ./experiments/example
+
+bin/gpu2023: $(shell find . -name '*.go')
+	go build -o bin/gpu2023 ./experiments/gpu2023
 
 .PHONY: rebuild
 rebuild:
-	$(MAKE) do-build
-
-do-build:
-	go build -o bin/kube-scheduler-evaluator cmd/main.go
+	go build -o bin/example ./experiments/example
+	go build -o bin/gpu2023 ./experiments/gpu2023
 
 .PHONY: run
-run: build
-	./bin/kube-scheduler-evaluator
+run: bin/example
+	./bin/example --metrics-url=http://localhost:8428
+
+.PHONY: run-gpu2023
+run-gpu2023: bin/gpu2023
+	./bin/gpu2023 --metrics-url=http://localhost:8428
 
 .PHONY: up
 up:
