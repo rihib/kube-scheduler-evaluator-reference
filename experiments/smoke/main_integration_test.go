@@ -157,18 +157,22 @@ func TestRun_DevicesRecordsTheKeysAndTheRequestsOfBothKinds(t *testing.T) {
 	if allocated["gpu#0"] != "1" || allocated["fpga#0"] != "1" {
 		t.Errorf("the first Pod's allocation = %v, want gpu#0 and fpga#0 of 1 each", allocated)
 	}
-	creates := transitions(lines, "create_task")
-	if len(creates) == 0 {
-		t.Fatal("no create_task records")
-	}
-	for _, l := range creates {
-		imm, _ := l["task_immutable"].(map[string]any)
+	var tasks int
+	for _, l := range transitions(lines, "create_task") {
+		imm, ok := l["task_immutable"].(map[string]any)
+		if !ok {
+			continue
+		}
+		tasks++
 		detail, _ := imm["request_detail"].(map[string]any)
 		if detail["gpu"] != float64(1) || detail["fpga"] != float64(1) {
 			t.Errorf("request_detail = %v, want one gpu and one fpga", detail)
 		}
 	}
-	if got := transitions(lines, "complete"); len(got) != len(creates) {
-		t.Errorf("complete records = %d, want one for each of the %d tasks", len(got), len(creates))
+	if tasks != 3 {
+		t.Errorf("tasks created = %d, want 3", tasks)
+	}
+	if got := transitions(lines, "complete"); len(got) != tasks {
+		t.Errorf("complete records = %d, want one for each of the %d tasks", len(got), tasks)
 	}
 }
