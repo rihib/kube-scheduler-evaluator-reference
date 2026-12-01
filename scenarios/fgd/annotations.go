@@ -35,7 +35,8 @@ const (
 // RequestFromAnnotations reads a resource request the way FGD's fragmentation and
 // score calculations see it (Request), out of a Pod's (or a ReplicaSet template's)
 // own containers and annotations: CPU summed over every container's Requests, and, if
-// annotations carries MilliAnnotationKey, how much of a GPU is wanted and how many. It is exported so that both requestFromPod
+// annotations carries MilliAnnotationKey, how much of a GPU is wanted and how many. It is
+// exported so that both requestFromPod
 // (a bound/scheduled Pod) and RequestsFromEvents (a ReplicaSet template, before any
 // Pod exists) build a Request the same way, instead of each reimplementing
 // this parsing — two copies would silently drift the moment the annotation contract

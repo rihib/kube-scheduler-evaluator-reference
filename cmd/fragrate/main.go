@@ -154,8 +154,7 @@ func writeSeriesCSV(path string, rows []seriesRow) error {
 	}
 	// Close explicitly as well as via defer: a buffered write that only fails
 	// at close (a full disk, for instance) would otherwise be reported as a
-	// success, leaving a truncated series behind (cmd/buildinput's
-	// writeInputVersion does the same).
+	// success, leaving a truncated series behind.
 	if err := file.Close(); err != nil {
 		return fmt.Errorf("failed to close %s: %w", path, err)
 	}

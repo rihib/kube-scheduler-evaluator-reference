@@ -11,7 +11,7 @@ import (
 )
 
 // gpu=1: the command filters the node CSV to GPU-having nodes before
-// building the input version (spec.md's decision 8), so a node with gpu=0
+// building the input, so a node with gpu=0
 // would never reach scenario.Build and the pods below (which don't
 // request any GPU) would have no node to fit.
 const nodesCSV = "sn,cpu_milli,memory_mib,gpu,model\n" +

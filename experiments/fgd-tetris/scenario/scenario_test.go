@@ -999,7 +999,7 @@ func TestBuild_ErrorsOnNaNTargetRho(t *testing.T) {
 
 // ===== CSV のパース =====
 
-// buildInputVersionJob が作る Job の cpu・メモリの要求は、CSV の値どおりに
+// buildJob が作る Job の cpu・メモリの要求は、CSV の値どおりに
 // なる。
 func TestBuild_JobCPUMemoryRequestsMatchCSV(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,3,\n")
