@@ -46,21 +46,17 @@ const (
 // place every Request is built, rather than being carried silently into fragmentation
 // and score calculations that assume it always holds.
 //
-// GPUType is always "" (decisions.md's Out of Scope lists GPU model constraints as
-// out of scope: the dataset this experiment runs has no constrained Pod, so this port
-// does not reconstruct a GPU-model constraint from node affinity — the default
-// NodeAffinity Filter plugin, which stays enabled via Plugins' MultiPoint list,
-// already keeps a constrained Pod off a node of the wrong model before Filter or
-// Score ever sees it).
+// GPUType is the model named by ModelAnnotationKey, or "" when the Pod names none.
 func RequestFromAnnotations(containers []v1.Container, annotations map[string]string) (Request, error) {
 	var milliCPU int64
 	for _, c := range containers {
 		milliCPU += c.Resources.Requests.Cpu().MilliValue()
 	}
 
+	gpuType := annotations[ModelAnnotationKey]
 	milliRaw, hasMilli := annotations[MilliAnnotationKey]
 	if !hasMilli {
-		return Request{MilliCPU: milliCPU}, nil
+		return Request{MilliCPU: milliCPU, GPUType: gpuType}, nil
 	}
 	milli, err := strconv.ParseInt(milliRaw, 10, 64)
 	if err != nil {
@@ -76,7 +72,7 @@ func RequestFromAnnotations(containers []v1.Container, annotations map[string]st
 			return Request{}, fmt.Errorf("fgd.RequestFromAnnotations: invalid %s annotation %q: %w", CountAnnotationKey, countRaw, err)
 		}
 	}
-	return Request{MilliCPU: milliCPU, MilliGPU: milli, GPUCount: count}, nil
+	return Request{MilliCPU: milliCPU, MilliGPU: milli, GPUCount: count, GPUType: gpuType}, nil
 }
 
 // RequestsFromEvents reads every Pod an input version submits as an fgd.Request, in
