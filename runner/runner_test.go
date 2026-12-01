@@ -280,8 +280,15 @@ func TestRun_FillsHeaderFromIdentityCommitAndSchedulerDescription(t *testing.T) 
 func TestRun_AssignsPodsToTheChosenScheduler(t *testing.T) {
 	store := &fakeRecordStore{}
 	var stderr bytes.Buffer
-
-	code := Run(context.Background(), baseParams(store, &stderr, "fgd"))
+	// A Pod no profile claims stays pending forever, so the run would never return.
+	done := make(chan int, 1)
+	go func() { done <- Run(context.Background(), baseParams(store, &stderr, "fgd")) }()
+	var code int
+	select {
+	case code = <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("Run did not finish: the Pod was not handed to the chosen scheduler")
+	}
 
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
