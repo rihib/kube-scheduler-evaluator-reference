@@ -356,8 +356,8 @@ func (probeAdapter) Allocation(*corev1.Pod) (definition.Resources, error) {
 func (probeAdapter) Satisfies(definition.RequestDetail, definition.Resources) error { return nil }
 func (probeAdapter) WriteAllocation(*corev1.Binding, definition.Resources) error    { return nil }
 
-// アダプターを渡しても、流れる。
-func TestRun_AcceptsAdapters(t *testing.T) {
+// 渡したアダプターが、evaluator に届き、ノードの容量の記録に出る。
+func TestRun_GivesTheAdaptersToTheEvaluator(t *testing.T) {
 	for _, scheduler := range []string{"tetris", "default"} {
 		t.Run(scheduler, func(t *testing.T) {
 			store := &fakeRecordStore{}
@@ -369,6 +369,15 @@ func TestRun_AcceptsAdapters(t *testing.T) {
 
 			if code != 0 || len(store.runs) != 1 {
 				t.Fatalf("exit code = %d, runs = %d, want 0 and one run (stderr: %s)", code, len(store.runs), stderr.String())
+			}
+			var capacity map[string]any
+			for _, tr := range store.runs[0].transitions {
+				if tr["operation"] == "register_node" && tr["state"] == "resource_capacity" {
+					capacity, _ = tr["after"].(map[string]any)
+				}
+			}
+			if capacity["probe-0"] != "5" {
+				t.Errorf("resource_capacity = %v, want the adapter's probe-0 key of 5", capacity)
 			}
 		})
 	}
