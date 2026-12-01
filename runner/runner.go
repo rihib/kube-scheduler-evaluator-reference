@@ -153,6 +153,9 @@ func (p Params) selectSchedulers() (selected []selectedScheduler, code int, err 
 		return nil, 2, errors.New("no scheduler was named")
 	}
 	registry := DefaultRegistry()
+	for name, build := range p.ExtraSchedulers {
+		registry[name] = build
+	}
 	for _, typed := range p.Schedulers {
 		name, build, err := registry.lookup(typed)
 		if err != nil {
