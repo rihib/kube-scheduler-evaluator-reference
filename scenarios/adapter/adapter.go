@@ -69,3 +69,10 @@ func IndexesOf(kind string, r definition.Resources) ([]int, error) {
 	sort.Ints(indexes)
 	return indexes, nil
 }
+
+// IndexesOfAll lists the numbers of allocation's keys in ascending order, like
+// IndexesOf, but every key must be one of kind's: an adapter writing its allocation
+// must not drop a key it does not own without a word.
+func IndexesOfAll(kind string, allocation definition.Resources) ([]int, error) {
+	return nil, nil
+}

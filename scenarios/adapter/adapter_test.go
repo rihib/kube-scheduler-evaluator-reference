@@ -49,6 +49,39 @@ func TestIndexesOf_FailsOnAKeyOfTheKindThatDoesNotReadAsOne(t *testing.T) {
 	}
 }
 
+func TestIndexesOfAll_ListsTheNumbersOfAnAllocationOfOneKindInAscendingOrder(t *testing.T) {
+	r := definition.NewResources(map[string]int64{"gpu#10": 1, "gpu#2": 1})
+
+	got, err := IndexesOfAll("gpu", r)
+
+	if err != nil {
+		t.Fatalf("IndexesOfAll: %v", err)
+	}
+	if want := []int{2, 10}; !slices.Equal(got, want) {
+		t.Errorf("IndexesOfAll = %v, want %v", got, want)
+	}
+}
+
+func TestIndexesOfAll_FailsOnAKeyThatIsNotOfTheKind(t *testing.T) {
+	for _, other := range []string{"fpga#0", "cpu"} {
+		t.Run(other, func(t *testing.T) {
+			r := definition.NewResources(map[string]int64{"gpu#0": 1, other: 1})
+
+			if got, err := IndexesOfAll("gpu", r); err == nil {
+				t.Errorf("IndexesOfAll = %v, want an error naming %s", got, other)
+			}
+		})
+	}
+}
+
+func TestIndexesOfAll_FailsOnAKeyOfTheKindThatDoesNotReadAsOne(t *testing.T) {
+	r := definition.NewResources(map[string]int64{"gpu#0": 1, "gpu#x": 1})
+
+	if got, err := IndexesOfAll("gpu", r); err == nil {
+		t.Errorf("IndexesOfAll = %v, want an error naming gpu#x", got)
+	}
+}
+
 func TestIndexesOf_AcceptsNothingAsNoIndexes(t *testing.T) {
 	got, err := IndexesOf("gpu", definition.Resources{})
 	if err != nil || len(got) != 0 {
