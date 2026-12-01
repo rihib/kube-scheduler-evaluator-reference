@@ -46,8 +46,8 @@ func TestServiceEvents_CreatesAServiceAndDeletesItAfter100Seconds(t *testing.T) 
 		t.Errorf("replicas = %v, want 1", rs.Spec.Replicas)
 	}
 	for _, annotations := range []map[string]string{rs.Annotations, rs.Spec.Template.Annotations} {
-		if hasKey(annotations, "deadline-duration") || hasKey(annotations, "execution-duration") {
-			t.Errorf("annotations = %v, want neither a deadline nor an execution duration", annotations)
+		if hasKey(annotations, "execution-duration") {
+			t.Errorf("annotations = %v, want no execution duration", annotations)
 		}
 	}
 	nodes := 0
@@ -81,8 +81,8 @@ func TestUnfinishedServiceEvents_NeverDeletesTheService(t *testing.T) {
 	if len(created) != 1 {
 		t.Fatalf("created ReplicaSets = %d, want 1", len(created))
 	}
-	if hasKey(created[0].Annotations, "deadline-duration") || hasKey(created[0].Spec.Template.Annotations, "execution-duration") {
-		t.Errorf("the service has a deadline or an execution duration: %v / %v", created[0].Annotations, created[0].Spec.Template.Annotations)
+	if hasKey(created[0].Spec.Template.Annotations, "execution-duration") {
+		t.Errorf("the service has an execution duration: %v", created[0].Spec.Template.Annotations)
 	}
 	for _, e := range events {
 		if e.EventType() == definition.EventTypeDelete {
@@ -100,6 +100,11 @@ func TestJobEvents_CreatesTwoReplicaSetsOfTheSameController(t *testing.T) {
 	}
 	if created[0].Name == created[1].Name {
 		t.Errorf("both ReplicaSets are named %q, want different names", created[0].Name)
+	}
+	for _, rs := range created {
+		if !hasKey(rs.Spec.Template.Annotations, "execution-duration") {
+			t.Errorf("%s has no execution duration, want a task that ends by itself", rs.Name)
+		}
 	}
 	for _, rs := range created {
 		controller := metav1.GetControllerOf(rs)

@@ -78,8 +78,8 @@ func node() *corev1.Node {
 	return n
 }
 
-// replicaSet is a ReplicaSet of one Pod that asks for half a CPU. It has no deadline and
-// no execution duration, so nothing ends its Pod but the scenario.
+// replicaSet is a ReplicaSet of one Pod that asks for half a CPU. It has no
+// execution duration, so nothing ends its Pod but the scenario.
 func replicaSet(rsName string) *appsv1.ReplicaSet {
 	labels := map[string]string{"app": rsName}
 	request := corev1.ResourceList{
