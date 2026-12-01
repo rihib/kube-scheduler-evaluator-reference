@@ -4,8 +4,13 @@
 package adapter
 
 import (
+	"strconv"
+	"strings"
+
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 )
+
+const keySeparator = "#"
 
 // Adapter is a definition.Adapter whose node keys are named Key(Kind(), n), one for each
 // item the adapter counts on a node.
@@ -19,10 +24,26 @@ type Adapter interface {
 }
 
 // Key returns the key of the index-th item of kind.
-func Key(kind string, index int) string { return "" }
+func Key(kind string, index int) string { return kind + keySeparator + strconv.Itoa(index) }
 
 // ParseKey reads a key Key made. ok is false for any other name.
-func ParseKey(name string) (kind string, index int, ok bool) { return "", 0, false }
+func ParseKey(name string) (kind string, index int, ok bool) {
+	kind, number, found := strings.Cut(name, keySeparator)
+	if !found || kind == "" {
+		return "", 0, false
+	}
+	index, err := strconv.Atoi(number)
+	if err != nil || index < 0 || strconv.Itoa(index) != number {
+		return "", 0, false
+	}
+	return kind, index, true
+}
 
 // ForEvaluator returns as as the evaluator's adapters.
-func ForEvaluator(as []Adapter) []definition.Adapter { return nil }
+func ForEvaluator(as []Adapter) []definition.Adapter {
+	out := make([]definition.Adapter, len(as))
+	for i, a := range as {
+		out[i] = a
+	}
+	return out
+}
