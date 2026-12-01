@@ -140,8 +140,8 @@ github.com/prometheus/procfs v0.15.1 h1:YagwOFzUgYfKKHX6Dr+sHT7km/hxC76UB0leargg
 github.com/prometheus/procfs v0.15.1/go.mod h1:fB45yRUv8NstnjriLhBQLuOUt+WW4BsoGhij/e3PBqk=
 github.com/rihib/kube-scheduler-evaluator v0.0.0-20261129070456-5d9d9a82bd86 h1:mo5Hbu6t4yMS6gO9SVGMeaU2YnLk9jKLEIKF0fc2ah8=
 github.com/rihib/kube-scheduler-evaluator v0.0.0-20261129070456-5d9d9a82bd86/go.mod h1:BIWXp7UrCgE3cI2iPU9y2ZPIbmCgk04tcBULXnGL1l4=
-github.com/rihib/kube-scheduler-evaluator v0.0.0-20261201181645-fd6e4a2864e1 h1:tMJNFZIsJONlhkpxxfUE6KA68W5egL65OjiOElqyJWg=
-github.com/rihib/kube-scheduler-evaluator v0.0.0-20261201181645-fd6e4a2864e1/go.mod h1:BIWXp7UrCgE3cI2iPU9y2ZPIbmCgk04tcBULXnGL1l4=
+github.com/rihib/kube-scheduler-evaluator v0.0.0-20261201183318-3b3b31a85e0a h1:7/SPCYINUJQL57SA62Ps/zWEAR0Xa1RwvjrU9CGIMrQ=
+github.com/rihib/kube-scheduler-evaluator v0.0.0-20261201183318-3b3b31a85e0a/go.mod h1:BIWXp7UrCgE3cI2iPU9y2ZPIbmCgk04tcBULXnGL1l4=
 github.com/rogpeppe/go-internal v1.14.1 h1:UQB4HGPB6osV0SQTLymcB4TgvyWu6ZyliaW0tI/otEQ=
 github.com/rogpeppe/go-internal v1.14.1/go.mod h1:MaRKkUm5W0goXpeCfT7UZI6fk/L7L7so1lCWt35ZSgc=
 github.com/russross/blackfriday/v2 v2.1.0/go.mod h1:+Rmxgy9KzJVeS9/2gXHxylqXiyQDYRxCVz55jmeOWTM=
