@@ -2,14 +2,13 @@ package fgd
 
 import "sort"
 
-// cumulativeShareThreshold is the share of all Pods FGD's classes must cover
-// (Implementation Decisions "出現の多い順に、累積 95% までのクラスを使う").
+// cumulativeShareThreshold is the share of all Pods FGD's classes must cover: the most
+// frequent classes are used until their cumulative share reaches 95%.
 const cumulativeShareThreshold = 0.95
 
-// BuildDistribution computes FGD's arrival task distribution from one run's Pods
-// (Implementation Decisions "到着するタスクの分布"): requests are grouped into classes
-// by equality (comment on Request: "クラスの区別は (CPU, 1 枚あたりの GPU の割合,
-// GPU の枚数, GPU の型) とし、メモリは含めない"); classes are kept, most frequent
+// BuildDistribution computes FGD's arrival task distribution from one run's Pods:
+// requests are grouped into classes by equality (a Request is CPU, the share of each
+// GPU, the number of GPUs and the GPU model, not memory); classes are kept, most frequent
 // first, until their cumulative share of all requests reaches
 // cumulativeShareThreshold; each kept class's Weight is its own share of the kept
 // requests only (not of all requests), so a Distribution's weights always sum to 1.

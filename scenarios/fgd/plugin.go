@@ -3,12 +3,13 @@ package fgd
 import (
 	"context"
 	"fmt"
-	"strconv"
-	"strings"
-
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/kubernetes/pkg/scheduler/framework"
+
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
+	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 )
 
 // gpuSharePlugin is this port of FGD's GPU-sharing bookkeeping (public FGD
@@ -16,7 +17,8 @@ import (
 // that rejects a node with no GPU fitting the Pod's request, a Reserve that picks
 // which GPU(s) to place it at (via ScoreAndGPUIndexes, the same choice fgdScorePlugin
 // scored) and stashes that choice for Bind, and a Bind that both commits the Pod's
-// placement and records the GPU choice on the Pod's own IndexAnnotationKey annotation.
+// placement and records the GPU choice on the Pod, the way the Alibaba adapter writes
+// it.
 type gpuSharePlugin struct {
 	handle  framework.Handle
 	dist    Distribution
@@ -52,8 +54,7 @@ func (p *gpuSharePlugin) Filter(_ context.Context, _ *framework.CycleState, pod 
 
 // fits reports whether node has enough free GPU capacity for req, the same fit test
 // ScoreAndGPUIndexes' two branches use to decide whether a placement exists at all
-// (decisions.md "1 枚に満たない要求"/"1 枚以上の要求"), without needing dist or
-// computing an actual score: Filter only needs a yes/no answer, and fragmentation
+// without needing dist or computing an actual score: Filter only needs a yes/no answer, and fragmentation
 // never affects whether a placement exists, only which one Score/Reserve prefers.
 func fits(node NodeState, req Request) bool {
 	if req.GPUCount == 1 && req.MilliGPU < gpuCapacityMilli {
@@ -74,9 +75,8 @@ func fits(node NodeState, req Request) bool {
 }
 
 // gpuIndexesStateKey is where Reserve stashes its GPU choice in the scheduling
-// cycle's CycleState, for Bind to read back (Implementation Decisions "GPU の
-// annotation の形"/decisions.md's reactor comment: "gpu-index は、Binding の
-// annotation に入れ、書き込みを 1 回にする"). Reserve cannot write the Pod's
+// cycle's CycleState, for Bind to read back, so that the Pod's GPU allocation is
+// written once, on the Binding's annotations. Reserve cannot write the Pod's
 // annotations itself: it runs inside kube-scheduler's synchronous scheduling cycle,
 // which this evaluator's event loop is itself waiting on, so a Patch call from there
 // back into the same (single-threaded, in-process) fake API server never returns.
@@ -116,16 +116,16 @@ func (p *gpuSharePlugin) Reserve(_ context.Context, state *framework.CycleState,
 	if err != nil {
 		// Filter already confirmed this node fits req, so reaching this means the
 		// node's state changed between Filter and Reserve in a way this single-
-		// threaded evaluator's event loop (units/U04.md "呼ぶ時機": one event handled
-		// at a time) should not allow; surfacing it as an error status rather than
-		// silently skipping the Pod keeps that assumption checked.
+		// threaded evaluator's event loop (one event handled at a time) should not
+		// allow; surfacing it as an error status rather than silently skipping the Pod
+		// keeps that assumption checked.
 		return framework.AsStatus(fmt.Errorf("fgd.gpuSharePlugin.Reserve: node %s no longer fits the pod's request: %w", nodeName, err))
 	}
 	state.Write(gpuIndexesStateKey, &gpuIndexesStateData{indexes: gpuIndexes, milli: req.MilliGPU})
-	// Recorded immediately (round1 レビューの correctness Must), not only on
-	// CycleState: a second Pod's Filter/Reserve/Score may run (and build this node's
-	// state) before this Pod's own Bind makes gpuIndexes visible on its annotations, and
-	// it must see this choice as already using the node's GPU share.
+	// Recorded immediately, not only on CycleState: a second Pod's
+	// Filter/Reserve/Score may run (and build this node's state) before this Pod's own
+	// Bind makes gpuIndexes visible on its annotations, and it must see this choice as
+	// already using the node's GPU share.
 	p.pending.set(nodeName, pod.UID, gpuIndexes, req.MilliGPU)
 	return nil
 }
@@ -155,13 +155,12 @@ func (p *gpuSharePlugin) Bind(ctx context.Context, state *framework.CycleState, 
 	}
 	if data, err := state.Read(gpuIndexesStateKey); err == nil {
 		gd := data.(*gpuIndexesStateData)
-		indexStrs := make([]string, len(gd.indexes))
-		for i, idx := range gd.indexes {
-			indexStrs[i] = strconv.Itoa(idx)
+		allocation := make(map[string]int64, len(gd.indexes))
+		for _, idx := range gd.indexes {
+			allocation[adapter.Key(alibaba.Kind, idx)] = gd.milli
 		}
-		binding.Annotations = map[string]string{
-			IndexAnnotationKey: strings.Join(indexStrs, "-"),
-			MilliAnnotationKey: strconv.FormatInt(gd.milli, 10),
+		if err := (alibaba.Adapter{}).WriteAllocation(binding, definition.NewResources(allocation)); err != nil {
+			return framework.AsStatus(fmt.Errorf("fgd.gpuSharePlugin.Bind: %w", err))
 		}
 	}
 	if err := p.handle.ClientSet().CoreV1().Pods(binding.Namespace).Bind(ctx, binding, metav1.CreateOptions{}); err != nil {

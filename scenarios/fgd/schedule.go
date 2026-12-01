@@ -23,11 +23,10 @@ const (
 // Registry registers this port's two out-of-tree plugins (public FGD implementation's
 // GpuSharePlugin and FGDScorePlugin) for scheduler.WithFrameworkOutOfTreeRegistry.
 // dist is shared by both: GPUShareName's Reserve step and FGDScoreName's Score step
-// must choose the same GPU indexes for the same (node, request) (units/U05.md "移植が
-// 正しいか"), which only holds if they consult the same arrival task distribution.
+// must choose the same GPU indexes for the same (node, request), which only holds if
+// they consult the same arrival task distribution.
 func Registry(dist Distribution) frameworkruntime.Registry {
-	// Shared by both plugin instances this profile creates (round1 レビューの
-	// correctness Must): GPUShareName's Filter/Reserve/Unreserve and FGDScoreName's
+	// Shared by both plugin instances this profile creates: GPUShareName's Filter/Reserve/Unreserve and FGDScoreName's
 	// Score must all see the same GPU choices that are pending (made by Reserve but
 	// not yet visible on a Pod's own annotations), or one of them could compute a
 	// Node's free GPU share as if a pending choice did not exist.
@@ -42,8 +41,8 @@ func Registry(dist Distribution) frameworkruntime.Registry {
 	}
 }
 
-// profile builds the KubeSchedulerProfile this port runs with (decisions.md "Score は
-// FGD だけを有効にする。既定の Filter（CPU とメモリ）は残す"): kube-scheduler's own
+// profile builds the KubeSchedulerProfile this port runs with, which scores with FGD
+// alone and keeps the default Filters (CPU and memory): kube-scheduler's own
 // fully-defaulted default profile (schedulerlatest.Default, the same defaulting
 // cmd/kube-scheduler applies to a KubeSchedulerConfiguration file — including the
 // typed PluginConfig.Args every in-tree plugin that needs one requires, which
@@ -77,9 +76,8 @@ func profile(schedulerName string) (schedulerapi.KubeSchedulerProfile, error) {
 }
 
 // SchedulerOptions returns the registry and scheduler.Options that run FGD under
-// kube-scheduler on schedulerName (Implementation Decisions "FGD の移植"), for
-// definition.NewScenario's registry and opts parameters (units/U04.md
-// KubeSchedulerSpec).
+// kube-scheduler on schedulerName, for the registry and options of a
+// definition.KubeSchedulerSpec.
 func SchedulerOptions(schedulerName string, dist Distribution) (frameworkruntime.Registry, []scheduler.Option, error) {
 	p, err := profile(schedulerName)
 	if err != nil {
