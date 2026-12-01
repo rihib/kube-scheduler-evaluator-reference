@@ -173,7 +173,7 @@ func registeredGPUNodes(lines []transitionLine) (map[string]expectedNode, error)
 // by the one figure both sides carry: its CPU request (round3 review,
 // correctness Must).
 //
-// The record's header names --pods only by its file name (trace_version), so
+// The record's header names --pods only by its file name (input.id), so
 // without this check a Pod CSV whose *contents* were rewritten under the same
 // name — the normal way an experiment varies its conditions — passes every
 // other check while building a different input version: a different

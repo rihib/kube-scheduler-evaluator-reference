@@ -49,7 +49,7 @@ func referenceCommitFromGit(revParseOut, statusOut string) string {
 }
 
 // ReferenceCommit returns reference's own commit, the same way
-// record.EvaluatorCommit does for the evaluator module: build info's
+// record.EvaluatorVersion does for the evaluator module: build info's
 // vcs.revision when available, falling back to asking git directly when it
 // is not. Only passing a package path to "go build" embeds vcs information,
 // so the git fallback is the path an experiment takes when run the normal
