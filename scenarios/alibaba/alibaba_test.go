@@ -363,6 +363,13 @@ func TestChoose_FailsOnARequestWhoseSharesDiffer(t *testing.T) {
 	}
 }
 
+func TestChoose_FailsOnARequestWhoseShareIsNoNumber(t *testing.T) {
+	_, _, err := Adapter{}.Choose(resources(map[string]int64{"gpu#0": 1000}), detailOf(t, "half"))
+	if err == nil {
+		t.Error("Choose of a request whose share is no number succeeded, want an error")
+	}
+}
+
 func TestChoose_AsksForNothingWhenTheDetailIsZero(t *testing.T) {
 	got, ok, err := Adapter{}.Choose(resources(map[string]int64{"gpu#0": 1000}), definition.RequestDetail{})
 	if err != nil || !ok || got != (definition.Resources{}) {
