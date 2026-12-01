@@ -26,6 +26,9 @@ const (
 	MilliAnnotationKey = "alibabacloud.com/gpu-milli"
 	CountAnnotationKey = "alibabacloud.com/gpu-count"
 	IndexAnnotationKey = "alibabacloud.com/gpu-index"
+	// ModelAnnotationKey names the GPU model a Pod is constrained to, the key FGD's
+	// public implementation reads for Request.GPUType.
+	ModelAnnotationKey = "alibabacloud.com/gpu-card-model"
 )
 
 // RequestFromAnnotations reads a resource request the way FGD's fragmentation and

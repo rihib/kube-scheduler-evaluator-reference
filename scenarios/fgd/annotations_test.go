@@ -53,6 +53,30 @@ func TestRequestFromAnnotations_AcceptsMilliGPUInRange(t *testing.T) {
 	}
 }
 
+// Pod に GPU の型の annotation があれば Request.GPUType になり、無ければ空になる。
+func TestRequestFromAnnotations_ReadsGPUTypeWhenThePodHasOne(t *testing.T) {
+	typed, err := RequestFromAnnotations(containersWithCPU(1000), map[string]string{
+		MilliAnnotationKey: "500",
+		ModelAnnotationKey: "V100M32",
+	})
+	if err != nil {
+		t.Fatalf("RequestFromAnnotations error = %v, want nil", err)
+	}
+	if typed.GPUType != "V100M32" {
+		t.Errorf("GPUType = %q, want %q", typed.GPUType, "V100M32")
+	}
+
+	untyped, err := RequestFromAnnotations(containersWithCPU(1000), map[string]string{
+		MilliAnnotationKey: "500",
+	})
+	if err != nil {
+		t.Fatalf("RequestFromAnnotations error = %v, want nil", err)
+	}
+	if untyped.GPUType != "" {
+		t.Errorf("GPUType = %q, want empty when the Pod names no model", untyped.GPUType)
+	}
+}
+
 // -1 の "gpu-milli" のケースは ParseInt 自体は通るが、範囲検査（1〜1000）で
 // 弾かれる。範囲外の値が ParseInt のエラーと混同されないことを確かめる。
 func TestRequestFromAnnotations_RejectsMalformedMilliGPU(t *testing.T) {
