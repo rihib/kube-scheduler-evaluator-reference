@@ -79,7 +79,7 @@ class RunRecord:
     header: RunHeader
     transitions: list[Transition]
     # True when the file's last line was not valid JSON: the write was very likely
-    # interrupted mid-line (units/U04.md "着手時に決めること"). That line is dropped;
+    # interrupted mid-line. That line is dropped;
     # callers should exclude a truncated record instead of treating its cut-off
     # point as a genuine end of observation.
     truncated: bool = False
@@ -106,8 +106,7 @@ class _World:
     GPU totals, the used-node count, and the set of currently-pending
     instances are maintained incrementally here (updated by the handler that
     changes them) rather than recomputed by scanning every node or every
-    instance ever created each time a caller asks (round1 review,
-    correctness/performance Must): at openb's scale (U08) a full scan of
+    instance ever created each time a caller asks: at the scale of a trace of thousands of Pods a full scan of
     `instance_status` — which only ever grows, to the trace's total Pod count,
     and never shrinks — on every one of ~15,000+ time points made
     compute_experiment_metrics' replay loop O(time points x Pods), too slow
@@ -130,20 +129,17 @@ class _World:
         self.pending_instances: set[str] = set()
         self._gpu_capacity_total = 0.0
         self._gpu_allocated_total = 0.0
-        # _node_instance_count is exact integer bookkeeping (round1 review,
-        # correctness Must): _used_node_count used to sum node_allocated's
+        # _node_instance_count is exact integer bookkeeping: _used_node_count used to sum node_allocated's
         # float amounts and test for > 0, but release's float subtraction
         # (aggregate.py's own add/subtract of parsed quantities) leaves a
-        # nonzero residue on about a quarter of openb's Pods (whose cpu_milli
-        # is not a multiple of a power of two), which this bookkeeping is
-        # immune to because it counts *instances*, not resource amounts.
+        # nonzero residue for Pods whose cpu is not a multiple of a power of two
+        # (milli-CPU amounts are not exact in binary floating point), which this
+        # bookkeeping is immune to because it counts *instances*, not resource amounts.
         self._node_instance_count: dict[str, int] = {}
         self._used_node_count = 0
 
     def apply(self, tr: Transition, time_val: float, on_wait=None) -> None:
-        # Dispatches on operation name (round1 review, maintainability IMO: the
-        # previous single if/elif chain over both operation and state exceeded the
-        # project's cyclomatic-complexity threshold). Each handler still checks
+        # Dispatches on operation name. Each handler still checks
         # tr.state itself where one operation writes more than one mutable state.
         handler = self._HANDLERS.get(tr.operation)
         if handler is not None:
@@ -249,7 +245,7 @@ class _World:
 
     def used_node_count(self) -> int:
         """使われたノードの数: ノードのうち、割り当てのあるPodが1つ以上あるもの
-        (decisions.md「集計と報告」), maintained incrementally (O(1))."""
+        , maintained incrementally (O(1))."""
         return self._used_node_count
 
     def resource_names(self) -> set[str]:
@@ -272,7 +268,7 @@ class _World:
 
     def pending_task_requests(self) -> list[dict[str, float]]:
         """Every currently-pending instance's task request, read off the live
-        pending_instances set (round1 review, performance Must) instead of
+        pending_instances set instead of
         filtering instance_status — which keeps every instance this run has
         ever created, so a from-scratch filter costs O(every instance ever
         created) each time this is called, not O(instances pending right
@@ -287,10 +283,7 @@ class _World:
 def _resource_free_aggregates(world: _World, resources: set[str]) -> tuple[dict[str, float], dict[str, float]]:
     """Per resource, the cluster-wide total free amount and the single largest
     per-node free amount — computed once per interval and reused for every
-    pending task, instead of being rescanned for each one (round1 review,
-    Critical: rescanning every node for every pending task made
-    _is_fragmentation_blocked O(pending tasks x nodes x resources) per
-    interval, which does not finish at openb's scale)."""
+    pending task, instead of being rescanned for each one."""
     free_sum: dict[str, float] = {}
     free_max: dict[str, float] = {}
     for r in resources:
@@ -302,21 +295,21 @@ def _resource_free_aggregates(world: _World, resources: set[str]) -> tuple[dict[
 
 def _is_fragmentation_blocked(pending_requests: Sequence[dict[str, float]], free_sum: dict[str, float], free_max: dict[str, float]) -> bool:
     """True if some pending task's request fits the cluster's aggregate free
-    resources but fits no single node (experiment.md 3.4's 置けない空き資源の量).
+        resources but fits no single node (experiment.md 3.4's 置けない空き資源の量).
 
-    Takes the caller's own pending_requests (world.pending_task_requests())
-    rather than world itself, so a caller that already computed it once this
-    time point (e.g. to derive which resources even need checking) does not
-    pay for a second pass over the live pending set.
+        Takes the caller's own pending_requests (world.pending_task_requests())
+        rather than world itself, so a caller that already computed it once this
+        time point (e.g. to derive which resources even need checking) does not
+        pay for a second pass over the live pending set.
 
-    Checks each required resource's own max independently rather than scanning
-    every node to find one that satisfies all of a task's resources at once
-    (round1 review, Critical — see _resource_free_aggregates). This can miss a
-    real fragmentation case where every resource individually has *some* node
-    with enough of it, but no *single* node has enough of all of them
-    together; it never reports fragmentation that is not real, because a
-    resource whose own max is too small rules out every node on that resource
-    alone.
+        Checks each required resource's own max independently rather than scanning
+        every node to find one that satisfies all of a task's resources at once
+    . This can miss a
+        real fragmentation case where every resource individually has *some* node
+        with enough of it, but no *single* node has enough of all of them
+        together; it never reports fragmentation that is not real, because a
+        resource whose own max is too small rules out every node on that resource
+        alone.
     """
     for request in pending_requests:
         if not any(amount > 0 for amount in request.values()):
@@ -332,11 +325,11 @@ def _is_fragmentation_blocked(pending_requests: Sequence[dict[str, float]], free
 
 @dataclass(frozen=True)
 class DiffResult:
-    """A - B for one metric, across input versions (decisions.md).
+    """A - B for one metric, across input versions.
 
     raw holds the single value when there is exactly one version; ci holds the
     bootstrap 95% confidence interval when there are more than one. Exactly one
-    of the two is set — enforced below (round1 review, maintainability IMO),
+    of the two is set — enforced below,
     so a DiffResult that violates it fails at construction instead of later,
     confusingly, inside _format_diff reading the unset field.
     """
@@ -358,10 +351,9 @@ def bootstrap_diff(per_version_diffs: Sequence[float], *, seed: int, iterations:
     generator is built from it on every call, so this metric's CI depends only
     on (per_version_diffs, seed) and not on how many other metrics were
     bootstrapped first against a shared generator. That keeps this seam stable
-    across decisions.md's later step of scaling up the number of input versions
-    and iterations (rihib:interface-judge round 1, Must 1): adding a version
-    only changes the length of per_version_diffs, not this function's inputs'
-    shape, and no other metric's result shifts because of it.
+    when the number of versions or iterations grows: adding one only changes the
+    length of per_version_diffs, not this function's inputs' shape, and no other
+    metric's result shifts because of it.
     """
     if len(per_version_diffs) == 1:
         return DiffResult(raw=per_version_diffs[0], ci=None)
@@ -387,7 +379,7 @@ def _format_optional(value: float | None, digits: int = 4) -> str:
 
 
 class FileReportWriter:
-    """The real report-writing adapter (decisions.md): writes to files under
+    """The real report-writing adapter: writes to files under
     output_dir."""
 
     def __init__(self, output_dir: Path) -> None:
@@ -575,15 +567,12 @@ def main() -> None:
 
 def parse_record(text: str) -> RunRecord:
     """Parses one run's raw JSONL record text (header line + transition lines)
-    into a RunRecord. This is the pure parsing step (module 4's side, per
-    rihib:interface-judge's review): it always runs for real, never behind a
-    Fake, so every parsing edge case — missing fields, an unknown operation
+    into a RunRecord. This is the pure parsing step: it always runs for real,
+    never behind a Fake, so every parsing edge case — missing fields, an unknown operation
     name, a cut-off last line — gets real unit test coverage.
 
     If the last non-empty line is not valid JSON, the write was very likely
-    interrupted mid-line (units/U04.md "着手時に決めること": a short-but-complete
-    run and a run cut off mid-write look identical once the cut lands exactly on
-    a line boundary, but a cut mid-line is detectable). That line is dropped and
+    interrupted mid-line. That line is dropped and
     the record comes back with truncated=True. Any other malformed line is a
     hard error: it is not explained by a mid-write cut, so it is a genuine
     parsing failure the caller should not silently paper over.
@@ -607,9 +596,7 @@ def parse_record(text: str) -> RunRecord:
         if not isinstance(line, dict):
             # Valid JSON, but not a record line. Checked here so the caller
             # gets this module's own ValueError, naming the line, instead of a
-            # TypeError from subscripting it further down (round3 review,
-            # correctness IMO: run()'s except does not catch that, so a
-            # corrupt record killed the command without naming its file).
+            # TypeError from subscripting it further down.
             # Hence also the noqa. TRY004 is for type bugs in calling code,
             # which should crash as a TypeError; this is bad data in the file
             # itself, which run() should report as a parse failure instead.
@@ -620,8 +607,7 @@ def parse_record(text: str) -> RunRecord:
         if not isinstance(h[field], dict):
             # The header line being an object is not enough: these three
             # sections are read one level deeper, so a bare value here reached
-            # the same TypeError the check above exists to prevent (round4
-            # review, correctness IMO).
+            # the same TypeError the check above exists to prevent.
             raise ValueError(f'header field "{field}" is not a JSON object: {h[field]!r}')  # noqa: TRY004
     header = RunHeader(
         evaluation_id=h["evaluation_id"],
@@ -659,7 +645,7 @@ def read_record_texts_from_folder(folder: Path) -> list[tuple[Path, str]]:
     path and raw text, unparsed. Parsing (parse_record) always runs for real
     afterwards, so this seam is only ever asked to supply bytes, never to
     judge whether a record is complete. The path travels with the text so a
-    parse failure can say which file it came from (round1 review, IMO)."""
+    parse failure can say which file it came from."""
     return [(p, p.read_text(encoding="utf-8")) for p in sorted(Path(folder).glob("*.jsonl"))]
 
 
@@ -702,8 +688,7 @@ def parse_time(value: str) -> float:
     return seconds
 
 
-# --- U07's experiment report: both papers' metrics, under their own definitions
-# (decisions.md "集計と報告", spec.md decisions 11/12) ---
+# --- the metrics of a run, and the fragmentation series it is paired with ---
 
 
 @dataclass(frozen=True)
@@ -712,10 +697,9 @@ class FragmentationRow:
     command) fragmentation time series: the amount of fragmentation (FGD's
     ported FragmentationAmount, summed over every GPU node), the cluster's
     total free GPU share, and the total GPU share requested by Pods still
-    pending at this time, all in milli-GPU units. fragrate must build this
-    series itself: a still-pending Pod's GPU-share request is not in this
-    module's own Transition data (units/U07.md decision 10's annotation-based
-    GPU-sharing scheme only records it once a Pod binds)."""
+    pending at this time, all in milli-GPU units. It comes from the fragrate
+    command, which measures it on the same record: the fragmentation amount
+    needs the arrival distribution of every task's request."""
 
     time: str
     fragmentation_amount_milli: float
@@ -755,10 +739,10 @@ def _time_integral(samples: Sequence[tuple[float, float]], window: tuple[float, 
     empty or window is empty (end <= start).
 
     Separate from _time_weighted_average because the two metrics' own
-    definitions differ in exactly this way (round3 review, correctness Must):
+    definitions differ in exactly this way:
     GLOSSARY.md defines 置けない空き資源の量 as an integral ("資源ごとの空きの
-    合計を時間で積分した量"), while spec.md decision 11's load metrics are
-    averages over the submission period.
+    合計を時間で積分した量"), while the load metrics are averages over the
+    submission period.
     """
     if not samples:
         return None
@@ -788,12 +772,13 @@ def _time_weighted_average(samples: Sequence[tuple[float, float]], window: tuple
 
 @dataclass(frozen=True)
 class ExperimentMetrics:
-    """One run's metrics for U07's report (spec.md decision 12): FGD's paper
+    """One run's metrics: the load metrics of the FGD paper
     (unallocatable_gpu_fraction, used_node_count, pending_gpu_request_milli,
-    fragmentation_rate), Tetris's paper (jct_mean, jct_median, makespan), and
-    the metrics common to both (wait_time_mean, unplaceable_free). Each field
+    fragmentation_rate), the completion metrics of the Tetris paper (jct_mean,
+    jct_median, makespan), and the ones both use (wait_time_mean,
+    unplaceable_free). Each field
     is None (or, for unplaceable_free, a resource missing from the dict) when
-    its own run had nothing to measure it from (spec.md decision 11's
+    its own run had nothing to measure it from (the
     submission-period metrics need at least one create_task; JCT/makespan
     need at least one completion; 待機時間 needs at least one instance that
     started).
@@ -818,10 +803,10 @@ def compute_experiment_metrics(
     transitions: Sequence[Transition],
     fragmentation_rows: Sequence[FragmentationRow],
 ) -> ExperimentMetrics:
-    """Computes one run's ExperimentMetrics (spec.md decision 12) from its
-    transition record and fragrate's fragmentation time series.
+    """Computes one run's ExperimentMetrics from its transition record and the
+    fragmentation time series fragrate wrote for it.
 
-    spec.md decision 11 splits the metrics by which period they cover:
+    The metrics are split by which period they cover:
     unallocatable_gpu_fraction, used_node_count, fragmentation_rate and
     pending_gpu_request_milli are time-weighted averages restricted to the
     submission_period (ρ is defined over that period, so the load metrics
@@ -835,12 +820,12 @@ def compute_experiment_metrics(
     *fraction* metric would be; that would mix in a partial, in-progress wait
     and distort this metric's actual-duration average).
 
-    unplaceable_free never gets a GPU entry (round1 review, correctness
-    Must): a pending task's own request (task_immutable.resource_request,
-    read off a Pod's container resources) never carries a GPU share at all —
-    decisions.md's annotation-based GPU-sharing scheme only ever puts it on
-    the Pod template's own annotations — so a GPU resource's "blocked" state
-    would really be CPU/memory's blocked state relabeled with a GPU's name.
+    unplaceable_free never gets a GPU entry: a pending task's resource_request
+    (task_immutable.resource_request, read off a Pod's container resources)
+    never carries a GPU share; the share is in the task's request_detail, which
+    this metric does not read. A GPU resource's "blocked" state taken from
+    resource_request would really be CPU/memory's blocked state relabeled with
+    a GPU's name.
     Restricting the resources checked here to the ones that appear in some
     task's own request (tracked_resources below: always cpu/memory, never
     gpu#N) keeps that mislabeling from happening, and also keeps this loop
@@ -852,7 +837,7 @@ def compute_experiment_metrics(
 
     # The resources 置けない空き資源の量 is reported for, fixed for the whole
     # run rather than read off whichever Pods happen to be pending at one time
-    # point (round2 review, correctness Must): _time_weighted_average treats
+    # point: _time_weighted_average treats
     # each sample's value as holding until the next sample, so a time point
     # that adds no sample at all leaves the previous "blocked" amount standing
     # for the rest of the window — the exact opposite of what a resolved
@@ -925,13 +910,11 @@ def compute_experiment_metrics(
         {r: total for r in unplaceable_samples if (total := _time_integral(unplaceable_samples[r], window)) is not None} if window else {}
     )
 
-    # A row with no free GPU at all contributes a rate of 0, not no sample
-    # (round2 review, correctness Must): nothing can be fragmented when
-    # nothing is free (fragrate's own fragmentation_amount_milli is 0 there
-    # too), and dropping the row would instead leave the previous rate
-    # standing for that whole stretch of the window — see
-    # _time_weighted_average's step function — inflating 断片化率, U07's
-    # central metric.
+    # A row with no free GPU at all contributes a rate of 0, not no sample: nothing
+    # can be fragmented when nothing is free (fragrate's own
+    # fragmentation_amount_milli is 0 there too), and dropping the row would instead
+    # leave the previous rate standing for that whole stretch of the window (see
+    # _time_weighted_average's step function), inflating 断片化率.
     fragmentation_samples = [
         (
             parse_time(row.time),

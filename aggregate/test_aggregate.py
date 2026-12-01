@@ -125,7 +125,7 @@ def test_parse_record_raises_when_the_file_is_empty() -> None:
 
 
 def test_parse_record_marks_truncated_when_the_last_line_is_cut_mid_write() -> None:
-    # A write interrupted mid-line (units/U04.md "着手時に決めること") leaves a
+    # A write interrupted mid-line leaves a
     # dangling fragment, not valid JSON, on the last line.
     text = record_text(sample_header(), SAMPLE_TRANSITIONS) + '{"time": "2024-01-01T00:00:20'
 
@@ -167,7 +167,7 @@ def test_parse_record_raises_when_only_line_is_cut_mid_write() -> None:
 
 
 def test_parse_record_raises_when_the_header_line_is_not_a_json_object() -> None:
-    # round3 review, correctness IMO: a line that is valid JSON but not an
+    # a line that is valid JSON but not an
     # object is a malformed record, which run() reports with the file's name.
     # Without this check it crashed deeper in with a TypeError that run()'s
     # narrowed except does not catch, so the reader never learned which file
@@ -184,7 +184,7 @@ def test_parse_record_raises_when_a_transition_line_is_not_a_json_object() -> No
 
 @pytest.mark.parametrize("field", ["input", "execution", "scheduler"])
 def test_parse_record_raises_when_a_header_section_is_not_a_json_object(field: str) -> None:
-    # round4 review, correctness IMO: the header line being an object is not
+    # the header line being an object is not
     # enough. Its sections are read one level deeper, so a record where one of
     # them is a bare value crashed with a TypeError that run()'s except does
     # not catch, losing the name of the file that was corrupt.
@@ -243,7 +243,7 @@ def test_parse_time_same_instant_is_equal() -> None:
 
 
 def test_parse_time_handles_a_non_utc_offset() -> None:
-    # Round1 review, test IMO: the +HH:MM/-HH:MM branch (record.go's time format
+    # the +HH:MM/-HH:MM branch (record.go's time format
     # can carry one, even though the evaluator always writes "Z" today) had no
     # test.
     utc = aggregate.parse_time("2024-01-01T00:00:00.000000000Z")
@@ -252,7 +252,7 @@ def test_parse_time_handles_a_non_utc_offset() -> None:
 
 
 def test_parse_time_rejects_an_invalid_string() -> None:
-    # Round1 review, test IMO: the "does not match the virtual-time format" error
+    # the "does not match the virtual-time format" error
     # path had no test.
     with pytest.raises(ValueError, match="not a virtual time"):
         aggregate.parse_time("not a time")
@@ -336,7 +336,7 @@ class RecordBuilder:
 
 
 def test_diff_result_rejects_neither_raw_nor_ci_set() -> None:
-    # Round1 review, maintainability IMO: the "exactly one of raw/ci" invariant
+    # the "exactly one of raw/ci" invariant
     # was only a docstring promise; construction must enforce it.
     with pytest.raises(ValueError, match="exactly one"):
         aggregate.DiffResult(raw=None, ci=None)
@@ -378,8 +378,7 @@ def test_bootstrap_diff_same_seed_is_reproducible() -> None:
 
 def test_bootstrap_diff_result_does_not_depend_on_other_calls_sharing_a_seed() -> None:
     # A single bootstrap_diff call must give the same answer whether or not some
-    # other metric was bootstrapped first with the same seed (rihib:interface-judge
-    # round 1, Must 1): each call builds its own generator from the seed, so calls
+    # other metric was bootstrapped first with the same seed: each call builds its own generator from the seed, so calls
     # never share mutable random state.
     diffs = [1.0, 2.0, 3.0, 10.0]
 
@@ -445,8 +444,7 @@ def _run_record_text(scheduler_profile: str, rho: float, builder: RecordBuilder,
 def test_run_fails_when_read_record_texts_raises() -> None:
     # OSError (a real I/O failure, e.g. permission denied) is the error a
     # read_record_texts adapter actually raises for "could not read the
-    # records" (round2 review, correctness IMO: the catch used to be
-    # `except Exception`, which also hid bugs inside the adapter itself).
+    # records".
     def failing_read(_):
         raise OSError("boom")
 
@@ -460,7 +458,7 @@ def test_run_fails_when_read_record_texts_raises() -> None:
 
 
 def test_run_lets_a_non_os_error_from_read_record_texts_propagate() -> None:
-    # round2 review, correctness IMO (aggregate.py:880): a wide
+    # a wide
     # `except Exception` around reading records turned a bug inside
     # read_record_texts into a misleading "failed to read records" message
     # with no traceback. Only OSError is caught; anything else must crash
@@ -477,7 +475,7 @@ def test_run_lets_a_non_os_error_from_read_record_texts_propagate() -> None:
 
 
 def test_run_lets_a_non_parsing_error_from_parse_record_propagate(monkeypatch: pytest.MonkeyPatch) -> None:
-    # round2 review, correctness IMO (aggregate.py:891): same narrowing on the
+    # same narrowing on the
     # parse side — parse_record's own bugs (not a malformed-input
     # ValueError/KeyError/JSONDecodeError) must crash visibly instead of being
     # relabeled as "failed to parse <file>".
@@ -566,7 +564,7 @@ def test_run_reports_on_the_records_that_remain_and_says_a_record_without_transi
 
 
 def test_run_fails_when_every_record_has_no_transitions() -> None:
-    # round3 review, correctness Must 2: with nothing but header-only records
+    # with nothing but header-only records
     # there is nothing to aggregate, which must be an error rather than an
     # empty report.
     header_only = RecordBuilder()
@@ -612,7 +610,7 @@ def test_run_fails_when_records_dir_has_corrupt_jsonl(tmp_path: Path) -> None:
 
 @pytest.mark.integration
 def test_run_fails_when_a_record_file_is_not_utf8(tmp_path: Path) -> None:
-    # round3 review, correctness IMO: a record file that is not valid UTF-8 is
+    # a record file that is not valid UTF-8 is
     # a corrupt record, an expected failure of reading. read_text raises
     # UnicodeDecodeError, which is a ValueError and not an OSError, so the
     # narrowed except missed it and the command died with a traceback that
@@ -756,10 +754,10 @@ def test_compute_experiment_metrics_averages_fragmentation_rate_from_the_time_se
 
 
 def test_compute_experiment_metrics_counts_a_time_point_with_no_free_gpu_as_zero_fragmentation() -> None:
-    # round2レビュー、correctness Must 4: 空きGPUが0の時点は、断片化の量も0に
+    # 空きGPUが0の時点は、断片化の量も0に
     # しかなり得ないので断片化率は0。その行を標本から落とすと、
     # _time_weighted_averageの階段のせいで直前の率がその区間ずっと続き、
-    # 断片化率(U07がFGDとTetrisを比べる中心の指標)が静かに過大に出る。
+    # 断片化率が静かに過大に出る。
     # 投入期間は[0,20]。t=0は500/1000=0.5が10秒、t=10は空きGPUが0なので0が
     # 10秒 -> 時間平均は0.25。空きGPU0の行を落とすと0.5のままになる。
     b = RecordBuilder()
@@ -845,7 +843,7 @@ def test_compute_experiment_metrics_restricts_unplaceable_free_to_the_submission
 
 
 def test_compute_experiment_metrics_unplaceable_free_integrates_over_time_instead_of_averaging() -> None:
-    # round3レビュー、correctness Must: 用語集（services/maui/GLOSSARY.md の
+    # 用語集（services/maui/GLOSSARY.md の
     # 「置けない空き資源の量」）の定義は「…要求を満たすノードが無いものが1つでも
     # ある間について、資源ごとの空きの合計を時間で積分した量」。単位は
     # 「資源の量 × 秒」で、投入期間の時間平均（資源の量）ではない。
@@ -865,7 +863,7 @@ def test_compute_experiment_metrics_unplaceable_free_integrates_over_time_instea
 
 
 def test_compute_experiment_metrics_unplaceable_free_falls_back_to_zero_once_nothing_is_pending() -> None:
-    # round2レビュー、correctness Must 1: 置けない空き資源の量は、待機中のPodが
+    # 置けない空き資源の量は、待機中のPodが
     # 無くなった時点で0に戻らなければならない。_time_weighted_averageは最後の
     # 標本の値を窓の終わりまで続く階段として扱うので、待機が無い時点で標本を
     # 積まないと、解消したあとも直前の「置けない量」がずっと続いたことになる。
@@ -888,7 +886,7 @@ def test_compute_experiment_metrics_unplaceable_free_falls_back_to_zero_once_not
 
 
 def test_compute_experiment_metrics_reports_unplaceable_free_even_when_nothing_ever_waits() -> None:
-    # round2レビュー、correctness Must 1: どの時点でも待機中のPodが無い記録でも、
+    # どの時点でも待機中のPodが無い記録でも、
     # 置けない空き資源の量は「0」として報告されなければならない(待機中の要求の
     # 資源からだけ標本を積むと、空のdictになり、_render_metrics_tableが
     # 「置けない空き資源の量」の行を1つも出さなくなる)。
@@ -906,7 +904,7 @@ def test_compute_experiment_metrics_reports_unplaceable_free_even_when_nothing_e
 
 
 def test_compute_experiment_metrics_never_puts_a_gpu_resource_in_unplaceable_free() -> None:
-    # round1レビュー、correctness Must: 待機中のPodの要求(task_immutable.
+    # 待機中のPodの要求(task_immutable.
     # resource_request)にはGPUの要求が決して乗らない(Pod templateの
     # annotationにしか無い)。cpuだけの要求で断片化(置けない空き資源)が起きた
     # 時点でも、ノードがgpu#0を持っていても、unplaceable_freeにgpu#0の行が
@@ -924,7 +922,7 @@ def test_compute_experiment_metrics_never_puts_a_gpu_resource_in_unplaceable_fre
 
 
 def test_compute_experiment_metrics_used_node_count_drops_when_a_used_node_is_deregistered() -> None:
-    # round2レビュー、test Must 6: 使われたノードの数は足し引きで保つので、
+    # 使われたノードの数は足し引きで保つので、
     # 割り当てのあるノードが登録解除された時点で1台減らなければならない
     # (減らさなければ、そのノードは消えたあともずっと「使われている」ことに
     # なり、報告の中心の値が静かに過大になる)。
@@ -944,7 +942,7 @@ def test_compute_experiment_metrics_used_node_count_drops_when_a_used_node_is_de
 
 
 def test_compute_experiment_metrics_unallocatable_gpu_fraction_drops_a_deregistered_nodes_allocation() -> None:
-    # round2レビュー、test Must 6: GPUの容量と割り当ての合計も足し引きで保つ
+    # GPUの容量と割り当ての合計も足し引きで保つ
     # ので、割り当てのあるノードが登録解除された時点で、容量と割り当ての
     # 両方からそのノードの分が引かれなければならない。
     # 投入期間は[0,20]。t=0は容量2000・割り当て500 -> 不可割当=0.75が10秒。
@@ -965,7 +963,7 @@ def test_compute_experiment_metrics_unallocatable_gpu_fraction_drops_a_deregiste
 
 
 def test_compute_experiment_metrics_used_node_count_is_not_stuck_by_floating_point_residue() -> None:
-    # round1レビュー、correctness Must: node_allocatedはfloatの加減算で
+    # node_allocatedはfloatの加減算で
     # 更新される。0.1(=100m)を足して0.2(=200m)を足し、0.1・0.2の順で引くと
     # 浮動小数の誤差でわずかな残差が正のまま残る(0.1+0.2-0.1-0.2 != 0.0)。
     # 使われたノードの数は、割り当てられたinstanceの個数(整数)で数えるので、
