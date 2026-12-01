@@ -1,12 +1,11 @@
 // Package alibaba is the adapter for the way Alibaba's GPU-sharing scheduler traces
-// (and FGD's public implementation) write GPUs: a count on the node, a share and a
+// write GPUs: a count on the node, a share and a
 // count on the Pod, and the GPUs a bound Pod holds, all as annotations.
 package alibaba
 
 import (
 	"fmt"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -97,12 +96,9 @@ func RequestOf(annotations map[string]string) (milli int64, count int, err error
 		}
 		return 0, 0, nil
 	}
-	milli, err = strconv.ParseInt(milliRaw, 10, 64)
+	milli, err = parseShare(milliRaw)
 	if err != nil {
-		return 0, 0, fmt.Errorf("invalid %s annotation %q: %w", MilliKey, milliRaw, err)
-	}
-	if milli < 1 || milli > GPUMilli {
-		return 0, 0, fmt.Errorf("%s %q must be between 1 and %d", MilliKey, milliRaw, GPUMilli)
+		return 0, 0, err
 	}
 	count = 1
 	if hasCount {
@@ -114,6 +110,19 @@ func RequestOf(annotations map[string]string) (milli int64, count int, err error
 	return milli, count, nil
 }
 
+// parseShare reads a MilliKey annotation: the share of one GPU, 1 to GPUMilli. The
+// request and the placement of a Pod are read with it alike.
+func parseShare(raw string) (int64, error) {
+	milli, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s annotation %q: %w", MilliKey, raw, err)
+	}
+	if milli < 1 || milli > GPUMilli {
+		return 0, fmt.Errorf("%s %q must be between 1 and %d", MilliKey, raw, GPUMilli)
+	}
+	return milli, nil
+}
+
 // Allocation reads the GPUs a bound Pod holds, each with the share MilliKey names. A Pod
 // that asked for a GPU must carry IndexKey by the time it is bound: reading it as one
 // that holds none would let it vanish from the usage the record shows.
@@ -123,9 +132,11 @@ func (Adapter) Allocation(p *corev1.Pod) (definition.Resources, error) {
 		return definition.Resources{}, err
 	}
 	if indexes == nil {
-		_, hasMilli := p.Annotations[MilliKey]
-		_, hasCount := p.Annotations[CountKey]
-		if hasMilli || hasCount {
+		_, count, err := RequestOf(p.Annotations)
+		if err != nil {
+			return definition.Resources{}, fmt.Errorf("alibaba: pod %s/%s: %w", p.Namespace, p.Name, err)
+		}
+		if count > 0 {
 			return definition.Resources{}, fmt.Errorf("alibaba: pod %s/%s asks for a GPU but %s is missing", p.Namespace, p.Name, IndexKey)
 		}
 		return definition.Resources{}, nil
@@ -158,9 +169,9 @@ func PlacementOf(p *corev1.Pod) (indexes []int, milli int64, err error) {
 	if !ok {
 		return nil, 0, fmt.Errorf("alibaba: %s is set but %s is missing on pod %s/%s", IndexKey, MilliKey, p.Namespace, p.Name)
 	}
-	milli, err = strconv.ParseInt(milliRaw, 10, 64)
+	milli, err = parseShare(milliRaw)
 	if err != nil {
-		return nil, 0, fmt.Errorf("alibaba: invalid %s annotation %q on pod %s/%s: %w", MilliKey, milliRaw, p.Namespace, p.Name, err)
+		return nil, 0, fmt.Errorf("alibaba: pod %s/%s: %w", p.Namespace, p.Name, err)
 	}
 	for _, part := range strings.Split(indexRaw, "-") {
 		index, err := strconv.Atoi(part)
@@ -195,19 +206,16 @@ func (Adapter) Satisfies(detail definition.RequestDetail, allocation definition.
 
 // WriteAllocation writes the numbers of the GPUs of allocation to IndexKey, in order.
 func (Adapter) WriteAllocation(b *corev1.Binding, allocation definition.Resources) error {
-	names := allocation.Names()
-	if len(names) == 0 {
+	indexes, err := adapter.IndexesOf(Kind, allocation)
+	if err != nil {
+		return fmt.Errorf("alibaba: %w", err)
+	}
+	if len(indexes) != len(allocation.Names()) {
+		return fmt.Errorf("alibaba: the allocation %v holds a key that is not a GPU's", allocation)
+	}
+	if len(indexes) == 0 {
 		return nil
 	}
-	indexes := make([]int, len(names))
-	for i, name := range names {
-		kind, index, ok := adapter.ParseKey(name)
-		if !ok || kind != Kind {
-			return fmt.Errorf("alibaba: %q is not the key of a GPU", name)
-		}
-		indexes[i] = index
-	}
-	sort.Ints(indexes)
 	parts := make([]string, len(indexes))
 	for i, index := range indexes {
 		parts[i] = strconv.Itoa(index)
@@ -282,17 +290,14 @@ type gpu struct {
 // is an error: skipping it would hide that GPU's free share and leave Pods pending
 // without saying why.
 func freeGPUs(free definition.Resources) ([]gpu, error) {
-	var gpus []gpu
-	for _, name := range free.Names() {
-		if !strings.HasPrefix(name, Kind+"#") {
-			continue
-		}
-		kind, index, ok := adapter.ParseKey(name)
-		if !ok || kind != Kind {
-			return nil, fmt.Errorf("alibaba: the key %q does not read as a GPU key (%s)", name, adapter.Key(Kind, 0))
-		}
-		gpus = append(gpus, gpu{key: name, index: index, free: free.Get(name)})
+	indexes, err := adapter.IndexesOf(Kind, free)
+	if err != nil {
+		return nil, fmt.Errorf("alibaba: %w", err)
 	}
-	sort.Slice(gpus, func(i, j int) bool { return gpus[i].index < gpus[j].index })
+	gpus := make([]gpu, len(indexes))
+	for i, index := range indexes {
+		key := adapter.Key(Kind, index)
+		gpus[i] = gpu{key: key, index: index, free: free.Get(key)}
+	}
 	return gpus, nil
 }

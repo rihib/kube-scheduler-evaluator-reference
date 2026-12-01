@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -84,8 +83,12 @@ func (a deviceAdapter) wanted(p *corev1.Pod) (int, error) {
 func (a deviceAdapter) Allocation(p *corev1.Pod) (definition.Resources, error) {
 	raw, ok := p.Annotations[a.allocationKey]
 	if !ok || raw == "" {
-		if want, err := a.wanted(p); err != nil || want > 0 {
-			return definition.Resources{}, fmt.Errorf("smoke: pod %s/%s asks for %ss but %s is missing (%v)", p.Namespace, p.Name, a.kind, a.allocationKey, err)
+		want, err := a.wanted(p)
+		if err != nil {
+			return definition.Resources{}, err
+		}
+		if want > 0 {
+			return definition.Resources{}, fmt.Errorf("smoke: pod %s/%s asks for %ss but %s is missing", p.Namespace, p.Name, a.kind, a.allocationKey)
 		}
 		return definition.Resources{}, nil
 	}
@@ -114,18 +117,16 @@ func (a deviceAdapter) Satisfies(detail definition.RequestDetail, allocation def
 }
 
 func (a deviceAdapter) WriteAllocation(b *corev1.Binding, allocation definition.Resources) error {
-	var indexes []int
-	for _, name := range allocation.Names() {
-		kind, index, ok := adapter.ParseKey(name)
-		if !ok || kind != a.kind {
-			return fmt.Errorf("smoke: %q is not the key of a %s", name, a.kind)
-		}
-		indexes = append(indexes, index)
+	indexes, err := adapter.IndexesOf(a.kind, allocation)
+	if err != nil {
+		return fmt.Errorf("smoke: %w", err)
+	}
+	if len(indexes) != len(allocation.Names()) {
+		return fmt.Errorf("smoke: the allocation %v holds a key that is not a %s's", allocation, a.kind)
 	}
 	if len(indexes) == 0 {
 		return nil
 	}
-	sort.Ints(indexes)
 	parts := make([]string, len(indexes))
 	for i, index := range indexes {
 		parts[i] = strconv.Itoa(index)
@@ -146,16 +147,13 @@ func (a deviceAdapter) Choose(free definition.Resources, detail definition.Reque
 	if err := detail.Decode(&want); err != nil {
 		return definition.Resources{}, false, err
 	}
-	var indexes []int
-	for _, name := range free.Names() {
-		if kind, index, ok := adapter.ParseKey(name); ok && kind == a.kind {
-			indexes = append(indexes, index)
-		}
+	indexes, err := adapter.IndexesOf(a.kind, free)
+	if err != nil {
+		return definition.Resources{}, false, fmt.Errorf("smoke: %w", err)
 	}
 	if len(indexes) < want {
 		return definition.Resources{}, false, nil
 	}
-	sort.Ints(indexes)
 	chosen := make(map[string]int64, want)
 	for _, index := range indexes[:want] {
 		chosen[adapter.Key(a.kind, index)] = 1

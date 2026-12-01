@@ -192,6 +192,18 @@ func totalsByKind(r definition.Resources, node definition.Node) map[string]int64
 	return totals
 }
 
+// kubernetesResourcesOf lists the resources of node's capacity that Kubernetes counts
+// (CPU, memory, and any other), that is, all but the keys of adapters, in name order.
+func kubernetesResourcesOf(node definition.Node) []string {
+	var names []string
+	for _, name := range node.Capacity.Names() {
+		if _, isKey := node.KeyKinds[name]; !isKey {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 // kindsOf lists the adapter kinds node has keys of, in order.
 func kindsOf(node definition.Node) []string {
 	seen := make(map[string]bool, len(node.KeyKinds))
@@ -208,11 +220,13 @@ func kindsOf(node definition.Node) []string {
 
 // alignment is Tetris's "a": the dot product of the request's resource vector and
 // node's free-resource vector, each normalized by node's own capacity, with every
-// resource weighted equally: CPU, memory, and the total of each adapter's keys (the
-// request's part of which is what allocation takes).
+// resource weighted equally: each resource Kubernetes counts, and the total of each
+// adapter's keys (the request's part of which is what allocation takes).
 func alignment(request, allocation definition.Resources, node definition.Node) float64 {
-	a := ratio(request.Get("cpu"), node.Capacity.Get("cpu")) * ratio(node.Free.Get("cpu"), node.Capacity.Get("cpu"))
-	a += ratio(request.Get("memory"), node.Capacity.Get("memory")) * ratio(node.Free.Get("memory"), node.Capacity.Get("memory"))
+	var a float64
+	for _, name := range kubernetesResourcesOf(node) {
+		a += ratio(request.Get(name), node.Capacity.Get(name)) * ratio(node.Free.Get(name), node.Capacity.Get(name))
+	}
 	asked, capacity, free := totalsByKind(allocation, node), totalsByKind(node.Capacity, node), totalsByKind(node.Free, node)
 	for _, kind := range kindsOf(node) {
 		a += ratio(asked[kind], capacity[kind]) * ratio(free[kind], capacity[kind])
@@ -223,7 +237,10 @@ func alignment(request, allocation definition.Resources, node definition.Node) f
 // remainingWork is Tetris's "p": the request's resource vector, normalized by node's
 // capacity and summed across resources, times the estimated execution duration.
 func remainingWork(request, allocation definition.Resources, node definition.Node, duration time.Duration) float64 {
-	sum := ratio(request.Get("cpu"), node.Capacity.Get("cpu")) + ratio(request.Get("memory"), node.Capacity.Get("memory"))
+	var sum float64
+	for _, name := range kubernetesResourcesOf(node) {
+		sum += ratio(request.Get(name), node.Capacity.Get(name))
+	}
 	asked, capacity := totalsByKind(allocation, node), totalsByKind(node.Capacity, node)
 	for _, kind := range kindsOf(node) {
 		sum += ratio(asked[kind], capacity[kind])

@@ -29,7 +29,7 @@ type Assembly struct {
 // Builder assembles a scheduler for a scenario. It receives the scenario's events
 // because a scheduler may be configured from the input it will face (FGD's
 // distribution of arriving tasks), and the adapters the run is given because a
-// scheduler may choose devices with them (Tetris).
+// scheduler may choose devices with them.
 type Builder func(events []definition.Event, adapters []adapter.Adapter) (Assembly, error)
 
 // Registry maps a scheduler's name to how it is assembled.

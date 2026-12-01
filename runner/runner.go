@@ -39,7 +39,7 @@ type Params struct {
 	Identity definition.RunIdentity
 	// Adapters are the adapters every run of the experiment is given: zero or more, one
 	// for each kind of thing the experiment's nodes and Pods carry beyond what
-	// Kubernetes counts. A scheduler that chooses devices itself (Tetris) gets them too.
+	// Kubernetes counts. A scheduler that chooses devices itself gets them too.
 	Adapters []adapter.Adapter
 
 	// MetricsURL is where metrics are sent. Empty means no metrics are sent.

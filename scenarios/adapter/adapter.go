@@ -4,6 +4,8 @@
 package adapter
 
 import (
+	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -52,4 +54,18 @@ func ForEvaluator(as []Adapter) []definition.Adapter {
 // of other kinds (and names that are no adapter's key, such as "cpu") are left out. A
 // key that is written as one of kind's but does not read as one is an error: leaving it
 // out would hide it.
-func IndexesOf(kind string, r definition.Resources) ([]int, error) { return nil, nil }
+func IndexesOf(kind string, r definition.Resources) ([]int, error) {
+	var indexes []int
+	for _, name := range r.Names() {
+		if !strings.HasPrefix(name, kind+keySeparator) {
+			continue
+		}
+		k, index, ok := ParseKey(name)
+		if !ok || k != kind {
+			return nil, fmt.Errorf("adapter: the key %q does not read as a key of %q (%s)", name, kind, Key(kind, 0))
+		}
+		indexes = append(indexes, index)
+	}
+	sort.Ints(indexes)
+	return indexes, nil
+}
