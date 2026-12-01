@@ -251,11 +251,22 @@ func TestRun_ConstraintViolatedByTheSchedulerThatIgnoresItFailsTheRun(t *testing
 	if code == 0 {
 		t.Fatalf("exit code = 0, want a failure (stderr: %s)", stderr.String())
 	}
-	entries, _ := os.ReadDir(outDir)
+	// The run must have started and been stopped by the refused decision, not by an
+	// unknown scheduler or scenario (those exit with 2 before any record exists).
+	if code == 2 || !strings.Contains(stderr.String(), "Zone-blind") {
+		t.Errorf("exit code = %d, stderr = %q, want the Zone-blind run to have started and failed", code, stderr.String())
+	}
+	entries, err := os.ReadDir(outDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("want exactly one record file in %s, got %v (err: %v)", outDir, entries, err)
+	}
 	for _, e := range entries {
 		data, err := os.ReadFile(filepath.Join(outDir, e.Name()))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), `"operation":"create_task"`) {
+			t.Errorf("the record %s has no Pod created, so the refusal was not tested:\n%s", e.Name(), data)
 		}
 		for _, op := range []string{`"operation":"assign_node"`, `"operation":"start"`} {
 			if strings.Contains(string(data), op) {

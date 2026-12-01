@@ -42,7 +42,8 @@ type Params struct {
 	// Kubernetes counts. A scheduler that chooses devices itself gets them too.
 	Adapters []adapter.Adapter
 	// ExtraSchedulers are schedulers only this experiment offers, chosen by name beside
-	// the common ones in DefaultRegistry.
+	// the common ones in DefaultRegistry. A name the common ones already have, or one with
+	// capitals, is refused.
 	ExtraSchedulers Registry
 
 	// MetricsURL is where metrics are sent. Empty means no metrics are sent.
@@ -154,6 +155,15 @@ func (p Params) selectSchedulers() (selected []selectedScheduler, code int, err 
 	}
 	registry := DefaultRegistry()
 	for name, build := range p.ExtraSchedulers {
+		// lookup lower-cases what an experimenter types, so a name with capitals could
+		// never be chosen; a name the common registry has would silently replace it while
+		// the records still carry that name.
+		if name != strings.ToLower(name) {
+			return nil, 2, fmt.Errorf("the added scheduler %q cannot be chosen: names must be lower-case", name)
+		}
+		if _, taken := registry[name]; taken {
+			return nil, 2, fmt.Errorf("the added scheduler %q has the name of a common scheduler", name)
+		}
 		registry[name] = build
 	}
 	for _, typed := range p.Schedulers {
