@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/consts"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 	appsv1 "k8s.io/api/apps/v1"
@@ -352,10 +353,10 @@ func TestBuild_PodGPUAnnotationsMatchCSV(t *testing.T) {
 		t.Fatalf("no create event for openb-pod-0000")
 	}
 	annotations := job.Spec.Template.Annotations
-	if got := annotations["alibabacloud.com/gpu-count"]; got != "2" {
+	if got := annotations[alibaba.CountKey]; got != "2" {
 		t.Errorf("gpu-count annotation = %q, want %q", got, "2")
 	}
-	if got := annotations["alibabacloud.com/gpu-milli"]; got != "500" {
+	if got := annotations[alibaba.MilliKey]; got != "500" {
 		t.Errorf("gpu-milli annotation = %q, want %q", got, "500")
 	}
 }
@@ -385,9 +386,8 @@ func TestBuild_PodHasNoGPUExtendedResourceRequest(t *testing.T) {
 
 // CPU だけの Pod（gpu_milli が 0）には、alibabacloud.com/gpu-milli・gpu-count の
 // annotation を一切付けない。"0" を付けると、evaluator の
-// gpuAllocatedResourceOf（internal/cluster/pod/gpu.go）が「annotation はある
-// のに gpu-index が無い」を bind 後のエラーとして扱い、GPU を要求しない Pod が
-// bind されるたびに実行が失敗する。
+// Alibaba のアダプターが「annotation はあるのに gpu-index が無い」を bind 後の
+// エラーとして扱い、GPU を要求しない Pod が bind されるたびに実行が失敗する。
 func TestBuild_CPUOnlyPodHasNoGPUAnnotation(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,2,V100M16\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
@@ -404,18 +404,19 @@ func TestBuild_CPUOnlyPodHasNoGPUAnnotation(t *testing.T) {
 		t.Fatalf("no create event for openb-pod-cpu-only")
 	}
 	annotations := job.Spec.Template.Annotations
-	if _, ok := annotations["alibabacloud.com/gpu-milli"]; ok {
+	if _, ok := annotations[alibaba.MilliKey]; ok {
 		t.Errorf("annotations = %v, want no alibabacloud.com/gpu-milli for a CPU-only pod", annotations)
 	}
-	if _, ok := annotations["alibabacloud.com/gpu-count"]; ok {
+	if _, ok := annotations[alibaba.CountKey]; ok {
 		t.Errorf("annotations = %v, want no alibabacloud.com/gpu-count for a CPU-only pod", annotations)
 	}
 }
 
-// ノードの GPU の容量は、alibabacloud.com/gpu-count と
-// alibabacloud.com/gpu-milli（1枚あたり1000）で表す。nvidia.com/gpu の
-// 拡張リソースは使わない。
-func TestBuild_NodeCapacityUsesAlibabacloudGPUKeys(t *testing.T) {
+// ノードの GPU の枚数は、node の annotation（alibabacloud.com/gpu-count）の 1 か所だけに
+// 書く。Alibaba のアダプターがそこから 1 個ごとのキーを作る。資源の容量には、GPU を
+// 表すものを置かない（nvidia.com/gpu の拡張リソースも、gpu-count・gpu-milli の
+// 容量も無い）。
+func TestBuild_NodeGPUCountIsOnTheNodesAnnotationOnly(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,4,V100M16\n")
 	podsCSV := strings.NewReader(podsCSVHeader)
 
@@ -428,28 +429,16 @@ func TestBuild_NodeCapacityUsesAlibabacloudGPUKeys(t *testing.T) {
 	if node == nil {
 		t.Fatalf("no create event for openb-node-0000")
 	}
-	gpuCount := node.Status.Capacity[corev1.ResourceName("alibabacloud.com/gpu-count")]
-	if got := gpuCount.Value(); got != 4 {
-		t.Errorf("gpu-count capacity = %d, want 4", got)
+	if got := node.Annotations[alibaba.CountKey]; got != "4" {
+		t.Errorf("gpu-count annotation = %q, want %q", got, "4")
 	}
-	gpuMilli := node.Status.Capacity[corev1.ResourceName("alibabacloud.com/gpu-milli")]
-	if got := gpuMilli.Value(); got != 4000 {
-		t.Errorf("gpu-milli capacity = %d, want 4000", got)
-	}
-	if _, ok := node.Status.Capacity[corev1.ResourceName("nvidia.com/gpu")]; ok {
-		t.Errorf("capacity = %v, want no nvidia.com/gpu extended resource", node.Status.Capacity)
-	}
-	allocGPUCount := node.Status.Allocatable[corev1.ResourceName("alibabacloud.com/gpu-count")]
-	if got := allocGPUCount.Value(); got != 4 {
-		t.Errorf("gpu-count allocatable = %d, want 4", got)
-	}
-	// evaluator の resource_capacity（internal/cluster/prependreactor.go の
-	// capacityOf）は、ノードの GPU 1枚ごとの内訳（gpu-0, gpu-1, ...）を
-	// Node の annotation からしか作れない（capacity/allocatable だけでは
-	// 作れない）。annotation が無いと、FGD の plugin が置いた GPU の割り当て
-	// が「登録されていない容量」として記録から落とされ、実行が失敗する。
-	if got := node.Annotations["alibabacloud.com/gpu-count"]; got != "4" {
-		t.Errorf("gpu-count annotation = %q, want %q (evaluator's capacityOf reads this, not Status.Capacity, to build the per-GPU resource_capacity breakdown)", got, "4")
+	for _, name := range []string{alibaba.CountKey, "alibabacloud.com/gpu-milli", "nvidia.com/gpu"} {
+		if _, ok := node.Status.Capacity[corev1.ResourceName(name)]; ok {
+			t.Errorf("capacity = %v, want no %s", node.Status.Capacity, name)
+		}
+		if _, ok := node.Status.Allocatable[corev1.ResourceName(name)]; ok {
+			t.Errorf("allocatable = %v, want no %s", node.Status.Allocatable, name)
+		}
 	}
 }
 
