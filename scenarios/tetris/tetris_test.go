@@ -3,10 +3,13 @@ package tetris
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strconv"
 	"testing"
 	"time"
 
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 	corev1 "k8s.io/api/core/v1"
 )
@@ -73,8 +76,8 @@ func nodeOf(name string, milliCPU, memoryBytes int64, gpuFree ...int64) definiti
 	free := map[string]int64{"cpu": milliCPU, "memory": memoryBytes}
 	keyKinds := map[string]string{}
 	for i, f := range gpuFree {
-		key := fmt.Sprintf("gpu-%d", i)
-		capacity[key] = gpuCapacityMilli
+		key := adapter.Key("gpu", i)
+		capacity[key] = 1000
 		free[key] = f
 		keyKinds[key] = "gpu"
 	}
@@ -83,9 +86,24 @@ func nodeOf(name string, milliCPU, memoryBytes int64, gpuFree ...int64) definiti
 	return node
 }
 
+// scheduleWith runs Tetris with adapters over s, which carries the same adapters unless
+// it names its own.
+func scheduleWith(s definition.ClusterState, adapters ...adapter.Adapter) ([]definition.Decision, error) {
+	scheduler, err := New(adapters...)()
+	if err != nil {
+		return nil, err
+	}
+	if s.Adapters == nil {
+		s.Adapters = adapter.ForEvaluator(adapters)
+	}
+	return scheduler.Schedule(context.Background(), s)
+}
+
+// schedule runs Tetris with the Alibaba adapter, the one the pods of podRequest are
+// written for.
 func schedule(t *testing.T, s definition.ClusterState) []definition.Decision {
 	t.Helper()
-	decisions, err := Scheduler{}.Schedule(context.Background(), s)
+	decisions, err := scheduleWith(s, alibaba.Adapter{})
 	if err != nil {
 		t.Fatalf("Schedule: %v", err)
 	}
@@ -170,7 +188,7 @@ func TestSchedule_SharesADeviceAtItsBestFitIndex(t *testing.T) {
 	if len(decisions) != 1 {
 		t.Fatalf("got %d decisions, want 1: %+v", len(decisions), decisions)
 	}
-	want := definition.NewResources(map[string]int64{"gpu-0": 500})
+	want := definition.NewResources(map[string]int64{"gpu#0": 500})
 	if got := bindOf(t, decisions[0]).Allocation; got != want {
 		t.Errorf("Allocation = %v, want %v (device 0's 700 free is the smallest that still fits 500)", got, want)
 	}
@@ -188,7 +206,7 @@ func TestSchedule_TakesLowestIndexedIdleDevicesForAWholeDeviceRequest(t *testing
 	if len(decisions) != 1 {
 		t.Fatalf("got %d decisions, want 1: %+v", len(decisions), decisions)
 	}
-	want := definition.NewResources(map[string]int64{"gpu-0": 1000, "gpu-1": 1000})
+	want := definition.NewResources(map[string]int64{"gpu#0": 1000, "gpu#1": 1000})
 	if got := bindOf(t, decisions[0]).Allocation; got != want {
 		t.Errorf("Allocation = %v, want %v (the two lowest-indexed idle devices)", got, want)
 	}
@@ -509,7 +527,7 @@ func TestSchedule_KeepsAPodsNodeSelector(t *testing.T) {
 // instead of leaving the Pod pending as if the node had no such device.
 func TestSchedule_FailsOnADeviceKeyItCannotRead(t *testing.T) {
 	node := nodeOf("n", 1000, 0, 1000)
-	node.Free = node.Free.Add(definition.NewResources(map[string]int64{"gpu-x": 1000}))
+	node.Free = node.Free.Add(definition.NewResources(map[string]int64{"gpu#x": 1000}))
 	s := definition.ClusterState{
 		Nodes:   []definition.Node{node},
 		Pending: []definition.PendingPod{pendingOf("whole", podRequest{gpuMilli: 1000, gpuCount: 1})},
@@ -550,7 +568,172 @@ func TestSchedule_AsksTheStatesAdaptersWhetherAnAllocationSatisfiesTheRequest(t 
 		Pending:  []definition.PendingPod{pendingOf("p", podRequest{milliCPU: 100})},
 	}
 
-	if _, err := (Scheduler{}).Schedule(context.Background(), s); err == nil {
+	if _, err := scheduleWith(s, alibaba.Adapter{}); err == nil {
 		t.Errorf("Schedule returned no error although the adapter refuses the allocation")
+	}
+}
+
+// slotAdapter is an adapter that is not Alibaba's: its request detail is the number of
+// slots asked for, and it chooses the highest-numbered free slots (one unit each), so a
+// Pod lands where only this adapter, not Tetris, would put it.
+type slotAdapter struct {
+	kind string
+}
+
+func (a slotAdapter) Kind() string           { return a.kind }
+func (slotAdapter) OwnedResources() []string { return nil }
+func (slotAdapter) NodeKeys(*corev1.Node) (definition.Resources, error) {
+	return definition.Resources{}, nil
+}
+func (slotAdapter) RequestDetail(*corev1.Pod) (definition.RequestDetail, error) {
+	return definition.RequestDetail{}, nil
+}
+func (slotAdapter) Allocation(*corev1.Pod) (definition.Resources, error) {
+	return definition.Resources{}, nil
+}
+func (slotAdapter) Satisfies(definition.RequestDetail, definition.Resources) error { return nil }
+func (slotAdapter) WriteAllocation(*corev1.Binding, definition.Resources) error    { return nil }
+
+func (a slotAdapter) Choose(free definition.Resources, detail definition.RequestDetail) (definition.Resources, bool, error) {
+	var want int
+	if err := detail.Decode(&want); err != nil {
+		return definition.Resources{}, false, err
+	}
+	var slots []int
+	for _, name := range free.Names() {
+		if kind, index, ok := adapter.ParseKey(name); ok && kind == a.kind {
+			slots = append(slots, index)
+		}
+	}
+	if len(slots) < want {
+		return definition.Resources{}, false, nil
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(slots)))
+	chosen := map[string]int64{}
+	for _, index := range slots[:want] {
+		chosen[adapter.Key(a.kind, index)] = 1
+	}
+	return definition.NewResources(chosen), true, nil
+}
+
+// slotsNode is a node of milliCPU and, for each kind, as many one-unit keys as the count.
+func slotsNode(name string, milliCPU int64, slots map[string]int) definition.Node {
+	capacity := map[string]int64{"cpu": milliCPU}
+	keyKinds := map[string]string{}
+	for kind, count := range slots {
+		for i := range count {
+			key := adapter.Key(kind, i)
+			capacity[key] = 1
+			keyKinds[key] = kind
+		}
+	}
+	return definition.NewNode(name, definition.NewResources(capacity), 10, keyKinds)
+}
+
+// slotsPod is a Pod asking for the given number of slots of each kind.
+func slotsPod(t *testing.T, name string, milliCPU int64, asks map[string]int) definition.PendingPod {
+	t.Helper()
+	details := map[string]definition.RequestDetail{}
+	for kind, n := range asks {
+		d, err := definition.NewRequestDetail(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		details[kind] = d
+	}
+	return definition.PendingPod{Key: podKey(name), Request: definition.NewResources(map[string]int64{"cpu": milliCPU}), Details: details}
+}
+
+// Which keys a Pod takes is the adapter's choice: Tetris puts the Pod on the keys the
+// adapter of the request's kind names, whatever way that adapter picks them.
+func TestSchedule_PlacesAPodOnTheKeysItsAdapterChooses(t *testing.T) {
+	s := definition.ClusterState{
+		Nodes:   []definition.Node{slotsNode("n", 1000, map[string]int{"fpga": 3})},
+		Pending: []definition.PendingPod{slotsPod(t, "p", 100, map[string]int{"fpga": 2})},
+	}
+
+	decisions, err := scheduleWith(s, slotAdapter{kind: "fpga"})
+	if err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+	if len(decisions) != 1 {
+		t.Fatalf("got %d decisions, want 1: %+v", len(decisions), decisions)
+	}
+	want := definition.NewResources(map[string]int64{"fpga#1": 1, "fpga#2": 1})
+	if got := bindOf(t, decisions[0]).Allocation; got != want {
+		t.Errorf("Allocation = %v, want %v (the two highest slots, as slotAdapter chooses)", got, want)
+	}
+}
+
+// A Pod asking for two kinds takes the keys each kind's own adapter chooses.
+func TestSchedule_PlacesAPodAskingForTwoKindsOnWhatEachAdapterChooses(t *testing.T) {
+	s := definition.ClusterState{
+		Nodes:   []definition.Node{slotsNode("n", 1000, map[string]int{"fpga": 2, "tpu": 2})},
+		Pending: []definition.PendingPod{slotsPod(t, "p", 100, map[string]int{"fpga": 1, "tpu": 1})},
+	}
+
+	decisions, err := scheduleWith(s, slotAdapter{kind: "fpga"}, slotAdapter{kind: "tpu"})
+	if err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+	if len(decisions) != 1 {
+		t.Fatalf("got %d decisions, want 1: %+v", len(decisions), decisions)
+	}
+	want := definition.NewResources(map[string]int64{"fpga#1": 1, "tpu#1": 1})
+	if got := bindOf(t, decisions[0]).Allocation; got != want {
+		t.Errorf("Allocation = %v, want %v", got, want)
+	}
+}
+
+// One kind the node cannot supply keeps the whole Pod pending, though the other kind fits.
+func TestSchedule_LeavesAPodPendingWhenOneOfItsKindsCannotBeSupplied(t *testing.T) {
+	s := definition.ClusterState{
+		Nodes:   []definition.Node{slotsNode("n", 1000, map[string]int{"fpga": 2, "tpu": 1})},
+		Pending: []definition.PendingPod{slotsPod(t, "p", 100, map[string]int{"fpga": 1, "tpu": 2})},
+	}
+
+	decisions, err := scheduleWith(s, slotAdapter{kind: "fpga"}, slotAdapter{kind: "tpu"})
+	if err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+	if len(decisions) != 0 {
+		t.Errorf("got %d decisions, want 0 (the node has one tpu slot, the Pod asks for two): %+v", len(decisions), decisions)
+	}
+}
+
+// A request for a kind that none of Tetris's adapters is for is a mistake of the run's
+// set-up, not a Pod to leave pending.
+func TestSchedule_FailsOnARequestForAKindItHasNoAdapterFor(t *testing.T) {
+	s := definition.ClusterState{
+		Nodes:   []definition.Node{slotsNode("n", 1000, map[string]int{"fpga": 1})},
+		Pending: []definition.PendingPod{slotsPod(t, "p", 100, map[string]int{"fpga": 1})},
+	}
+
+	if _, err := scheduleWith(s, slotAdapter{kind: "tpu"}); err == nil {
+		t.Error("Schedule returned no error for a request of a kind with no adapter")
+	}
+}
+
+// The total of a kind's keys is a dimension of alignment, like CPU: of two Pods that
+// both fit, the one asking for more of the node's free slots goes first (here, the later
+// submitted one, which has the smaller CPU request and so can only win by its slots).
+func TestSchedule_WeighsTheTotalOfEachKindsKeysInAlignment(t *testing.T) {
+	s := definition.ClusterState{
+		Nodes: []definition.Node{slotsNode("n", 1000, map[string]int{"fpga": 4})},
+		Pending: []definition.PendingPod{
+			slotsPod(t, "cpu-heavy", 600, nil),
+			slotsPod(t, "slot-heavy", 100, map[string]int{"fpga": 4}),
+		},
+	}
+
+	decisions, err := scheduleWith(s, slotAdapter{kind: "fpga"})
+	if err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+	if len(decisions) != 2 {
+		t.Fatalf("got %d decisions, want 2: %+v", len(decisions), decisions)
+	}
+	if got := bindOf(t, decisions[0]).Pod; got != podKey("slot-heavy") {
+		t.Errorf("first round placed %v, want slot-heavy (all 4 free slots asked for outweighs 0.6 of the CPU)", got)
 	}
 }
