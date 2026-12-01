@@ -2,6 +2,7 @@ package fgd
 
 import (
 	"errors"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fragmentation"
 	"math"
 )
 
@@ -40,8 +41,8 @@ const fragmentationSigmoidDivisor = 1000
 // takes whole GPUs: the GPUCount lowest-indexed fully
 // idle GPUs (free == 1000) are chosen without comparing alternatives, and the score is
 // the fragmentation decrease from placing on exactly those GPUs.
-func ScoreAndGPUIndexes(node NodeState, req Request, dist Distribution) (score int64, gpuIndexes []int, err error) {
-	before := FragmentationAmount(node, dist)
+func ScoreAndGPUIndexes(node fragmentation.NodeState, req fragmentation.Request, dist fragmentation.Distribution) (score int64, gpuIndexes []int, err error) {
+	before := fragmentation.FragmentationAmount(node, dist)
 
 	if req.GPUCount == 1 && req.MilliGPU < gpuCapacityMilli {
 		bestScore := int64(-1)
@@ -50,7 +51,7 @@ func ScoreAndGPUIndexes(node NodeState, req Request, dist Distribution) (score i
 			if free < req.MilliGPU {
 				continue
 			}
-			after := FragmentationAmount(placeOnGPU(node, req, i), dist)
+			after := fragmentation.FragmentationAmount(placeOnGPU(node, req, i), dist)
 			s := fragmentationScore(before, after)
 			if bestIndex == -1 || s > bestScore {
 				bestScore, bestIndex = s, i
@@ -74,7 +75,7 @@ func ScoreAndGPUIndexes(node NodeState, req Request, dist Distribution) (score i
 	if len(idle) < req.GPUCount {
 		return 0, nil, ErrDoesNotFit
 	}
-	after := FragmentationAmount(placeOnGPUs(node, req, idle), dist)
+	after := fragmentation.FragmentationAmount(placeOnGPUs(node, req, idle), dist)
 	return fragmentationScore(before, after), idle, nil
 }
 
@@ -97,7 +98,7 @@ func sigmoid(x float64) float64 {
 // placed at GPU index i: node itself is unchanged, the same way definition.Node.Place
 // (evaluator) is a pure function so a caller can try several placements without
 // mutating the state it is comparing them against.
-func placeOnGPU(node NodeState, req Request, i int) NodeState {
+func placeOnGPU(node fragmentation.NodeState, req fragmentation.Request, i int) fragmentation.NodeState {
 	out := node
 	out.MilliCPUFree -= req.MilliCPU
 	out.GPUFreeMilli = append([]int64(nil), node.GPUFreeMilli...)
@@ -107,7 +108,7 @@ func placeOnGPU(node NodeState, req Request, i int) NodeState {
 
 // placeOnGPUs returns node as it would be after req (a >=1-GPU request) is
 // tentatively placed at every GPU index named by indexes.
-func placeOnGPUs(node NodeState, req Request, indexes []int) NodeState {
+func placeOnGPUs(node fragmentation.NodeState, req fragmentation.Request, indexes []int) fragmentation.NodeState {
 	out := node
 	out.MilliCPUFree -= req.MilliCPU
 	out.GPUFreeMilli = append([]int64(nil), node.GPUFreeMilli...)

@@ -2,6 +2,7 @@ package runner
 
 import (
 	"fmt"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fragmentation"
 	"sort"
 	"strings"
 
@@ -45,7 +46,7 @@ func DefaultRegistry() Registry {
 				return Assembly{}, err
 			}
 			const name = "fgd"
-			registry, opts, err := fgd.SchedulerOptions(name, fgd.BuildDistribution(requests))
+			registry, opts, err := fgd.SchedulerOptions(name, fragmentation.BuildDistribution(requests))
 			if err != nil {
 				return Assembly{}, err
 			}

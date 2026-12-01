@@ -1,4 +1,4 @@
-package fgd
+package fragmentation
 
 import "testing"
 

@@ -15,7 +15,7 @@ import (
 	"strconv"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
-	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fragmentation"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -186,10 +186,10 @@ func registeredGPUNodes(lines []transitionLine) (map[string]expectedNode, error)
 //
 // CPU is the only figure to compare: a Pod's GPU share lives in its template
 // annotations, which task_immutable never carries (buildFragmentationSeries'
-// own doc comment), and fgd.Request holds no memory.
+// own doc comment), and fragmentation.Request holds no memory.
 // index is the request's position in the input version's own Pod order, named
 // in the error so the reader can find the Pod the two sides disagree about.
-func validateRequest(tr transitionLine, request fgd.Request, index int) error {
+func validateRequest(tr transitionLine, request fragmentation.Request, index int) error {
 	if tr.TaskImmutable == nil || tr.TaskImmutable.ResourceRequest == nil {
 		return fmt.Errorf(
 			"task %s: this transition carries no task_immutable.resource_request, so --pods cannot be confirmed against the record",

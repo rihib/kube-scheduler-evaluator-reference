@@ -10,7 +10,7 @@ import (
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
-	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fragmentation"
 )
 
 // seriesRow is one time point of the series buildFragmentationSeries writes:
@@ -42,21 +42,21 @@ type nodeState struct {
 type replayState struct {
 	nodes map[string]*nodeState
 	// instanceTask maps a Pod instance to its task, and taskRequest maps a
-	// task to the fgd.Request it was matched to (by create_task/recreate
+	// task to the fragmentation.Request it was matched to (by create_task/recreate
 	// occurrence order, against requests). pendingInstances holds every
 	// instance whose status is "pending" right now.
 	instanceTask     map[string]string
-	taskRequest      map[string]fgd.Request
+	taskRequest      map[string]fragmentation.Request
 	pendingInstances map[string]bool
-	requests         []fgd.Request
+	requests         []fragmentation.Request
 	requestIdx       int
 }
 
-func newReplayState(requests []fgd.Request) *replayState {
+func newReplayState(requests []fragmentation.Request) *replayState {
 	return &replayState{
 		nodes:            map[string]*nodeState{},
 		instanceTask:     map[string]string{},
-		taskRequest:      map[string]fgd.Request{},
+		taskRequest:      map[string]fragmentation.Request{},
 		pendingInstances: map[string]bool{},
 		requests:         requests,
 	}
@@ -187,7 +187,7 @@ func (s *replayState) handleRelease(tr transitionLine) error {
 // buildFragmentationSeries replays recordText's transitions (one scheduler's
 // run) and, at each distinct virtual time, computes seriesRow against dist
 // (FGD's arrival task distribution, built by the caller from requests, the
-// same ordered list of every Pod's fgd.Request this run submitted,
+// same ordered list of every Pod's fragmentation.Request this run submitted,
 // decisions.md "U05で移植したFGDの断片化の計算を、断片化率の時系列のコマンドで
 // 使う"). requests must be in the same order the record's create_task
 // transitions name new tasks, so the i-th create_task is matched to the i-th
@@ -210,7 +210,7 @@ func (s *replayState) handleRelease(tr transitionLine) error {
 // version — a different arrival distribution and a different Pod submission
 // order — and this command still exits 0 with a fragmentation series for the
 // wrong run.
-func buildFragmentationSeries(recordText string, requests []fgd.Request, expected expectedInput) ([]seriesRow, error) {
+func buildFragmentationSeries(recordText string, requests []fragmentation.Request, expected expectedInput) ([]seriesRow, error) {
 	header, lines, err := parseTransitionLines(recordText)
 	if err != nil {
 		return nil, err
@@ -218,7 +218,7 @@ func buildFragmentationSeries(recordText string, requests []fgd.Request, expecte
 	if err := expected.validate(header, lines); err != nil {
 		return nil, err
 	}
-	dist := fgd.BuildDistribution(requests)
+	dist := fragmentation.BuildDistribution(requests)
 	state := newReplayState(requests)
 
 	var rows []seriesRow
@@ -238,14 +238,14 @@ func buildFragmentationSeries(recordText string, requests []fgd.Request, expecte
 	return rows, nil
 }
 
-func buildRow(t string, state *replayState, dist fgd.Distribution) seriesRow {
+func buildRow(t string, state *replayState, dist fragmentation.Distribution) seriesRow {
 	var fragAmount, gpuFree int64
 	for _, node := range state.nodes {
 		nodeFGDState, ok := fgdNodeState(node)
 		if !ok {
 			continue
 		}
-		fragAmount += int64(fgd.FragmentationAmount(nodeFGDState, dist))
+		fragAmount += int64(fragmentation.FragmentationAmount(nodeFGDState, dist))
 		for _, free := range nodeFGDState.GPUFreeMilli {
 			gpuFree += free
 		}
@@ -270,9 +270,9 @@ func buildRow(t string, state *replayState, dist fgd.Distribution) seriesRow {
 }
 
 // fgdNodeState converts node's accumulated capacity/allocated totals into
-// fgd.NodeState. ok is false for a node with no GPU resource at all (fgd's
+// fragmentation.NodeState. ok is false for a node with no GPU resource at all (fgd's
 // fragmentation calculation only applies to GPU nodes).
-func fgdNodeState(node *nodeState) (fgd.NodeState, bool) {
+func fgdNodeState(node *nodeState) (fragmentation.NodeState, bool) {
 	maxIndex := -1
 	for k := range node.capacity {
 		if m := gpuResourceKeyRE.FindStringSubmatch(k); m != nil {
@@ -283,14 +283,14 @@ func fgdNodeState(node *nodeState) (fgd.NodeState, bool) {
 		}
 	}
 	if maxIndex < 0 {
-		return fgd.NodeState{}, false
+		return fragmentation.NodeState{}, false
 	}
 	free := make([]int64, maxIndex+1)
 	for i := range free {
 		key := adapter.Key(alibaba.Kind, i)
 		free[i] = node.capacity[key] - node.allocated[key]
 	}
-	return fgd.NodeState{
+	return fragmentation.NodeState{
 		MilliCPUFree: node.capacity["cpu"] - node.allocated["cpu"],
 		GPUFreeMilli: free,
 	}, true

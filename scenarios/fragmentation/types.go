@@ -1,16 +1,10 @@
-// Package fgd ports FGD (Fragmentation Gradient Descent)'s score plugin, its
-// fragmentation calculation, and the GPU-sharing Filter/Reserve plugins from the public
-// implementation hkust-adsl/kubernetes-scheduler-simulator to the evaluator's version of Kubernetes. The public implementation targets a modified
-// Kubernetes 1.20.5; this package reproduces its math (verified against
-// pkg/utils/frag.go, pkg/simulator/plugin/fgd_score.go and pkg/type/resource.go) for the
-// evaluator's kube-scheduler 1.32 scheduler framework.
-package fgd
-
-import "github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
-
-// gpuCapacityMilli is the capacity of one GPU, in the same unit as Request.MilliGPU
-// and NodeState.GPUFreeMilli: the one the Alibaba adapter counts in.
-const gpuCapacityMilli = alibaba.GPUMilli
+// Package fragmentation measures how fragmented the free GPU share of a node is with
+// respect to the Pods a run submits (the amount of fragmentation of FGD, public
+// implementation hkust-adsl/kubernetes-scheduler-simulator, pkg/utils/frag.go). It holds
+// the calculation alone, so that a scheduler that uses it to score nodes and a
+// measurement that replays a record can share one definition. It knows a node and a
+// request only as the figures below, in milli units.
+package fragmentation
 
 // Request is one Pod's resource request, as FGD's score and fragmentation
 // calculations see it: CPU plus, if the Pod asks for a GPU, the share of one GPU it

@@ -2,6 +2,7 @@ package fgd
 
 import (
 	"fmt"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fragmentation"
 
 	appsv1 "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
@@ -26,7 +27,7 @@ import (
 // calculations that assume it always holds.
 //
 // GPUType is the model named by alibaba.ModelKey, or "" when the Pod names none.
-func RequestFromAnnotations(containers []v1.Container, annotations map[string]string) (Request, error) {
+func RequestFromAnnotations(containers []v1.Container, annotations map[string]string) (fragmentation.Request, error) {
 	var milliCPU int64
 	for _, c := range containers {
 		milliCPU += c.Resources.Requests.Cpu().MilliValue()
@@ -35,9 +36,9 @@ func RequestFromAnnotations(containers []v1.Container, annotations map[string]st
 	gpuType := annotations[alibaba.ModelKey]
 	milli, count, err := alibaba.RequestOf(annotations)
 	if err != nil {
-		return Request{}, fmt.Errorf("fgd.RequestFromAnnotations: %w", err)
+		return fragmentation.Request{}, fmt.Errorf("fgd.RequestFromAnnotations: %w", err)
 	}
-	return Request{MilliCPU: milliCPU, MilliGPU: milli, GPUCount: count, GPUType: gpuType}, nil
+	return fragmentation.Request{MilliCPU: milliCPU, MilliGPU: milli, GPUCount: count, GPUType: gpuType}, nil
 }
 
 // RequestsFromEvents reads every Pod an input version submits as an fgd.Request, in
@@ -47,8 +48,8 @@ func RequestFromAnnotations(containers []v1.Container, annotations map[string]st
 // It is exported so that the scheduler's registration and a replay of a recorded run
 // (the fragmentation measurement) build the same distribution from the same input the
 // same way. Both already depend on this package.
-func RequestsFromEvents(events []definition.Event) ([]Request, error) {
-	var requests []Request
+func RequestsFromEvents(events []definition.Event) ([]fragmentation.Request, error) {
+	var requests []fragmentation.Request
 	for _, e := range events {
 		rs, ok := e.Object().(*appsv1.ReplicaSet)
 		if !ok {
@@ -65,15 +66,15 @@ func RequestsFromEvents(events []definition.Event) ([]Request, error) {
 
 // requestFromPod is RequestFromAnnotations for a bound/scheduled Pod, with the Pod's
 // own namespace/name added to any error for context.
-func requestFromPod(pod *v1.Pod) (Request, error) {
+func requestFromPod(pod *v1.Pod) (fragmentation.Request, error) {
 	req, err := RequestFromAnnotations(pod.Spec.Containers, pod.Annotations)
 	if err != nil {
-		return Request{}, fmt.Errorf("pod %s/%s: %w", pod.Namespace, pod.Name, err)
+		return fragmentation.Request{}, fmt.Errorf("pod %s/%s: %w", pod.Namespace, pod.Name, err)
 	}
 	return req, nil
 }
 
-// nodeState builds the NodeState FGD's pure functions need out of nodeInfo: free CPU
+// nodeState builds the fragmentation.NodeState FGD's pure functions need out of nodeInfo: free CPU
 // from kube-scheduler's own Allocatable/Requested accounting (the same figures the
 // default NodeResourcesFit Filter uses, so this port's view of "free" never disagrees
 // with the Filter that actually enforces it), and, if the node has GPUs
@@ -92,7 +93,7 @@ func requestFromPod(pod *v1.Pod) (Request, error) {
 // chooses between this and settledNodeState — the one decision a caller has to make
 // about the table — instead of also having to hand it over (gpuSharePlugin.Filter is
 // this one's only caller: see settledNodeState for why Filter must use this one).
-func (p *pendingGPUAllocations) nodeState(nodeInfo *framework.NodeInfo) (NodeState, error) {
+func (p *pendingGPUAllocations) nodeState(nodeInfo *framework.NodeInfo) (fragmentation.NodeState, error) {
 	state, _, err := p.nodeStateAndStillPending(nodeInfo)
 	return state, err
 }
@@ -112,10 +113,10 @@ func (p *pendingGPUAllocations) nodeState(nodeInfo *framework.NodeInfo) (NodeSta
 // its Bind is still in flight — exactly the double-booking window keeping the entry
 // past Bind exists to close (pendingGPUAllocations' doc comment). Score and Reserve are
 // called with the scheduling cycle's own snapshot, so they use this one.
-func (p *pendingGPUAllocations) settledNodeState(nodeInfo *framework.NodeInfo) (NodeState, error) {
+func (p *pendingGPUAllocations) settledNodeState(nodeInfo *framework.NodeInfo) (fragmentation.NodeState, error) {
 	state, stillPending, err := p.nodeStateAndStillPending(nodeInfo)
 	if err != nil {
-		return NodeState{}, err
+		return fragmentation.NodeState{}, err
 	}
 	p.keepOnly(nodeInfo.Node().Name, stillPending)
 	return state, nil
@@ -124,17 +125,17 @@ func (p *pendingGPUAllocations) settledNodeState(nodeInfo *framework.NodeInfo) (
 // nodeStateAndStillPending is the one pass over nodeInfo.Pods both of the above need:
 // it reads each Pod's GPU allocation off its annotations, falling back to this table,
 // and collects the Pods that still have nothing but this table to speak for them.
-func (p *pendingGPUAllocations) nodeStateAndStillPending(nodeInfo *framework.NodeInfo) (NodeState, map[types.UID]struct{}, error) {
+func (p *pendingGPUAllocations) nodeStateAndStillPending(nodeInfo *framework.NodeInfo) (fragmentation.NodeState, map[types.UID]struct{}, error) {
 	node := nodeInfo.Node()
 	cpuFree := nodeInfo.Allocatable.MilliCPU - nodeInfo.Requested.MilliCPU
 
 	gpuType := node.Labels[alibaba.ModelKey]
 	count, err := alibaba.NodeGPUCount(node)
 	if err != nil {
-		return NodeState{}, nil, fmt.Errorf("fgd.pendingGPUAllocations: %w", err)
+		return fragmentation.NodeState{}, nil, fmt.Errorf("fgd.pendingGPUAllocations: %w", err)
 	}
 	if count == 0 {
-		return NodeState{MilliCPUFree: cpuFree, GPUType: gpuType}, nil, nil
+		return fragmentation.NodeState{MilliCPUFree: cpuFree, GPUType: gpuType}, nil, nil
 	}
 	free := make([]int64, count)
 	for i := range free {
@@ -144,7 +145,7 @@ func (p *pendingGPUAllocations) nodeStateAndStillPending(nodeInfo *framework.Nod
 	for _, podInfo := range nodeInfo.Pods {
 		indexes, milli, err := alibaba.PlacementOf(podInfo.Pod)
 		if err != nil {
-			return NodeState{}, nil, fmt.Errorf("fgd.pendingGPUAllocations: node %s: %w", node.Name, err)
+			return fragmentation.NodeState{}, nil, fmt.Errorf("fgd.pendingGPUAllocations: node %s: %w", node.Name, err)
 		}
 		if indexes == nil {
 			stillPending[podInfo.Pod.UID] = struct{}{}
@@ -154,10 +155,10 @@ func (p *pendingGPUAllocations) nodeStateAndStillPending(nodeInfo *framework.Nod
 		}
 		for _, idx := range indexes {
 			if idx >= count {
-				return NodeState{}, nil, fmt.Errorf("fgd.pendingGPUAllocations: node %s: pod %s/%s names GPU %d but the node has %d", node.Name, podInfo.Pod.Namespace, podInfo.Pod.Name, idx, count)
+				return fragmentation.NodeState{}, nil, fmt.Errorf("fgd.pendingGPUAllocations: node %s: pod %s/%s names GPU %d but the node has %d", node.Name, podInfo.Pod.Namespace, podInfo.Pod.Name, idx, count)
 			}
 			free[idx] -= milli
 		}
 	}
-	return NodeState{MilliCPUFree: cpuFree, GPUType: gpuType, GPUFreeMilli: free}, stillPending, nil
+	return fragmentation.NodeState{MilliCPUFree: cpuFree, GPUType: gpuType, GPUFreeMilli: free}, stillPending, nil
 }
