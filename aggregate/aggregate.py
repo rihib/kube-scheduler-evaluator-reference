@@ -937,11 +937,10 @@ def compute_experiment_metrics(
     )
 
 
-# FGD_PROFILE and TETRIS_PROFILE must match experiments/fgd-tetris/main.go's
-# fgdSchedulerProfile/tetrisSchedulerProfile: the record header's
-# scheduler.profile string is the only way this module tells which record is
-# which (units/U07.md "各指標が...FGDの論文の指標か、Tetrisの論文の指標か、
-# 共通の指標かが分かる" needs the two runs identified, not just paired).
+# FGD_PROFILE and TETRIS_PROFILE must match the Description of the "fgd" and "tetris"
+# schedulers in runner/registry.go: the record header's scheduler.profile string is
+# the only way this module tells which record is which, so the two runs have to be
+# identified, not just paired.
 FGD_PROFILE = "FGD"
 TETRIS_PROFILE = "Tetris"
 

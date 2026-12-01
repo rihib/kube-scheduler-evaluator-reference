@@ -4,8 +4,10 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 	"time"
 
@@ -67,7 +69,8 @@ func ParseSchedulers(list string) []string {
 
 // Run runs p.Scenario once per scheduler in p.Schedulers, in the order named, and
 // returns the process exit code. Nothing runs if any scheduler is unknown, p.Iterations
-// is below 1, or the reference commit cannot be found.
+// is below 1, p.MetricsURL is not an absolute URL, or the reference commit cannot be
+// found.
 //
 // Each run gets its own evaluator, so its elapsed time is printed on p.Stderr, and its
 // records are told apart by their scenarioID, "<scenario name>-<scheduler name>".
@@ -84,23 +87,14 @@ func Run(ctx context.Context, p Params) int {
 	if p.Iterations < 1 {
 		return fail(2, "iterations must be at least 1, got %d", p.Iterations)
 	}
-	if len(p.Schedulers) == 0 {
-		return fail(2, "no scheduler was named")
+	selected, code, err := p.selectSchedulers()
+	if err != nil {
+		return fail(code, "%v", err)
 	}
-	registry := DefaultRegistry()
-	assemblies := make([]Assembly, 0, len(p.Schedulers))
-	for _, name := range p.Schedulers {
-		build, err := registry.lookup(name)
-		if err != nil {
-			return fail(2, "%v", err)
-		}
-		assembly, err := build(p.Scenario.Events)
-		if err != nil {
-			return fail(1, "%v", err)
-		}
-		assemblies = append(assemblies, assembly)
+	metricStores, err := metricStoresFor(p.MetricsURL)
+	if err != nil {
+		return fail(2, "%v", err)
 	}
-
 	commitProvider := p.ReferenceCommit
 	if commitProvider == nil {
 		commitProvider = ReferenceCommit
@@ -119,35 +113,20 @@ func Run(ctx context.Context, p Params) int {
 	if p.EvaluatorCommit != nil {
 		cfgOpts = append(cfgOpts, evaluator.WithCommitProvider(p.EvaluatorCommit))
 	}
-	var metricStores []definition.MetricStore
-	if p.MetricsURL != "" {
-		metricStores = append(metricStores, definition.NewMetricStore(definition.VictoriaMetrics, p.MetricsURL))
-	}
 
-	for i, assembly := range assemblies {
+	for _, sel := range selected {
 		identity := p.Identity
 		identity.ReferenceCommit = commit
-		identity.SchedulerProfile = assembly.Description
-		id := p.Scenario.Name + "-" + registryName(p.Schedulers[i])
-		events := withSchedulerName(p.Scenario.Events, assembly.SchedulerName)
-		scenario := assembly.newScenario(id, p.Iterations, generatorOf(events), identity)
+		identity.SchedulerProfile = sel.assembly.Description
+		events := withSchedulerName(p.Scenario.Events, sel.assembly.SchedulerName)
+		scenario := sel.assembly.newScenario(p.Scenario.Name+"-"+sel.name, p.Iterations, generatorOf(events), identity)
 
-		eval, err := evaluator.New(
-			evaluator.WithConfig(
-				consts.UserID, consts.KubeconfigPath, consts.EtcdPrefix, consts.EtcdURL,
-				false, // disable externalMode
-				consts.SlogLevel,
-				cfgOpts...,
-			),
-			evaluator.WithMetricStores(metricStores...),
-			scenario,
-		)
+		start := time.Now()
+		code, err := runOne(ctx, scenario, cfgOpts, metricStores)
 		if err != nil {
 			return fail(1, "%v", err)
 		}
-		start := time.Now()
-		code := eval.Run(ctx)
-		fmt.Fprintf(stderr, "run: %s took %s\n", assembly.Description, time.Since(start))
+		fmt.Fprintf(stderr, "run: %s took %s\n", sel.assembly.Description, time.Since(start))
 		if code != 0 {
 			return code
 		}
@@ -155,8 +134,64 @@ func Run(ctx context.Context, p Params) int {
 	return 0
 }
 
-// registryName is the name a scheduler is known by in scenario IDs.
-func registryName(name string) string { return strings.ToLower(name) }
+// selectedScheduler is a scheduler chosen by name, with the name it is registered
+// under (the name as typed, lower-cased).
+type selectedScheduler struct {
+	name     string
+	assembly Assembly
+}
+
+// selectSchedulers assembles every scheduler p names, in order. The returned code is
+// the exit code to use when err is not nil.
+func (p Params) selectSchedulers() (selected []selectedScheduler, code int, err error) {
+	if len(p.Schedulers) == 0 {
+		return nil, 2, errors.New("no scheduler was named")
+	}
+	registry := DefaultRegistry()
+	for _, typed := range p.Schedulers {
+		name, build, err := registry.lookup(typed)
+		if err != nil {
+			return nil, 2, err
+		}
+		assembly, err := build(p.Scenario.Events)
+		if err != nil {
+			return nil, 1, err
+		}
+		selected = append(selected, selectedScheduler{name: name, assembly: assembly})
+	}
+	return selected, 0, nil
+}
+
+// metricStoresFor returns the metric stores for url, none when url is empty. The
+// evaluator panics on a URL without a scheme or host, so it is checked here.
+func metricStoresFor(rawURL string) ([]definition.MetricStore, error) {
+	if rawURL == "" {
+		return nil, nil
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return nil, fmt.Errorf("--metrics-url must be an absolute URL such as http://localhost:8428, got %q", rawURL)
+	}
+	return []definition.MetricStore{definition.NewMetricStore(definition.VictoriaMetrics, rawURL)}, nil
+}
+
+// runOne runs one scenario in its own evaluator and returns the evaluator's exit code.
+func runOne(ctx context.Context, scenario definition.Scenario, cfgOpts []evaluator.ConfigOption, metricStores []definition.MetricStore) (int, error) {
+	eval, err := evaluator.New(
+		evaluator.WithConfig(
+			consts.UserID, consts.KubeconfigPath, consts.EtcdPrefix, consts.EtcdURL,
+			false, // disable externalMode
+			consts.SlogLevel,
+			cfgOpts...,
+		),
+		evaluator.WithMetricStores(metricStores...),
+		scenario,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return eval.Run(ctx), nil
+}
 
 func generatorOf(events []definition.Event) func(chan<- definition.Event) {
 	return func(ch chan<- definition.Event) {

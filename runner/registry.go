@@ -82,15 +82,17 @@ func Custom(description, schedulerName string, newScheduler func() (definition.S
 	}
 }
 
-// lookup finds the builder registered under name, ignoring case.
-func (r Registry) lookup(name string) (Builder, error) {
-	if b, ok := r[strings.ToLower(name)]; ok {
-		return b, nil
+// lookup finds the builder registered under name, ignoring case, and returns the
+// registered (lower-case) name.
+func (r Registry) lookup(name string) (string, Builder, error) {
+	key := strings.ToLower(name)
+	if b, ok := r[key]; ok {
+		return key, b, nil
 	}
 	names := make([]string, 0, len(r))
 	for n := range r {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	return nil, fmt.Errorf("unknown scheduler %q (known: %s)", name, strings.Join(names, ", "))
+	return "", nil, fmt.Errorf("unknown scheduler %q (known: %s)", name, strings.Join(names, ", "))
 }

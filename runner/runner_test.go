@@ -346,3 +346,39 @@ func TestRun_AcceptsAdapterAndHeaderKeyValues(t *testing.T) {
 		t.Errorf("exit code = %d, runs = %d, want 0 and one run (stderr: %s)", code, len(store.runs), stderr.String())
 	}
 }
+
+// メトリクスの送り先が絶対 URL でなければ、evaluator が panic する前に、何も流さずに
+// 失敗し、どのフラグが悪いかを知らせる。
+func TestRun_FailsWithoutRunningWhenMetricsURLIsNotAbsolute(t *testing.T) {
+	for _, bad := range []string{"localhost:8428", "http//host", "/just/a/path"} {
+		store := &fakeRecordStore{}
+		var stderr bytes.Buffer
+		p := baseParams(store, &stderr, "tetris")
+		p.MetricsURL = bad
+
+		code := Run(context.Background(), p)
+
+		if code != 2 || len(store.runs) != 0 {
+			t.Errorf("metrics URL %q: exit code = %d, runs = %d, want 2 and no runs", bad, code, len(store.runs))
+		}
+		if !strings.Contains(stderr.String(), "--metrics-url") {
+			t.Errorf("metrics URL %q: stderr = %q, want it to name --metrics-url", bad, stderr.String())
+		}
+	}
+}
+
+// 登録表の名前は大文字小文字を区別せず、前後の空白は ParseSchedulers が落とすので、
+// "FGD" と " tetris " でも流れ、scenarioID には小文字の登録名が使われる。
+func TestRun_SchedulerNamesIgnoreCaseAndSurroundingBlanks(t *testing.T) {
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+
+	code := Run(context.Background(), baseParams(store, &stderr, ParseSchedulers("FGD, tetris ,")...))
+
+	if code != 0 || len(store.runs) != 2 {
+		t.Fatalf("exit code = %d, runs = %d, want 0 and 2 (stderr: %s)", code, len(store.runs), stderr.String())
+	}
+	if store.runs[0].scenarioID != "scenario-test-input-fgd" || store.runs[1].scenarioID != "scenario-test-input-tetris" {
+		t.Errorf("scenarioIDs = %q, %q, want the lower-case registered names", store.runs[0].scenarioID, store.runs[1].scenarioID)
+	}
+}
