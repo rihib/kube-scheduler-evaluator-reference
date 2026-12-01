@@ -41,6 +41,9 @@ type Params struct {
 	// for each kind of thing the experiment's nodes and Pods carry beyond what
 	// Kubernetes counts. A scheduler that chooses devices itself gets them too.
 	Adapters []adapter.Adapter
+	// ExtraSchedulers are schedulers only this experiment offers, chosen by name beside
+	// the common ones in DefaultRegistry.
+	ExtraSchedulers Registry
 
 	// MetricsURL is where metrics are sent. Empty means no metrics are sent.
 	MetricsURL string

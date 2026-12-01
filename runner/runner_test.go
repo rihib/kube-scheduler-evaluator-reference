@@ -12,6 +12,7 @@ import (
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/consts"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tetris"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 	appsv1 "k8s.io/api/apps/v1"
@@ -204,6 +205,34 @@ func TestRun_FailsWithoutRunningWhenSchedulerNameIsUnknown(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "no-such-scheduler") {
 		t.Errorf("stderr = %q, want it to name the unknown scheduler", stderr.String())
+	}
+}
+
+// 実験が自分だけに足したスケジューラは、共通の登録表のスケジューラと並べて名前で選べ、
+// 足していない実験からは選べない。
+func TestRun_SchedulersAnExperimentAddsAreChosenByNameAlongsideTheCommonOnes(t *testing.T) {
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+	p := baseParams(store, &stderr, "my-tetris", "tetris")
+	p.ExtraSchedulers = Registry{
+		"my-tetris": func([]definition.Event, []adapter.Adapter) (Assembly, error) {
+			return Custom("My Tetris", "my-tetris", tetris.New()), nil
+		},
+	}
+
+	code := Run(context.Background(), p)
+
+	if code != 0 || len(store.runs) != 2 {
+		t.Fatalf("exit code = %d, runs = %d, want 0 and 2 (stderr: %s)", code, len(store.runs), stderr.String())
+	}
+	if got := profilesOf(store.runs); !reflect.DeepEqual(got, []string{"My Tetris", "Tetris"}) {
+		t.Errorf("profiles = %v, want the added scheduler and the common Tetris", got)
+	}
+
+	var again bytes.Buffer
+	other := &fakeRecordStore{}
+	if code := Run(context.Background(), baseParams(other, &again, "my-tetris")); code == 0 || len(other.runs) != 0 {
+		t.Errorf("an experiment that did not add my-tetris: exit code = %d, runs = %d, want a failure with no run", code, len(other.runs))
 	}
 }
 
