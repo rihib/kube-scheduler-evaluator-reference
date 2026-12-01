@@ -48,13 +48,21 @@ func (Scheduler) Schedule(_ context.Context, s definition.ClusterState) ([]defin
 	if err != nil {
 		return nil, fmt.Errorf("tetris.Scheduler.Schedule: %w", err)
 	}
+	requests := make(map[definition.PodKey]request, len(s.Pending))
+	for _, pp := range s.Pending {
+		req, err := requestOf(pp.Request, pp.Details)
+		if err != nil {
+			return nil, fmt.Errorf("tetris.Scheduler.Schedule: pod %v: %w", pp.Key, err)
+		}
+		requests[pp.Key] = req
+	}
 	placed := make(map[definition.PodKey]bool, len(s.Pending))
 
 	var decisions []definition.Decision
 	for _, n := range s.Nodes {
 		node := n
 		for {
-			winner, ok, err := bestCandidate(s.Pending, placed, node, estimate)
+			winner, ok, err := bestCandidate(s.Pending, requests, s.Adapters, placed, node, estimate)
 			if err != nil {
 				return nil, fmt.Errorf("tetris.Scheduler.Schedule: %w", err)
 			}
@@ -119,22 +127,22 @@ type candidate struct {
 // a − ε·p on node, where ε is the mean of the candidates' own a divided by the mean of
 // their own p (ε·p is forced to 0 when the mean p is 0). ok is false if nothing pending
 // fits node at all.
-func bestCandidate(pending []definition.PendingPod, placed map[definition.PodKey]bool, node definition.Node, estimate func(request) time.Duration) (candidate, bool, error) {
+func bestCandidate(pending []definition.PendingPod, requests map[definition.PodKey]request, adapters []definition.Adapter, placed map[definition.PodKey]bool, node definition.Node, estimate func(request) time.Duration) (candidate, bool, error) {
 	var candidates []candidate
 	for _, pp := range pending {
 		if placed[pp.Key] {
 			continue
 		}
-		req, err := requestOf(pp.Request, pp.Details)
+		req := requests[pp.Key]
+		allocation, ok, err := chooseDevices(node, req)
 		if err != nil {
 			return candidate{}, false, fmt.Errorf("tetris.bestCandidate: pod %v: %w", pp.Key, err)
 		}
-		allocation, ok := chooseDevices(node, req)
 		if !ok {
 			continue
 		}
 		after, err := definition.Apply(
-			definition.ClusterState{Nodes: []definition.Node{node}, Pending: []definition.PendingPod{pp}},
+			definition.ClusterState{Nodes: []definition.Node{node}, Pending: []definition.PendingPod{pp}, Adapters: adapters},
 			definition.Bind{Pod: pp.Key, Node: node.Name, Allocation: allocation},
 		)
 		if err != nil {
@@ -286,15 +294,19 @@ func median(durations []time.Duration) time.Duration {
 // chooseDevices picks which of node's devices req would be placed on, as the allocation
 // of their keys. A request for a share of one device (a count of 1 and a share below a
 // whole device) takes the device with the smallest sufficient free share (best-fit),
-// ties keeping the lowest index; this is the paper's baseline, a different thing from
-// FGD's own choice, which scores candidates by fragmentation. Any other request (more
-// than one device, or a whole one) takes the lowest-indexed fully idle devices, as many
-// as it asks for. ok is false if node cannot supply what req asks for.
-func chooseDevices(node definition.Node, req request) (definition.Resources, bool) {
+// ties keeping the lowest index; this is the paper's baseline. A scheduler for which the
+// choice of device is part of its own judgment (one that scores candidates by
+// fragmentation, say) chooses for itself instead. Any other request (more than one
+// device, or a whole one) takes the lowest-indexed fully idle devices, as many as it asks
+// for. ok is false if node cannot supply what req asks for.
+func chooseDevices(node definition.Node, req request) (definition.Resources, bool, error) {
 	if req.gpuCount == 0 {
-		return definition.Resources{}, true
+		return definition.Resources{}, true, nil
 	}
-	devices := freeDevices(node)
+	devices, err := freeDevices(node)
+	if err != nil {
+		return definition.Resources{}, false, err
+	}
 	if req.gpuCount == 1 && req.gpuMilli < gpuCapacityMilli {
 		best := -1
 		for i, d := range devices {
@@ -306,20 +318,20 @@ func chooseDevices(node definition.Node, req request) (definition.Resources, boo
 			}
 		}
 		if best == -1 {
-			return definition.Resources{}, false
+			return definition.Resources{}, false, nil
 		}
-		return definition.NewResources(map[string]int64{devices[best].key: req.gpuMilli}), true
+		return definition.NewResources(map[string]int64{devices[best].key: req.gpuMilli}), true, nil
 	}
 	chosen := make(map[string]int64, req.gpuCount)
 	for _, d := range devices {
 		if d.free == gpuCapacityMilli {
 			chosen[d.key] = req.gpuMilli
 			if len(chosen) == req.gpuCount {
-				return definition.NewResources(chosen), true
+				return definition.NewResources(chosen), true, nil
 			}
 		}
 	}
-	return definition.Resources{}, false
+	return definition.Resources{}, false, nil
 }
 
 // device is one device of a node and its free share.
@@ -329,20 +341,38 @@ type device struct {
 	free  int64
 }
 
+// deviceKey is the key of the device at index; parseDeviceKey reads the index back, and
+// ok is false for a name that is not a device key.
+func deviceKey(index int) string { return gpuKeyPrefix + strconv.Itoa(index) }
+
+func parseDeviceKey(name string) (index int, ok bool) {
+	rest, found := strings.CutPrefix(name, gpuKeyPrefix)
+	if !found {
+		return 0, false
+	}
+	index, err := strconv.Atoi(rest)
+	if err != nil || deviceKey(index) != name {
+		return 0, false
+	}
+	return index, true
+}
+
 // freeDevices lists the devices of node that have any free share, in index order. A
-// device with no free share is not in node.Free at all.
-func freeDevices(node definition.Node) []device {
+// device with no free share is not in node.Free at all. A key that starts like a device
+// key but does not read as one is an error: skipping it would hide that device's free
+// share and leave Pods pending without saying why.
+func freeDevices(node definition.Node) ([]device, error) {
 	var devices []device
 	for _, name := range node.Free.Names() {
 		if !strings.HasPrefix(name, gpuKeyPrefix) {
 			continue
 		}
-		index, err := strconv.Atoi(strings.TrimPrefix(name, gpuKeyPrefix))
-		if err != nil {
-			continue
+		index, ok := parseDeviceKey(name)
+		if !ok {
+			return nil, fmt.Errorf("node %q has the key %q, which does not read as a device key (%s<index>)", node.Name, name, gpuKeyPrefix)
 		}
 		devices = append(devices, device{key: name, index: index, free: node.Free.Get(name)})
 	}
 	sort.Slice(devices, func(i, j int) bool { return devices[i].index < devices[j].index })
-	return devices
+	return devices, nil
 }

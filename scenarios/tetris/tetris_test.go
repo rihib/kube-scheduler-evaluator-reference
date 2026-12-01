@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
+	corev1 "k8s.io/api/core/v1"
 )
 
 func podKey(name string) definition.PodKey {
@@ -501,5 +502,55 @@ func TestSchedule_KeepsAPodsNodeSelector(t *testing.T) {
 	}
 	if got := bindOf(t, decisions[0]).Node; got != "node-b" {
 		t.Errorf("placed on %q, want node-b (the zone the nodeSelector names)", got)
+	}
+}
+
+// A device key that starts like one but has no index cannot be read; Schedule fails
+// instead of leaving the Pod pending as if the node had no such device.
+func TestSchedule_FailsOnADeviceKeyItCannotRead(t *testing.T) {
+	node := nodeOf("n", 1000, 0, 1000)
+	node.Free = node.Free.Add(definition.NewResources(map[string]int64{"gpu-x": 1000}))
+	s := definition.ClusterState{
+		Nodes:   []definition.Node{node},
+		Pending: []definition.PendingPod{pendingOf("whole", podRequest{gpuMilli: 1000, gpuCount: 1})},
+	}
+
+	if _, err := (Scheduler{}).Schedule(context.Background(), s); err == nil {
+		t.Errorf("Schedule returned no error for the device key gpu-x")
+	}
+}
+
+// refusingAdapter refuses every allocation, so a Pod is placed only if Tetris leaves the
+// adapters' judgment out of its own.
+type refusingAdapter struct{}
+
+func (refusingAdapter) Kind() string             { return "gpu" }
+func (refusingAdapter) OwnedResources() []string { return nil }
+func (refusingAdapter) NodeKeys(*corev1.Node) (definition.Resources, error) {
+	return definition.Resources{}, nil
+}
+func (refusingAdapter) RequestDetail(*corev1.Pod) (definition.RequestDetail, error) {
+	return definition.RequestDetail{}, nil
+}
+func (refusingAdapter) Allocation(*corev1.Pod) (definition.Resources, error) {
+	return definition.Resources{}, nil
+}
+func (refusingAdapter) Satisfies(definition.RequestDetail, definition.Resources) error {
+	return fmt.Errorf("refused")
+}
+func (refusingAdapter) WriteAllocation(*corev1.Binding, definition.Resources) error { return nil }
+
+// Tetris decides what fits with the adapters of the state, as the evaluator's check of
+// its decisions does: an allocation the adapter refuses is a bug of Tetris, not a Pod to
+// skip.
+func TestSchedule_AsksTheStatesAdaptersWhetherAnAllocationSatisfiesTheRequest(t *testing.T) {
+	s := definition.ClusterState{
+		Adapters: []definition.Adapter{refusingAdapter{}},
+		Nodes:    []definition.Node{nodeOf("n", 1000, 0, 1000)},
+		Pending:  []definition.PendingPod{pendingOf("p", podRequest{milliCPU: 100})},
+	}
+
+	if _, err := (Scheduler{}).Schedule(context.Background(), s); err == nil {
+		t.Errorf("Schedule returned no error although the adapter refuses the allocation")
 	}
 }
