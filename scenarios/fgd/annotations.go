@@ -5,9 +5,12 @@ import (
 	"strconv"
 	"strings"
 
+	appsv1 "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/kubernetes/pkg/scheduler/framework"
+
+	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 )
 
 // MilliAnnotationKey, CountAnnotationKey and IndexAnnotationKey name a Pod's GPU
@@ -71,6 +74,34 @@ func RequestFromAnnotations(containers []v1.Container, annotations map[string]st
 		}
 	}
 	return Request{MilliCPU: milliCPU, MilliGPU: milli, GPUCount: count}, nil
+}
+
+// RequestsFromEvents reads every Pod an input version submits as an fgd.Request, in
+// submission order, out of the Create events whose Object is a Pod's ReplicaSet
+// (scenarios/clusterdata's buildInputVersionJob: one ReplicaSet per Pod, replicas 1).
+// Node events (the input version's other kind) carry no such Request and are skipped.
+//
+// Exported here, instead of living once in cmd/run and once in cmd/fragrate, because
+// both commands build the same FGD distribution (cmd/run, to run FGD's own plugin;
+// cmd/fragrate, to replay the same fragmentation calculation from a recorded run) from
+// the same input version the same way (round1 review, maintainability Must: the two
+// copies had drifted into looking identical, a Shotgun Surgery risk the moment either
+// one's reading of RequestFromAnnotations or the ReplicaSet shape changes). Both already
+// depend on this package, so this is not a new dependency for either.
+func RequestsFromEvents(events []definition.Event) ([]Request, error) {
+	var requests []Request
+	for _, e := range events {
+		rs, ok := e.Object().(*appsv1.ReplicaSet)
+		if !ok {
+			continue
+		}
+		req, err := RequestFromAnnotations(rs.Spec.Template.Spec.Containers, rs.Spec.Template.Annotations)
+		if err != nil {
+			return nil, fmt.Errorf("fgd.RequestsFromEvents: pod %s: %w", rs.Name, err)
+		}
+		requests = append(requests, req)
+	}
+	return requests, nil
 }
 
 // requestFromPod is RequestFromAnnotations for a bound/scheduled Pod, with the Pod's

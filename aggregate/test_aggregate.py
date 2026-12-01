@@ -259,12 +259,12 @@ def test_parse_time_rejects_an_invalid_string() -> None:
         aggregate.parse_time("not a time")
 
 
-# --- compute_metrics ---
+# --- RecordBuilder (shared by compute_experiment_metrics and run tests) ---
 
 
 class RecordBuilder:
     """Builds a transition list with the same shape record.go's Manager writes,
-    so metrics tests exercise compute_metrics the way a real record would."""
+    so metrics tests exercise the replay the way a real record would."""
 
     def __init__(self) -> None:
         self._seq = 0
@@ -333,161 +333,6 @@ class RecordBuilder:
         return self
 
 
-def fragmented_record() -> RecordBuilder:
-    """Two 5-cpu nodes and a pending 8-cpu task: the cluster has 10 free cpu in
-    total, but no single node has 8, so _is_fragmentation_blocked reports
-    fragmentation for the whole 10s observation (10 free cpu x 10s = 100)."""
-    b = RecordBuilder()
-    b.register_node(0, "node-1", {"cpu": "5"})
-    b.register_node(0, "node-2", {"cpu": "5"})
-    b.create_task(0, "task-1", "instance-1", cpu="8")
-    b.create_task(10, "task-2", "instance-2", cpu="0")  # marks the end of observation
-    return b
-
-
-def unfragmented_record() -> RecordBuilder:
-    """The same two 5-cpu nodes, but the pending task needs only 4 cpu, which
-    node-1 alone can take: cpu is watched for the same 10s and never
-    fragmented, so unplaceable_free:cpu is a measured 0."""
-    b = RecordBuilder()
-    b.register_node(0, "node-1", {"cpu": "5"})
-    b.register_node(0, "node-2", {"cpu": "5"})
-    b.create_task(0, "task-1", "instance-1", cpu="4")
-    b.create_task(10, "task-2", "instance-2", cpu="0")  # marks the end of observation
-    return b
-
-
-def test_compute_metrics_nonzero_wait_fraction_and_count_at_end() -> None:
-    b = RecordBuilder()
-    b.create_task(0, "task-1", "instance-1", gpu="0")
-    b.create_task(0, "task-2", "instance-2", gpu="1")
-    b.create_task(2, "task-3", "instance-3", gpu="3")
-    b.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    b.bind(12, "task-3", "instance-3", "node-1", {"cpu": "1"})
-    b.bind(15, "task-2", "instance-2", "node-1", {"cpu": "1"})
-    b.create_task(20, "task-4", "instance-4", gpu="0")  # stays pending until the end
-    b.create_task(20, "task-5", "instance-5", gpu="0")
-    b.bind(20, "task-5", "instance-5", "node-1", {"cpu": "1"})  # wait == 0
-    b.create_task(30, "task-6", "instance-6", gpu="0")  # created exactly at the end; marks the end too
-
-    metrics = aggregate.compute_metrics(b.transitions)
-
-    # instance-4 and instance-6 are still pending when the record ends (t=30), so their
-    # dwell time so far (observation_end - pending_since) is a right-censored wait, not
-    # excluded (round1 review, Must): excluding it would make a scheduler that leaves
-    # more tasks stuck pending look like it has a *smaller* nonzero-wait fraction, the
-    # opposite of reality.
-    # waits: instance-1=5, instance-2=15, instance-3=10, instance-4=10 (censored),
-    # instance-5=0, instance-6=0 (censored) -> 4 of 6 are nonzero.
-    assert metrics.pending_count_at_end == 2
-    assert metrics.nonzero_wait_fraction == pytest.approx(4 / 6)
-
-
-def test_compute_metrics_allocation_rate_and_unplaceable_free() -> None:
-    b = RecordBuilder()
-    b.register_node(0, "node-1", {"cpu": "10"})
-    b.create_task(0, "task-a", "instance-a", cpu="4")
-    b.bind(10, "task-a", "instance-a", "node-1", {"cpu": "4"})
-    b.create_task(20, "task-b", "instance-b", cpu="5")
-    b.bind(25, "task-b", "instance-b", "node-1", {"cpu": "5"})
-    b.create_task(30, "task-c", "instance-c", cpu="2")
-    b.register_node(40, "node-2", {"cpu": "1"})
-    b.create_task(50, "task-d", "instance-d", cpu="0")  # marks the end of observation
-
-    metrics = aggregate.compute_metrics(b.transitions)
-
-    assert metrics.allocation_rate["cpu"] == pytest.approx(0.553636364, rel=1e-6)
-    assert metrics.unplaceable_free["cpu"] == pytest.approx(20.0)
-
-
-def test_compute_metrics_reflects_complete_release_and_deregister_node() -> None:
-    # Round1 review (test Must): complete, release, and deregister_node had no
-    # test exercising them. A broken release (resources never freed, or freed
-    # from the wrong node) or a deregistration that doesn't shrink capacity
-    # would pass silently with allocation_rate just quietly wrong.
-    b = RecordBuilder()
-    b.register_node(0, "node-1", {"cpu": "10"})
-    b.register_node(0, "node-2", {"cpu": "10"})
-    b.create_task(0, "task-a", "instance-a", cpu="4")
-    b.bind(0, "task-a", "instance-a", "node-1", {"cpu": "4"})
-    b.complete(10, "task-a", "instance-a", "node-1", {"cpu": "4"})
-    b.deregister_node(20, "node-1")
-    b.create_task(25, "task-b", "instance-b", cpu="0")  # marks the end of observation
-
-    metrics = aggregate.compute_metrics(b.transitions)
-
-    # Two nodes, cap=20 total. [0,10): allocated=4/cap=20=0.2. [10,20): released,
-    # allocated=0/cap=20=0.0. [20,25): node-1 deregistered, cap=10 (node-2 only),
-    # allocated=0/cap=10=0.0. (0.2*10 + 0.0*10 + 0.0*5) / 25 = 0.08 — if release
-    # left the 4 cpu allocated, this would be higher.
-    assert metrics.allocation_rate["cpu"] == pytest.approx(0.08)
-
-
-def test_compute_metrics_reflects_delete_and_release() -> None:
-    # Round1 review (test Must): delete (as opposed to complete) had no test
-    # exercising its own release of the allocation.
-    b = RecordBuilder()
-    b.register_node(0, "node-1", {"cpu": "10"})
-    b.create_task(0, "task-a", "instance-a", cpu="4")
-    b.bind(0, "task-a", "instance-a", "node-1", {"cpu": "4"})
-    b.delete(10, "task-a", "instance-a", "node-1", {"cpu": "4"})
-    b.create_task(20, "task-b", "instance-b", cpu="0")  # marks the end of observation
-
-    metrics = aggregate.compute_metrics(b.transitions)
-
-    # (0.4*10 + 0.0*10) / 20 = 0.2 — if delete's release left the allocation in
-    # place, this would be 0.4 instead.
-    assert metrics.allocation_rate["cpu"] == pytest.approx(0.2)
-
-
-def test_compute_metrics_unplaceable_free_misses_fragmentation_across_different_resources() -> None:
-    # round2 review, test IMO (aggregate.py:267-291): _is_fragmentation_blocked
-    # checks each requested resource's own per-node max independently. node-1
-    # has free cpu but no free gpu, node-2 has free gpu but no free cpu, so no
-    # single node can satisfy a task needing both at once (real fragmentation),
-    # yet each resource's own max individually looks sufficient. The docstring
-    # says this under-detects rather than over-detects, and no existing test
-    # exercised a request spanning more than one resource to show that.
-    b = RecordBuilder()
-    b.register_node(0, "node-1", {"cpu": "10", "nvidia.com/gpu": "0"})
-    b.register_node(0, "node-2", {"cpu": "0", "nvidia.com/gpu": "4"})
-    b.create_task(5, "task-1", "instance-1", cpu="1", gpu="1")
-    b.create_task(10, "task-2", "instance-2", cpu="0")  # marks the end of observation
-
-    metrics = aggregate.compute_metrics(b.transitions)
-
-    # Never falsely reports fragmentation where there is none; this real
-    # fragmentation case is a documented false negative, not a crash or a
-    # wrong-direction answer.
-    assert metrics.unplaceable_free == {"cpu": 0.0, "nvidia.com/gpu": 0.0}
-
-
-def test_compute_metrics_reports_zero_unplaceable_free_for_a_resource_it_measured_without_fragmentation() -> None:
-    # round3 review, correctness Must 1: a record that watched "cpu" for a
-    # while and never hit fragmentation measured unplaceable_free:cpu and got
-    # 0 — that is a measured 0, not a missing measurement. Leaving the key out
-    # made every downstream step (the diff, the average, the per-run table)
-    # read it as "never measured".
-    b = RecordBuilder()
-    b.register_node(0, "node-1", {"cpu": "10"})
-    b.create_task(0, "task-1", "instance-1", cpu="1")
-    b.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    b.create_task(10, "task-2", "instance-2", cpu="0")  # marks the end of observation
-
-    metrics = aggregate.compute_metrics(b.transitions)
-
-    assert metrics.unplaceable_free == {"cpu": 0.0}
-
-
-def test_compute_metrics_leaves_unplaceable_free_empty_for_a_record_with_no_interval_to_measure() -> None:
-    # The flip side of the test above: a record with no positive-duration
-    # interval (here: no transitions at all, units/U04.md "着手時に決めること")
-    # measured nothing, so the key really is absent rather than 0.
-    metrics = aggregate.compute_metrics([])
-
-    assert metrics.unplaceable_free == {}
-
-
 # --- DiffResult ---
 
 
@@ -546,115 +391,6 @@ def test_bootstrap_diff_result_does_not_depend_on_other_calls_sharing_a_seed() -
     assert alone.ci == after_other_call.ci
 
 
-# --- average_metrics ---
-
-
-def _metrics(**overrides) -> aggregate.Metrics:
-    base = {
-        "pending_count_at_end": 0,
-        "allocation_rate": {},
-        "unplaceable_free": {},
-        "nonzero_wait_fraction": 0.0,
-    }
-    base.update(overrides)
-    return aggregate.Metrics(**base)
-
-
-def test_average_metrics_averages_scalars_across_iterations() -> None:
-    iterations = [
-        _metrics(
-            pending_count_at_end=2,
-            nonzero_wait_fraction=0.5,
-            allocation_rate={"cpu": 0.4},
-            unplaceable_free={"cpu": 10.0},
-        ),
-        _metrics(
-            pending_count_at_end=4,
-            nonzero_wait_fraction=1.0,
-            allocation_rate={"cpu": 0.6},
-            unplaceable_free={"cpu": 30.0},
-        ),
-    ]
-
-    avg = aggregate.average_metrics(iterations)
-
-    assert avg.pending_count_at_end == pytest.approx(3.0)
-    assert avg.nonzero_wait_fraction == pytest.approx(0.75)
-    assert avg.allocation_rate["cpu"] == pytest.approx(0.5)
-    assert avg.unplaceable_free["cpu"] == pytest.approx(20.0)
-
-
-def test_average_metrics_averages_nonzero_wait_fraction_skipping_iterations_with_no_data() -> None:
-    # round2 review, test IMO: _mean_optional's "some None, some present" branch
-    # (an iteration with no wait data mixed with one that has data) was never
-    # exercised.
-    iterations = [_metrics(nonzero_wait_fraction=None), _metrics(nonzero_wait_fraction=1.0)]
-
-    avg = aggregate.average_metrics(iterations)
-
-    assert avg.nonzero_wait_fraction == pytest.approx(1.0)
-
-
-def test_average_metrics_averages_a_resource_only_over_iterations_that_measured_it() -> None:
-    # round2 review, correctness Must (aggregate.py:514-519): allocation_rate
-    # and unplaceable_free must not default a missing resource to 0.0 when
-    # averaging across iterations — an iteration whose record never saw "cpu"
-    # (e.g. no transitions at all) must be excluded from cpu's average, not
-    # folded in as a measured 0.
-    iterations = [
-        _metrics(allocation_rate={"cpu": 0.4}, unplaceable_free={"cpu": 10.0}),
-        _metrics(allocation_rate={}, unplaceable_free={}),  # never measured cpu
-    ]
-
-    avg = aggregate.average_metrics(iterations)
-
-    assert avg.allocation_rate["cpu"] == pytest.approx(0.4)
-    assert avg.unplaceable_free["cpu"] == pytest.approx(10.0)
-
-
-def test_average_metrics_averages_unplaceable_free_over_every_iteration_that_measured_it() -> None:
-    # round3 review, correctness Must 1: an iteration that watched cpu and saw
-    # no fragmentation measured 0, so the version's average must be divided by
-    # both iterations (100 and 0 -> 50). Skipping the calm iteration reported
-    # 100 — twice the fragmentation this version actually showed.
-    iterations = [
-        aggregate.compute_metrics(fragmented_record().transitions),
-        aggregate.compute_metrics(unfragmented_record().transitions),
-    ]
-
-    avg = aggregate.average_metrics(iterations)
-
-    assert avg.unplaceable_free["cpu"] == pytest.approx(50.0)
-
-
-def test_average_metrics_keeps_a_resource_no_iteration_could_measure_out_of_the_average() -> None:
-    # round3 review, test IMO 2: the "no iteration measured this resource at
-    # all" guard. A node that declares a resource with capacity 0 puts it in
-    # unplaceable_free (resource_names includes it) but never in
-    # allocation_rate (_MetricsAccumulator skips a resource whose total
-    # capacity is 0), so allocation_rate must come back without the key rather
-    # than with a None value.
-    b = RecordBuilder()
-    b.register_node(0, "node-1", {"cpu": "5", "nvidia.com/gpu": "0"})
-    b.register_node(0, "node-2", {"cpu": "5", "nvidia.com/gpu": "0"})
-    b.create_task(0, "task-1", "instance-1", cpu="8")
-    b.create_task(10, "task-2", "instance-2", cpu="0")  # marks the end of observation
-
-    avg = aggregate.average_metrics([aggregate.compute_metrics(b.transitions)])
-
-    assert "nvidia.com/gpu" not in avg.allocation_rate
-    assert avg.allocation_rate["cpu"] == pytest.approx(0.0)
-    assert avg.unplaceable_free["nvidia.com/gpu"] == pytest.approx(0.0)
-
-
-def test_mean_optional_skips_none_values() -> None:
-    assert aggregate._mean_optional([None, 2.0, None, 4.0]) == pytest.approx(3.0)
-
-
-def test_mean_optional_returns_none_when_every_value_is_none() -> None:
-    assert aggregate._mean_optional([None, None]) is None
-
-
 def test_format_optional_renders_n_a_for_none() -> None:
     assert aggregate._format_optional(None) == "n/a"
 
@@ -663,341 +399,7 @@ def test_format_optional_renders_a_measured_value() -> None:
     assert aggregate._format_optional(0.0) == "0.0000"
 
 
-# --- build_rho_sections ---
-
-
-def make_run_record(scheduler_profile: str, rho: float, transitions, *, input_seed="seed-1", iteration=0) -> aggregate.RunRecord:
-    header = aggregate.RunHeader(
-        evaluation_id="eval-1",
-        scenario_id="scenario-1",
-        iteration=iteration,
-        trace_name="openb",
-        trace_version="v1",
-        reference_commit="abc",
-        input_seed=input_seed,
-        rho=rho,
-        evaluator_commit="def",
-        hardware="test-machine",
-        scheduler_profile=scheduler_profile,
-    )
-    return aggregate.RunRecord(header=header, transitions=transitions)
-
-
-def test_build_rho_sections_groups_by_rho_and_orders_schedulers_alphabetically() -> None:
-    least = RecordBuilder()
-    least.create_task(0, "task-1", "instance-1")  # stays pending until observation ends
-    least.register_node(10, "node-1", {"cpu": "1"})  # marks the end of observation at t=10
-    most = RecordBuilder()
-    most.create_task(0, "task-1", "instance-1")
-    most.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1"})  # wait == 0
-
-    records = [
-        make_run_record("MostAllocated", 1.1, most.transitions),
-        make_run_record("LeastAllocated", 1.1, least.transitions),
-    ]
-
-    sections = aggregate.build_rho_sections(records, seed=0)
-
-    assert len(sections) == 1
-    section = sections[0]
-    assert section.rho == 1.1
-    assert section.scheduler_order == ("LeastAllocated", "MostAllocated")
-    # LeastAllocated's task is still pending at the end (nonzero_wait_fraction = 1.0);
-    # MostAllocated's is bound at t=0 (nonzero_wait_fraction = 0.0). A single version,
-    # so the diff is shown raw, not as a bootstrap CI (decisions.md).
-    assert section.diffs["nonzero_wait_fraction"].raw == pytest.approx(1.0)
-    assert section.diffs["nonzero_wait_fraction"].ci is None
-
-
-def test_build_rho_sections_separates_different_rho_values() -> None:
-    a = RecordBuilder()
-    a.create_task(0, "task-1", "instance-1")
-    b = RecordBuilder()
-    b.create_task(0, "task-1", "instance-1")
-
-    records = [
-        make_run_record("LeastAllocated", 0.5, a.transitions),
-        make_run_record("LeastAllocated", 1.1, b.transitions),
-    ]
-
-    sections = aggregate.build_rho_sections(records, seed=0)
-
-    assert sorted(s.rho for s in sections) == [0.5, 1.1]
-
-
-def test_build_rho_sections_bootstraps_a_ci_across_two_input_versions() -> None:
-    # Round1 review, test IMO: the version-grouping step that feeds bootstrap_diff
-    # (as opposed to bootstrap_diff itself, which is tested directly with multiple
-    # values) was only ever exercised with a single input version.
-    least_v1 = RecordBuilder()
-    least_v1.create_task(0, "task-1", "instance-1")  # stays pending
-    most_v1 = RecordBuilder()
-    most_v1.create_task(0, "task-1", "instance-1")
-    most_v1.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    least_v2 = RecordBuilder()
-    least_v2.create_task(0, "task-1", "instance-1")  # both stay pending
-    least_v2.create_task(0, "task-2", "instance-2")
-    most_v2 = RecordBuilder()
-    most_v2.create_task(0, "task-1", "instance-1")
-    most_v2.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1"})
-
-    records = [
-        make_run_record("LeastAllocated", 1.1, least_v1.transitions, input_seed="seed-1"),
-        make_run_record("MostAllocated", 1.1, most_v1.transitions, input_seed="seed-1"),
-        make_run_record("LeastAllocated", 1.1, least_v2.transitions, input_seed="seed-2"),
-        make_run_record("MostAllocated", 1.1, most_v2.transitions, input_seed="seed-2"),
-    ]
-
-    section = aggregate.build_rho_sections(records, seed=0)[0]
-
-    # version seed-1's diff (pending_count_at_end) is 1-0=1, seed-2's is 2-0=2: two
-    # versions, so the result is a bootstrap CI, not a raw value.
-    assert section.diffs["pending_count_at_end"].raw is None
-    assert section.diffs["pending_count_at_end"].ci is not None
-
-
-def test_build_rho_sections_skips_a_version_missing_one_scheduler() -> None:
-    # Round1 review, test IMO: the continue branch for "this version doesn't have
-    # both schedulers" (e.g. one record was dropped as truncated) was never
-    # exercised by any existing test.
-    least_v1 = RecordBuilder()
-    least_v1.create_task(0, "task-1", "instance-1")  # stays pending
-    most_v1 = RecordBuilder()
-    most_v1.create_task(0, "task-1", "instance-1")
-    most_v1.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    least_v2_only = RecordBuilder()  # seed-2 has no MostAllocated record at all
-    least_v2_only.create_task(0, "task-1", "instance-1")
-
-    records = [
-        make_run_record("LeastAllocated", 1.1, least_v1.transitions, input_seed="seed-1"),
-        make_run_record("MostAllocated", 1.1, most_v1.transitions, input_seed="seed-1"),
-        make_run_record("LeastAllocated", 1.1, least_v2_only.transitions, input_seed="seed-2"),
-    ]
-
-    section = aggregate.build_rho_sections(records, seed=0)[0]
-
-    # Only seed-1 contributed a diff (pending_count_at_end 1-0=1); seed-2 is
-    # skipped, so this is still a single-version raw value, not a bootstrap CI.
-    assert section.diffs["pending_count_at_end"].raw == pytest.approx(1.0)
-    assert section.diffs["pending_count_at_end"].ci is None
-
-
-def test_build_rho_sections_excludes_a_metric_one_scheduler_never_measured_from_the_diff() -> None:
-    # round2 review, correctness Must: a metric one scheduler's run
-    # never produced (it never had any wait data) must not be diffed
-    # against a silent default of 0 — that misrepresents "never measured" as
-    # "measured and zero".
-    least = RecordBuilder()
-    least.create_task(0, "task-1", "instance-1")
-    least.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    most = RecordBuilder()
-    most.register_node(0, "node-1", {"cpu": "1"})  # no task ever created, so no wait data
-
-    records = [
-        make_run_record("LeastAllocated", 0.8, least.transitions),
-        make_run_record("MostAllocated", 0.8, most.transitions),
-    ]
-
-    section = aggregate.build_rho_sections(records, seed=0)[0]
-
-    assert "nonzero_wait_fraction" not in section.diffs  # MostAllocated never measured a wait
-
-
-def test_build_rho_sections_does_not_treat_a_transitionless_record_as_measuring_zero() -> None:
-    # round2 review, correctness Must: a record whose write was interrupted
-    # right after the header (parses as complete, but has zero transitions,
-    # per units/U04.md "着手時に決めること") must not silently count as having
-    # measured 0 for metrics it never had a chance to produce.
-    least = RecordBuilder()
-    least.create_task(0, "task-1", "instance-1")
-    least.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    most_crashed = RecordBuilder()  # no transitions at all
-
-    records = [
-        make_run_record("LeastAllocated", 0.8, least.transitions),
-        make_run_record("MostAllocated", 0.8, most_crashed.transitions),
-    ]
-
-    section = aggregate.build_rho_sections(records, seed=0)[0]
-
-    assert "nonzero_wait_fraction" not in section.diffs
-
-
-def test_build_rho_sections_diffs_unplaceable_free_when_only_one_scheduler_fragmented() -> None:
-    # round3 review, correctness Must 1: both runs watched cpu, so both
-    # measured 置けない空き資源の量 — one got 100, the other a genuine 0. The
-    # diff scenario 6 asks for must stay in the table; dropping the whole row
-    # because one side's dict had no key hid the very difference the
-    # experiment is looking for.
-    records = [
-        make_run_record("LeastAllocated", 1.1, fragmented_record().transitions),
-        make_run_record("MostAllocated", 1.1, unfragmented_record().transitions),
-    ]
-
-    section = aggregate.build_rho_sections(records, seed=0)[0]
-
-    assert section.diffs["unplaceable_free:cpu"].raw == pytest.approx(100.0)
-
-
-def test_build_rho_sections_leaves_diffs_empty_when_no_version_has_both_schedulers() -> None:
-    # round2 review, correctness Must: two profiles can be found at a ρ overall
-    # while never coexisting within the same input version (e.g. each version
-    # only ran one of the two schedulers so far), so no version contributes a
-    # diff and build_rho_sections legitimately returns an empty diffs dict even
-    # though scheduler_order has exactly two entries.
-    least_only = RecordBuilder()
-    least_only.create_task(0, "task-1", "instance-1")
-    least_only.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    most_only = RecordBuilder()
-    most_only.create_task(0, "task-1", "instance-1")
-    most_only.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
-
-    records = [
-        make_run_record("LeastAllocated", 0.8, least_only.transitions, input_seed="seed-1"),
-        make_run_record("MostAllocated", 0.8, most_only.transitions, input_seed="seed-2"),
-    ]
-
-    section = aggregate.build_rho_sections(records, seed=0)[0]
-
-    assert section.scheduler_order == ("LeastAllocated", "MostAllocated")
-    assert section.diffs == {}
-
-
-# --- render_rho_markdown ---
-
-
-def _two_scheduler_section(rho: float) -> aggregate.RhoSection:
-    least = RecordBuilder()
-    least.create_task(0, "task-1", "instance-1", gpu="8")
-    least.bind(10, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    most = RecordBuilder()
-    most.create_task(0, "task-1", "instance-1", gpu="8")
-    most.bind(2, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    records = [
-        make_run_record("LeastAllocated", rho, least.transitions),
-        make_run_record("MostAllocated", rho, most.transitions),
-    ]
-    return aggregate.build_rho_sections(records, seed=0)[0]
-
-
-def test_render_rho_markdown_includes_run_table_and_diffs() -> None:
-    section = _two_scheduler_section(0.8)
-
-    md = aggregate.render_rho_markdown(section)
-
-    assert "ρ = 0.8" in md
-    assert "LeastAllocated" in md
-    assert "MostAllocated" in md
-    diff_section = md.split("### スケジューラの差")[1]
-    assert "nonzero_wait_fraction" in diff_section
-
-
-def test_render_rho_markdown_per_run_table_includes_allocation_rate_and_unplaceable_free() -> None:
-    # Round1 review, Must: the per-run table needs allocation_rate and
-    # unplaceable_free, but used to only ever show pending_count_at_end /
-    # nonzero_wait_fraction.
-    b = RecordBuilder()
-    b.register_node(0, "node-1", {"cpu": "10"})
-    b.create_task(0, "task-1", "instance-1", cpu="4")
-    b.bind(5, "task-1", "instance-1", "node-1", {"cpu": "4"})
-    records = [make_run_record("LeastAllocated", 0.8, b.transitions)]
-    section = aggregate.build_rho_sections(records, seed=0)[0]
-
-    md = aggregate.render_rho_markdown(section)
-
-    assert "allocation_rate:cpu" in md
-    assert "unplaceable_free:cpu" in md
-
-
-def test_render_rho_markdown_per_run_table_shows_n_a_for_a_resource_this_run_never_measured() -> None:
-    # round2 review, correctness IMO (round1 leftover, aggregate.py:688-689):
-    # allocation_rate/unplaceable_free must show "n/a" for a resource this
-    # particular run's record never had a node registering, instead of a
-    # measured 0.0000 — indistinguishable from an actually measured 0.
-    with_cpu = RecordBuilder()
-    with_cpu.register_node(0, "node-1", {"cpu": "10"})
-    with_cpu.create_task(0, "task-1", "instance-1", cpu="1")
-    with_cpu.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    without_cpu_node = RecordBuilder()  # never registers a cpu-capable node
-    without_cpu_node.register_node(0, "node-2", {"nvidia.com/gpu": "4"})
-    without_cpu_node.create_task(0, "task-2", "instance-2", cpu="0", gpu="1")
-    without_cpu_node.bind(5, "task-2", "instance-2", "node-2", {"nvidia.com/gpu": "1"})
-    records = [
-        make_run_record("LeastAllocated", 0.8, with_cpu.transitions),
-        make_run_record("MostAllocated", 0.8, without_cpu_node.transitions),
-    ]
-    section = aggregate.build_rho_sections(records, seed=0)[0]
-
-    md = aggregate.render_rho_markdown(section)
-
-    most_row = next(line for line in md.splitlines() if line.startswith("| MostAllocated |"))
-    assert "n/a" in most_row  # MostAllocated's record never registered a cpu resource
-
-
-def _per_run_cell(md: str, scheduler_profile: str, column: str) -> str:
-    """The per-run table's cell for one scheduler's row and one column."""
-    lines = md.splitlines()
-    header = next(line for line in lines if line.startswith("| scheduler |"))
-    row = next(line for line in lines if line.startswith(f"| {scheduler_profile} |"))
-    columns = [c.strip() for c in header.strip("|").split("|")]
-    cells = [c.strip() for c in row.strip("|").split("|")]
-    return cells[columns.index(column)]
-
-
-def test_render_rho_markdown_per_run_table_shows_zero_for_a_resource_measured_without_fragmentation() -> None:
-    # round3 review, correctness Must 1: showing "n/a" for a resource that was
-    # actually watched and never fragmented made 置けない空き資源の量
-    # unreadable — the run did measure it and it was 0.
-    records = [make_run_record("LeastAllocated", 0.5, unfragmented_record().transitions)]
-    section = aggregate.build_rho_sections(records, seed=0)[0]
-
-    md = aggregate.render_rho_markdown(section)
-
-    assert _per_run_cell(md, "LeastAllocated", "unplaceable_free:cpu") == "0.0000"
-
-
-def test_render_rho_markdown_shows_a_reason_when_there_are_not_exactly_two_schedulers() -> None:
-    # Round1 review, Must: scheduler_order being None (not exactly two profiles)
-    # silently dropped the diff section; it must say why instead.
-    b = RecordBuilder()
-    b.create_task(0, "task-1", "instance-1")
-    b.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    records = [make_run_record("LeastAllocated", 0.8, b.transitions)]
-    section = aggregate.build_rho_sections(records, seed=0)[0]
-
-    md = aggregate.render_rho_markdown(section)
-
-    assert section.scheduler_order is None
-    assert "LeastAllocated" in md  # the one profile that was found is named
-    assert "1 個のスケジューラ" in md
-
-
-def test_render_rho_markdown_shows_a_reason_when_no_version_has_both_schedulers() -> None:
-    # round2 review, correctness Must: diffs can be empty even when exactly two
-    # profiles were found at this ρ, if they never coexist within the same
-    # input version (see test_build_rho_sections_leaves_diffs_empty_when_no_
-    # version_has_both_schedulers). The diff table must say why instead of
-    # rendering a header with no rows.
-    least_only = RecordBuilder()
-    least_only.create_task(0, "task-1", "instance-1")
-    least_only.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    most_only = RecordBuilder()
-    most_only.create_task(0, "task-1", "instance-1")
-    most_only.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    records = [
-        make_run_record("LeastAllocated", 0.8, least_only.transitions, input_seed="seed-1"),
-        make_run_record("MostAllocated", 0.8, most_only.transitions, input_seed="seed-2"),
-    ]
-    section = aggregate.build_rho_sections(records, seed=0)[0]
-
-    md = aggregate.render_rho_markdown(section)
-
-    diff_section = md.split("### スケジューラの差")[1].split("### ")[0]
-    assert "| metric | diff |" not in diff_section
-    assert "そろわ" in diff_section
-
-
-# --- write_report ---
+# --- the run() CLI's own Fakes and record-text builder ---
 
 
 class FakeReportWriter:
@@ -1034,59 +436,7 @@ def _run_record_text(scheduler_profile: str, rho: float, builder: RecordBuilder)
     )
 
 
-def test_write_report_writes_markdown_for_every_rho() -> None:
-    least = RecordBuilder()
-    least.create_task(0, "task-1", "instance-1")
-    least.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    most = RecordBuilder()
-    most.create_task(0, "task-1", "instance-1")
-    most.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    records = [
-        make_run_record("LeastAllocated", 0.5, least.transitions),
-        make_run_record("MostAllocated", 0.5, most.transitions),
-    ]
-    writer = FakeReportWriter()
-
-    aggregate.write_report(records, writer, seed=0)
-
-    assert "report.md" in writer.texts
-    assert "ρ = 0.5" in writer.texts["report.md"]
-
-
-def test_write_report_notes_the_fragmentation_approximation() -> None:
-    # round2 review, correctness IMO (aggregate.py:267-289): unplaceable_free's
-    # per-resource-max approximation can miss real multi-resource
-    # fragmentation; the report must say so instead of presenting the number
-    # as an exact measurement.
-    b = RecordBuilder()
-    b.create_task(0, "task-1", "instance-1")
-    b.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    records = [make_run_record("LeastAllocated", 0.8, b.transitions)]
-    writer = FakeReportWriter()
-
-    aggregate.write_report(records, writer, seed=0)
-
-    assert "近似" in writer.texts["report.md"]
-
-
 # --- run (the CLI entry) ---
-
-
-def test_run_reads_and_writes_via_injected_fakes() -> None:
-    least = RecordBuilder()
-    least.create_task(0, "task-1", "instance-1")
-    least.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    texts = [(Path("run-a.jsonl"), _run_record_text("LeastAllocated", 0.5, least))]
-    writer = FakeReportWriter()
-
-    code = aggregate.run(
-        ["--records-dir", "unused", "--output-dir", "unused", "--seed", "0"],
-        read_record_texts=lambda _: texts,
-        writer_factory=lambda _: writer,
-    )
-
-    assert code == 0
-    assert "report.md" in writer.texts
 
 
 def test_run_fails_when_read_record_texts_raises() -> None:
@@ -1162,17 +512,19 @@ def test_run_fails_when_a_record_fails_to_parse() -> None:
 
 
 def test_run_skips_a_truncated_record_and_still_succeeds_with_the_rest() -> None:
-    least = RecordBuilder()
-    least.create_task(0, "task-1", "instance-1")
-    least.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    most = RecordBuilder()
-    most.create_task(0, "task-1", "instance-1")
-    most.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    fgd = RecordBuilder()
+    fgd.create_task(0, "task-1", "instance-1")
+    fgd.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    tetris = RecordBuilder()
+    tetris.create_task(0, "task-1", "instance-1")
+    tetris.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
     good_texts = [
-        (Path("a.jsonl"), _run_record_text("LeastAllocated", 0.5, least)),
-        (Path("b.jsonl"), _run_record_text("MostAllocated", 0.5, most)),
+        (Path("fgd.jsonl"), _run_record_text("FGD", 0.5, fgd)),
+        (Path("tetris.jsonl"), _run_record_text("Tetris", 0.5, tetris)),
     ]
-    truncated_text = (Path("c.jsonl"), good_texts[0][1] + '{"time": "2024-01-01T00:00:20')  # cut off mid-line
+    # A third ("Extra") record, truncated: it is dropped, and FGD/Tetris still
+    # pair up, so the truncation does not block the report.
+    truncated_text = (Path("c.jsonl"), _run_record_text("Extra", 0.5, fgd) + '{"time": "2024-01-01T00:00:20')
     writer = FakeReportWriter()
 
     code = aggregate.run(
@@ -1185,36 +537,31 @@ def test_run_skips_a_truncated_record_and_still_succeeds_with_the_rest() -> None
     assert "report.md" in writer.texts
 
 
-def test_run_skips_a_record_with_no_transitions_and_warns(capsys: pytest.CaptureFixture[str]) -> None:
-    # round3 review, correctness Must 2: a record cut off right after its
-    # header parses as complete (truncated is False) but measured nothing, so
-    # its pending_count_at_end of 0 is not a measurement — diffed against a
-    # scheduler that left 4 tasks pending it reported a 4.0000 difference
-    # between the two schedulers that no run ever observed. run() drops such a
-    # record the same way it drops a truncated one, and says so.
-    least = RecordBuilder()
-    for i in range(4):
-        least.create_task(0, f"task-{i}", f"instance-{i}")  # all four stay pending to the end
-    least.create_task(10, "task-placed", "instance-placed")
-    least.bind(10, "task-placed", "instance-placed", "node-1", {"cpu": "1"})
+def test_run_fails_when_a_profile_is_dropped_leaving_fewer_than_one_fgd_or_tetris_record(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # round3 review, correctness Must 2 (ported from the previous pipeline): a
+    # record cut off right after its header parses as complete (truncated is
+    # False) but measured nothing, so it is dropped as "no transitions". When
+    # that drops the only Tetris record, run() must fail rather than report on
+    # FGD alone (there is nothing to diff it against).
+    fgd = RecordBuilder()
+    fgd.create_task(0, "task-1", "instance-1")
+    fgd.bind(10, "task-1", "instance-1", "node-1", {"cpu": "1"})
     header_only = RecordBuilder()  # the write was interrupted right after the header
     texts = [
-        (Path("a.jsonl"), _run_record_text("LeastAllocated", 1.1, least)),
-        (Path("b.jsonl"), _run_record_text("MostAllocated", 1.1, header_only)),
+        (Path("fgd.jsonl"), _run_record_text("FGD", 1.1, fgd)),
+        (Path("tetris.jsonl"), _run_record_text("Tetris", 1.1, header_only)),
     ]
-    writer = FakeReportWriter()
 
     code = aggregate.run(
         ["--records-dir", "unused", "--output-dir", "unused"],
         read_record_texts=lambda _: texts,
-        writer_factory=lambda _: writer,
+        writer_factory=lambda _: FakeReportWriter(),
     )
 
-    assert code == 0
+    assert code == 1
     assert "遷移" in capsys.readouterr().err  # the reader is told one record was skipped
-    report = writer.texts["report.md"]
-    assert "1 個のスケジューラ" in report  # only LeastAllocated is left at this ρ
-    assert "pending_count_at_end" not in report.split("### スケジューラの差")[1]
 
 
 def test_run_fails_when_every_record_has_no_transitions() -> None:
@@ -1222,7 +569,7 @@ def test_run_fails_when_every_record_has_no_transitions() -> None:
     # there is nothing to aggregate, which must be an error rather than an
     # empty report.
     header_only = RecordBuilder()
-    texts = [(Path("a.jsonl"), _run_record_text("LeastAllocated", 0.5, header_only))]
+    texts = [(Path("a.jsonl"), _run_record_text("FGD", 0.5, header_only))]
 
     code = aggregate.run(
         ["--records-dir", "unused", "--output-dir", "unused"],
@@ -1234,9 +581,9 @@ def test_run_fails_when_every_record_has_no_transitions() -> None:
 
 
 def test_run_fails_when_every_record_is_truncated() -> None:
-    least = RecordBuilder()
-    least.create_task(0, "task-1", "instance-1")
-    only_truncated = (Path("a.jsonl"), _run_record_text("LeastAllocated", 0.5, least) + '{"time": "2024-01-01T00:00:20')
+    fgd = RecordBuilder()
+    fgd.create_task(0, "task-1", "instance-1")
+    only_truncated = (Path("a.jsonl"), _run_record_text("FGD", 0.5, fgd) + '{"time": "2024-01-01T00:00:20')
 
     code = aggregate.run(
         ["--records-dir", "unused", "--output-dir", "unused"],
@@ -1248,23 +595,6 @@ def test_run_fails_when_every_record_is_truncated() -> None:
 
 
 # --- integration tests: real folders, real adapters ---
-
-
-@pytest.mark.integration
-def test_run_writes_report_to_real_output_dir(tmp_path: Path) -> None:
-    records_dir = tmp_path / "records"
-    records_dir.mkdir()
-    output_dir = tmp_path / "out"
-    b = RecordBuilder()
-    b.create_task(0, "task-1", "instance-1")
-    b.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    (records_dir / "run-a.jsonl").write_text(_run_record_text("LeastAllocated", 0.5, b))
-
-    code = aggregate.run(["--records-dir", str(records_dir), "--output-dir", str(output_dir)])
-
-    assert code == 0
-    assert (output_dir / "report.md").exists()
-    assert "ρ = 0.5" in (output_dir / "report.md").read_text(encoding="utf-8")
 
 
 @pytest.mark.integration
@@ -1301,11 +631,17 @@ def test_run_skips_a_record_truncated_on_disk_and_still_succeeds(tmp_path: Path)
     records_dir = tmp_path / "records"
     records_dir.mkdir()
     output_dir = tmp_path / "out"
-    good = RecordBuilder()
-    good.create_task(0, "task-1", "instance-1")
-    good.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
-    (records_dir / "good.jsonl").write_text(_run_record_text("LeastAllocated", 0.5, good))
-    (records_dir / "cut-off.jsonl").write_text(_run_record_text("MostAllocated", 0.5, good) + '{"time": "2024-01-01T00:00:20')
+    fgd = RecordBuilder()
+    fgd.create_task(0, "task-1", "instance-1")
+    fgd.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    tetris = RecordBuilder()
+    tetris.create_task(0, "task-1", "instance-1")
+    tetris.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    (records_dir / "fgd.jsonl").write_text(_run_record_text("FGD", 0.5, fgd))
+    (records_dir / "tetris.jsonl").write_text(_run_record_text("Tetris", 0.5, tetris))
+    # A third ("Extra") record, cut off mid-write on disk: dropped as truncated,
+    # not counted against the FGD/Tetris pairing.
+    (records_dir / "cut-off.jsonl").write_text(_run_record_text("Extra", 0.5, fgd) + '{"time": "2024-01-01T00:00:20')
 
     code = aggregate.run(["--records-dir", str(records_dir), "--output-dir", str(output_dir)])
 
@@ -1320,6 +656,634 @@ def test_run_fails_when_records_dir_is_missing(tmp_path: Path) -> None:
     code = aggregate.run(["--records-dir", str(tmp_path / "does-not-exist"), "--output-dir", str(output_dir)])
 
     assert code == 1
+
+
+# --- parse_fragmentation_csv ---
+
+
+def test_parse_fragmentation_csv_parses_every_row() -> None:
+    text = (
+        "time,fragmentation_amount_milli,gpu_free_milli,pending_gpu_request_milli\n"
+        "2024-01-01T00:00:00.000000000Z,500,1000,500\n"
+        "2024-01-01T00:00:10.000000000Z,250,500,0\n"
+    )
+
+    rows = aggregate.parse_fragmentation_csv(text)
+
+    assert len(rows) == 2
+    assert rows[0].time == "2024-01-01T00:00:00.000000000Z"
+    assert rows[0].fragmentation_amount_milli == pytest.approx(500.0)
+    assert rows[0].gpu_free_milli == pytest.approx(1000.0)
+    assert rows[0].pending_gpu_request_milli == pytest.approx(500.0)
+    assert rows[1].pending_gpu_request_milli == pytest.approx(0.0)
+
+
+# --- submission_period ---
+
+
+def test_submission_period_spans_first_to_last_create_task() -> None:
+    b = RecordBuilder()
+    b.create_task(0, "task-1", "instance-1")
+    b.create_task(5, "task-2", "instance-2")
+    b.create_task(20, "task-3", "instance-3")
+
+    period = aggregate.submission_period(b.transitions)
+
+    assert period is not None
+    start, end = period
+    assert end - start == pytest.approx(20.0)
+
+
+def test_submission_period_is_none_without_any_create_task() -> None:
+    assert aggregate.submission_period([]) is None
+
+
+# --- compute_experiment_metrics ---
+
+
+def _frag_row(time_sec: int, amount: float, free: float, pending: float) -> aggregate.FragmentationRow:
+    return aggregate.FragmentationRow(
+        time=f"2024-01-01T00:00:{time_sec:02d}.000000000Z",
+        fragmentation_amount_milli=amount,
+        gpu_free_milli=free,
+        pending_gpu_request_milli=pending,
+    )
+
+
+def test_compute_experiment_metrics_averages_unallocatable_gpu_fraction_over_submission_period() -> None:
+    # 投入期間は[0,20]。ノードは1GPU(1000)、t=0は全て空き(不可割当=1.0)、
+    # t=10からt=20(投入期間の終わり)まで半分使用(不可割当=0.5)。
+    # 時間平均 = (1.0*10 + 0.5*10) / 20 = 0.75。
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"gpu-0": "1"})
+    b.create_task(0, "task-1", "instance-1", gpu="500m")
+    b.create_task(20, "task-2", "instance-2")  # 投入期間の終わりを示す
+    b.bind(10, "task-1", "instance-1", "node-1", {"gpu-0": "500m"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.unallocatable_gpu_fraction == pytest.approx(0.75)
+
+
+def test_compute_experiment_metrics_averages_used_node_count_over_submission_period() -> None:
+    # 投入期間は[0,20]。t=0はどのノードも未使用(0台)、t=10からノード1台が使用される。
+    # 時間平均 = (0*10 + 1*10) / 20 = 0.5。
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"cpu": "10"})
+    b.create_task(0, "task-1", "instance-1", cpu="1")
+    b.create_task(20, "task-2", "instance-2")
+    b.bind(10, "task-1", "instance-1", "node-1", {"cpu": "1"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.used_node_count == pytest.approx(0.5)
+
+
+def test_compute_experiment_metrics_averages_fragmentation_rate_from_the_time_series() -> None:
+    # 断片化率の時系列(fragrateコマンドの出力を模す)から、投入期間[0,20]での
+    # 比の時間平均を求める: t=0でamount/free=500/1000=0.5が10秒、
+    # t=10でamount/free=250/500=0.5が残り10秒 -> 時間平均は0.5。
+    b = RecordBuilder()
+    b.create_task(0, "task-1", "instance-1")
+    b.create_task(20, "task-2", "instance-2")
+    rows = [_frag_row(0, 500, 1000, 500), _frag_row(10, 250, 500, 0)]
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, rows)
+
+    assert metrics.fragmentation_rate == pytest.approx(0.5)
+    # 待機中のGPU要求も同じ時系列から時間平均される: (500*10 + 0*10) / 20 = 250。
+    assert metrics.pending_gpu_request_milli == pytest.approx(250.0)
+
+
+def test_compute_experiment_metrics_counts_a_time_point_with_no_free_gpu_as_zero_fragmentation() -> None:
+    # round2レビュー、correctness Must 4: 空きGPUが0の時点は、断片化の量も0に
+    # しかなり得ないので断片化率は0。その行を標本から落とすと、
+    # _time_weighted_averageの階段のせいで直前の率がその区間ずっと続き、
+    # 断片化率(U07がFGDとTetrisを比べる中心の指標)が静かに過大に出る。
+    # 投入期間は[0,20]。t=0は500/1000=0.5が10秒、t=10は空きGPUが0なので0が
+    # 10秒 -> 時間平均は0.25。空きGPU0の行を落とすと0.5のままになる。
+    b = RecordBuilder()
+    b.create_task(0, "task-1", "instance-1")
+    b.create_task(20, "task-2", "instance-2")
+    rows = [_frag_row(0, 500, 1000, 0), _frag_row(10, 0, 0, 0)]
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, rows)
+
+    assert metrics.fragmentation_rate == pytest.approx(0.25)
+
+
+def test_compute_experiment_metrics_is_none_for_gpu_metrics_without_a_fragmentation_series() -> None:
+    b = RecordBuilder()
+    b.create_task(0, "task-1", "instance-1")
+    b.create_task(10, "task-2", "instance-2")
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.fragmentation_rate is None
+    assert metrics.pending_gpu_request_milli is None
+
+
+def test_compute_experiment_metrics_computes_wait_time_mean_over_placed_instances_only() -> None:
+    # instance-2はまだ配置されていないので、待機時間が定義できず除く
+    # (「最初の配置の時刻 − 投入の時刻」は配置があってはじめて求まる)。
+    b = RecordBuilder()
+    b.create_task(0, "task-1", "instance-1")
+    b.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    b.create_task(0, "task-2", "instance-2")  # 配置されないまま
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.wait_time_mean == pytest.approx(5.0)
+
+
+def test_compute_experiment_metrics_computes_jct_mean_and_median() -> None:
+    b = RecordBuilder()
+    b.create_task(0, "task-1", "instance-1")
+    b.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    b.complete(10, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    b.create_task(0, "task-2", "instance-2")
+    b.bind(0, "task-2", "instance-2", "node-1", {"cpu": "1"})
+    b.complete(30, "task-2", "instance-2", "node-1", {"cpu": "1"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.jct_mean == pytest.approx(20.0)
+    assert metrics.jct_median == pytest.approx(20.0)
+
+
+def test_compute_experiment_metrics_computes_makespan_from_first_submission_to_last_completion() -> None:
+    b = RecordBuilder()
+    b.create_task(0, "task-1", "instance-1")
+    b.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    b.complete(10, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    b.create_task(5, "task-2", "instance-2")
+    b.bind(5, "task-2", "instance-2", "node-1", {"cpu": "1"})
+    b.complete(50, "task-2", "instance-2", "node-1", {"cpu": "1"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.makespan == pytest.approx(50.0)
+
+
+def test_compute_experiment_metrics_restricts_unplaceable_free_to_the_submission_period() -> None:
+    # 投入期間は[0,10](task-1がt=0、task-2がt=10で投入される)。task-1(cpu=8、
+    # 配置されないまま待機を続ける)は、t=0からt=10まではcpu=10のノードが1台
+    # あるので置ける(断片化していない)。t=20で、そのノードをcpu=5の2台に
+    # 入れ替えると、合計は足りる(10>=8)がどちらのノード単体にも足りなくなり、
+    # 投入期間の外(t=20以降)でだけ断片化する。
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"cpu": "10"})
+    b.create_task(0, "task-1", "instance-1", cpu="8")
+    b.create_task(10, "task-2", "instance-2", cpu="0")  # 投入期間の終わり
+    b.deregister_node(20, "node-1")
+    b.register_node(20, "node-2", {"cpu": "5"})
+    b.register_node(20, "node-3", {"cpu": "5"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.unplaceable_free.get("cpu", 0.0) == pytest.approx(0.0)
+
+
+def test_compute_experiment_metrics_unplaceable_free_integrates_over_time_instead_of_averaging() -> None:
+    # round3レビュー、correctness Must: 用語集（services/maui/GLOSSARY.md の
+    # 「置けない空き資源の量」）の定義は「…要求を満たすノードが無いものが1つでも
+    # ある間について、資源ごとの空きの合計を時間で積分した量」。単位は
+    # 「資源の量 × 秒」で、投入期間の時間平均（資源の量）ではない。
+    # 投入期間は[0,20]。cpu=5のノード2台に対し、cpu=8のtask-1が投入期間を通じて
+    # 待機し続ける(合計10>=8だがどちらの単体にも足りない)ので、全区間で
+    # 置けない空き資源=10が続く。積分 = 10 × 20秒 = 200。
+    # 時間平均で求めていれば10になる。
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"cpu": "5"})
+    b.register_node(0, "node-2", {"cpu": "5"})
+    b.create_task(0, "task-1", "instance-1", cpu="8")
+    b.create_task(20, "task-2", "instance-2", cpu="0")  # 投入期間の終わり
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.unplaceable_free["cpu"] == pytest.approx(200.0)
+
+
+def test_compute_experiment_metrics_unplaceable_free_falls_back_to_zero_once_nothing_is_pending() -> None:
+    # round2レビュー、correctness Must 1: 置けない空き資源の量は、待機中のPodが
+    # 無くなった時点で0に戻らなければならない。_time_weighted_averageは最後の
+    # 標本の値を窓の終わりまで続く階段として扱うので、待機が無い時点で標本を
+    # 積まないと、解消したあとも直前の「置けない量」がずっと続いたことになる。
+    # 投入期間は[0,20]。t=0はtask-1(cpu=8)が待機中で、cpu=5のノード2台では
+    # 合計(10)は足りるがどちらの単体にも足りない -> 置けない空き資源=10。
+    # t=5にcpu=10のノードが増えてtask-1が配置され、待機が無くなる -> 0。
+    # 時間での積分 = 10*5 + 0*15 = 50。標本を積まなければ、解消後も10が続いた
+    # ことになり 10*20 = 200 になる。
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"cpu": "5"})
+    b.register_node(0, "node-2", {"cpu": "5"})
+    b.create_task(0, "task-1", "instance-1", cpu="8")
+    b.register_node(5, "node-3", {"cpu": "10"})
+    b.bind(5, "task-1", "instance-1", "node-3", {"cpu": "8"})
+    b.create_task(20, "task-2", "instance-2", cpu="0")  # 投入期間の終わり
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.unplaceable_free["cpu"] == pytest.approx(50.0)
+
+
+def test_compute_experiment_metrics_reports_unplaceable_free_even_when_nothing_ever_waits() -> None:
+    # round2レビュー、correctness Must 1: どの時点でも待機中のPodが無い記録でも、
+    # 置けない空き資源の量は「0」として報告されなければならない(待機中の要求の
+    # 資源からだけ標本を積むと、空のdictになり、_render_metrics_tableが
+    # 「置けない空き資源の量」の行を1つも出さなくなる)。
+    # どのPodも投入と同じ時点で配置されるので、どの時点でも待機中は空。
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"cpu": "10"})
+    b.create_task(0, "task-1", "instance-1", cpu="1")
+    b.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    b.create_task(10, "task-2", "instance-2", cpu="1")
+    b.bind(10, "task-2", "instance-2", "node-1", {"cpu": "1"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.unplaceable_free["cpu"] == pytest.approx(0.0)
+
+
+def test_compute_experiment_metrics_never_puts_a_gpu_resource_in_unplaceable_free() -> None:
+    # round1レビュー、correctness Must: 待機中のPodの要求(task_immutable.
+    # resource_request)にはGPUの要求が決して乗らない(Pod templateの
+    # annotationにしか無い)。cpuだけの要求で断片化(置けない空き資源)が起きた
+    # 時点でも、ノードがgpu-0を持っていても、unplaceable_freeにgpu-0の行が
+    # 出てはならない(GPU以外の判定でGPUの行が埋まる食い違いを防ぐ)。
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"cpu": "5", "gpu-0": "1000"})
+    b.register_node(0, "node-2", {"cpu": "5", "gpu-0": "1000"})
+    b.create_task(0, "task-1", "instance-1", cpu="8")  # どちらのノード単体にも足りない
+    b.create_task(10, "task-2", "instance-2", cpu="0")  # 投入期間の終わり
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert "gpu-0" not in metrics.unplaceable_free
+    assert metrics.unplaceable_free.get("cpu", 0.0) > 0.0
+
+
+def test_compute_experiment_metrics_used_node_count_drops_when_a_used_node_is_deregistered() -> None:
+    # round2レビュー、test Must 6: 使われたノードの数は足し引きで保つので、
+    # 割り当てのあるノードが登録解除された時点で1台減らなければならない
+    # (減らさなければ、そのノードは消えたあともずっと「使われている」ことに
+    # なり、報告の中心の値が静かに過大になる)。
+    # 投入期間は[0,20]。t=0にnode-1が使われ(1台)、t=10でnode-1が登録解除
+    # される(0台) -> 時間平均 = (1*10 + 0*10) / 20 = 0.5。減らさなければ1.0。
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"cpu": "10", "gpu-0": "1000"})
+    b.register_node(0, "node-2", {"cpu": "10", "gpu-0": "1000"})
+    b.create_task(0, "task-1", "instance-1", cpu="1")
+    b.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1", "gpu-0": "500"})
+    b.deregister_node(10, "node-1")
+    b.create_task(20, "task-2", "instance-2", cpu="0")  # 投入期間の終わり
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.used_node_count == pytest.approx(0.5)
+
+
+def test_compute_experiment_metrics_unallocatable_gpu_fraction_drops_a_deregistered_nodes_allocation() -> None:
+    # round2レビュー、test Must 6: GPUの容量と割り当ての合計も足し引きで保つ
+    # ので、割り当てのあるノードが登録解除された時点で、容量と割り当ての
+    # 両方からそのノードの分が引かれなければならない。
+    # 投入期間は[0,20]。t=0は容量2000・割り当て500 -> 不可割当=0.75が10秒。
+    # t=10でnode-1(割り当て500)が消え、容量1000・割り当て0 -> 1.0が10秒。
+    # 時間平均 = (0.75*10 + 1.0*10) / 20 = 0.875。割り当てを引き忘れると
+    # t=10以降が(1 - 500/1000)=0.5になり、時間平均は0.625になる。
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"cpu": "10", "gpu-0": "1000"})
+    b.register_node(0, "node-2", {"cpu": "10", "gpu-0": "1000"})
+    b.create_task(0, "task-1", "instance-1", cpu="1")
+    b.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1", "gpu-0": "500"})
+    b.deregister_node(10, "node-1")
+    b.create_task(20, "task-2", "instance-2", cpu="0")  # 投入期間の終わり
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.unallocatable_gpu_fraction == pytest.approx(0.875)
+
+
+def test_compute_experiment_metrics_used_node_count_is_not_stuck_by_floating_point_residue() -> None:
+    # round1レビュー、correctness Must: node_allocatedはfloatの加減算で
+    # 更新される。0.1(=100m)を足して0.2(=200m)を足し、0.1・0.2の順で引くと
+    # 浮動小数の誤差でわずかな残差が正のまま残る(0.1+0.2-0.1-0.2 != 0.0)。
+    # 使われたノードの数は、割り当てられたinstanceの個数(整数)で数えるので、
+    # 残差があってもt=5以降は「使われていない」と正しく判定される。
+    # もし資源の合計の符号で数えていれば、残差のせいでt=5以降もずっと
+    # 使われたまま(時間平均1.0)になってしまう。
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"cpu": "10"})
+    b.create_task(0, "task-1", "instance-1", cpu="100m")
+    b.bind(0, "task-1", "instance-1", "node-1", {"cpu": "100m"})
+    b.create_task(0, "task-2", "instance-2", cpu="200m")
+    b.bind(0, "task-2", "instance-2", "node-1", {"cpu": "200m"})
+    b.complete(5, "task-1", "instance-1", "node-1", {"cpu": "100m"})
+    b.complete(5, "task-2", "instance-2", "node-1", {"cpu": "200m"})
+    b.create_task(10, "task-3", "instance-3", cpu="0")  # 投入期間の終わり
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    # [0,5)は使われている(1)、[5,10)は使われていない(0): 時間平均0.5。
+    # 残差のせいで[5,10)も使われたままなら1.0になってしまう。
+    assert metrics.used_node_count == pytest.approx(0.5)
+
+
+# --- render_experiment_report / write_experiment_report ---
+
+
+def _experiment_metrics(**overrides) -> aggregate.ExperimentMetrics:
+    base = {
+        "unallocatable_gpu_fraction": 0.3,
+        "used_node_count": 2.0,
+        "pending_gpu_request_milli": 100.0,
+        "fragmentation_rate": 0.1,
+        "wait_time_mean": 5.0,
+        "jct_mean": 20.0,
+        "jct_median": 18.0,
+        "makespan": 1000.0,
+        "unplaceable_free": {"cpu": 0.0},
+    }
+    base.update(overrides)
+    return aggregate.ExperimentMetrics(**base)
+
+
+def test_render_experiment_report_includes_two_columns_and_origin_for_every_decision12_metric() -> None:
+    fgd = _experiment_metrics(unallocatable_gpu_fraction=0.3, fragmentation_rate=0.2, jct_mean=30.0, makespan=1000.0)
+    tetris = _experiment_metrics(unallocatable_gpu_fraction=0.1, fragmentation_rate=0.05, jct_mean=10.0, makespan=1000.0)
+
+    report = aggregate.render_experiment_report(fgd, tetris, seed=0)
+
+    for label in ["割り当てられないGPUの割合", "使われたノードの数", "待機しているPodのGPUの要求の合計", "断片化率"]:
+        assert "FGD" in report and label in report
+    for label in ["JCTの平均", "JCTの中央値", "makespan"]:
+        assert label in report
+    assert "待機時間" in report
+    # 置けない空き資源の量は資源ごとに1行出て、ラベルが単位まで名乗る
+    # (round3レビューのMust 4、round4レビューのtest Must: 用語集の定義は
+    # 時間での積分なので、値の単位は「資源の量×秒」で、ほかの指標のような
+    # 時間平均ではない。報告を読む人にはラベルだけがそれを伝える)。
+    assert "置けない空き資源の量:cpu(資源の量×秒)" in report
+    # 各指標がFGD論文/Tetris論文/共通のどれかが分かる(decisions.mdの決まり12)。
+    assert report.count("FGDの論文") >= 1
+    assert report.count("Tetrisの論文") >= 1
+    assert report.count("共通") >= 1
+
+
+def test_render_experiment_report_includes_predictions_with_direction_and_magnitude() -> None:
+    fgd = _experiment_metrics(unallocatable_gpu_fraction=0.1, fragmentation_rate=0.05, jct_mean=10.0, makespan=1000.0)
+    tetris = _experiment_metrics(unallocatable_gpu_fraction=0.3, fragmentation_rate=0.2, jct_mean=30.0, makespan=1000.0)
+
+    report = aggregate.render_experiment_report(fgd, tetris, seed=0)
+
+    predictions = report.split("## 予測")[1]
+    assert "P1" in predictions and "P2" in predictions and "P3" in predictions
+    # P1: FGDの方が小さい(0.1-0.3 = -0.2)。
+    assert "-0.2000" in predictions
+    # 判定していないことと理由。
+    assert "版" in predictions and "反復" in predictions and "判定" in predictions
+
+
+def test_render_experiment_report_includes_limitations_section() -> None:
+    fgd = _experiment_metrics()
+    tetris = _experiment_metrics()
+
+    report = aggregate.render_experiment_report(fgd, tetris, seed=0)
+
+    limitations = report.split("## 結果の限界")[1]
+    assert "Tetris" in limitations
+    assert "縮めた" in limitations
+    # unplaceable_freeがGPUを求めていないことの明記(round1レビュー、correctness Must)。
+    assert "GPU" in limitations
+    # 置けない空き資源の量が、用語集の定義どおり時間での積分であることと、その
+    # 単位の明記(round3レビューのMust 4、round4レビューのtest Must)。ほかの
+    # 指標と同じ時間平均だと読まれると、報告の数値を1/投入期間の長さだけ
+    # 取り違えたまま論文に書くことになる。
+    assert "積分" in limitations
+    assert "資源の量×秒" in limitations
+
+
+class FakeExperimentWriter:
+    def __init__(self) -> None:
+        self.texts: dict[str, str] = {}
+
+    def write_text(self, relpath: str, content: str) -> None:
+        self.texts[relpath] = content
+
+
+def test_write_experiment_report_writes_the_rendered_report() -> None:
+    fgd = _experiment_metrics()
+    tetris = _experiment_metrics()
+    writer = FakeExperimentWriter()
+
+    aggregate.write_experiment_report(fgd, tetris, writer, seed=0)
+
+    assert "report.md" in writer.texts
+    assert "## 予測" in writer.texts["report.md"]
+
+
+# --- run (the CLI entry, rewired for U07's experiment report) ---
+
+
+def _fgd_tetris_records_texts() -> list[tuple[Path, str]]:
+    fgd = RecordBuilder()
+    fgd.create_task(0, "task-1", "instance-1")
+    fgd.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    tetris = RecordBuilder()
+    tetris.create_task(0, "task-1", "instance-1")
+    tetris.bind(2, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    return [
+        (Path("fgd.jsonl"), _run_record_text("FGD", 1.0, fgd)),
+        (Path("tetris.jsonl"), _run_record_text("Tetris", 1.0, tetris)),
+    ]
+
+
+def test_run_builds_the_experiment_report_from_fgd_and_tetris_records() -> None:
+    texts = _fgd_tetris_records_texts()
+    writer = FakeExperimentWriter()
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--seed", "0"],
+        read_record_texts=lambda _: texts,
+        writer_factory=lambda _: writer,
+    )
+
+    assert code == 0
+    assert "## 予測" in writer.texts["report.md"]
+
+
+def test_run_fails_when_the_records_are_not_exactly_one_fgd_and_one_tetris() -> None:
+    fgd = RecordBuilder()
+    fgd.create_task(0, "task-1", "instance-1")
+    texts = [
+        (Path("fgd-1.jsonl"), _run_record_text("FGD", 1.0, fgd)),
+        (Path("fgd-2.jsonl"), _run_record_text("FGD", 1.0, fgd)),
+    ]
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused"],
+        read_record_texts=lambda _: texts,
+        writer_factory=lambda _: FakeExperimentWriter(),
+    )
+
+    assert code == 1
+
+
+def _write_fragmentation_csv(dir_path: Path, profile: str, rows: list[tuple[str, float, float, float]]) -> None:
+    dir_path.mkdir(parents=True, exist_ok=True)
+    lines = ["time,fragmentation_amount_milli,gpu_free_milli,pending_gpu_request_milli"]
+    lines += [f"{t},{a},{f},{p}" for t, a, f, p in rows]
+    (dir_path / f"{profile}.csv").write_text("\n".join(lines) + "\n")
+
+
+# round1レビュー、test Must: --fragmentation-dirの読み込み・<profile>.csvの
+# 命名規約での対応付け・読み込み失敗時のエラー処理を、どのテストも通していなかった。
+def _fgd_tetris_records_texts_with_a_submission_window() -> list[tuple[Path, str]]:
+    # submission_period は最初と最後の create_task の時刻から決まるので、
+    # 投入期間に幅を持たせるため2つのcreate_taskを置く。
+    fgd = RecordBuilder()
+    fgd.create_task(0, "task-1", "instance-1")
+    fgd.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    fgd.create_task(10, "task-2", "instance-2")
+    tetris = RecordBuilder()
+    tetris.create_task(0, "task-1", "instance-1")
+    tetris.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    tetris.create_task(10, "task-2", "instance-2")
+    return [
+        (Path("fgd.jsonl"), _run_record_text("FGD", 1.0, fgd)),
+        (Path("tetris.jsonl"), _run_record_text("Tetris", 1.0, tetris)),
+    ]
+
+
+def test_run_includes_fragmentation_rate_from_fragmentation_dir(tmp_path: Path) -> None:
+    texts = _fgd_tetris_records_texts_with_a_submission_window()
+    fragmentation_dir = tmp_path / "fragmentation"
+    _write_fragmentation_csv(fragmentation_dir, "FGD", [("2024-01-01T00:00:00.000000000Z", 500, 1000, 0)])
+    _write_fragmentation_csv(fragmentation_dir, "Tetris", [("2024-01-01T00:00:00.000000000Z", 100, 1000, 0)])
+    writer = FakeExperimentWriter()
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--fragmentation-dir", str(fragmentation_dir)],
+        read_record_texts=lambda _: texts,
+        writer_factory=lambda _: writer,
+    )
+
+    assert code == 0
+    report = writer.texts["report.md"]
+    # FGDは0.5、Tetrisは0.1の断片化率が、n/aではなく実際の値として報告に乗る。
+    assert "0.5000" in report
+    assert "0.1000" in report
+
+
+def test_run_fails_when_a_fragmentation_file_is_missing(tmp_path: Path) -> None:
+    texts = _fgd_tetris_records_texts()
+    fragmentation_dir = tmp_path / "fragmentation"
+    fragmentation_dir.mkdir()
+    _write_fragmentation_csv(fragmentation_dir, "FGD", [("2024-01-01T00:00:00.000000000Z", 500, 1000, 0)])
+    # Tetris.csv を置かない。
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--fragmentation-dir", str(fragmentation_dir)],
+        read_record_texts=lambda _: texts,
+        writer_factory=lambda _: FakeExperimentWriter(),
+    )
+
+    assert code == 1
+
+
+def test_run_fails_when_a_fragmentation_file_is_malformed(tmp_path: Path) -> None:
+    texts = _fgd_tetris_records_texts()
+    fragmentation_dir = tmp_path / "fragmentation"
+    fragmentation_dir.mkdir()
+    _write_fragmentation_csv(fragmentation_dir, "FGD", [("2024-01-01T00:00:00.000000000Z", 500, 1000, 0)])
+    (fragmentation_dir / "Tetris.csv").write_text("not,the,right,columns\n1,2,3,4\n")
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--fragmentation-dir", str(fragmentation_dir)],
+        read_record_texts=lambda _: texts,
+        writer_factory=lambda _: FakeExperimentWriter(),
+    )
+
+    assert code == 1
+
+
+def test_run_fails_when_a_fragmentation_row_has_fewer_columns_than_the_header(tmp_path: Path) -> None:
+    # round2レビュー、correctness nits: 列が足りない行では csv.DictReader が
+    # 欠けた列を None で埋めるので float(None) の TypeError になり、
+    # 「どのファイルが壊れていたか」を言うexceptに入らずに素のtracebackで
+    # 落ちていた。
+    texts = _fgd_tetris_records_texts()
+    fragmentation_dir = tmp_path / "fragmentation"
+    fragmentation_dir.mkdir()
+    _write_fragmentation_csv(fragmentation_dir, "FGD", [("2024-01-01T00:00:00.000000000Z", 500, 1000, 0)])
+    (fragmentation_dir / "Tetris.csv").write_text(
+        "time,fragmentation_amount_milli,gpu_free_milli,pending_gpu_request_milli\n2024-01-01T00:00:00.000000000Z,500\n"
+    )
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--fragmentation-dir", str(fragmentation_dir)],
+        read_record_texts=lambda _: texts,
+        writer_factory=lambda _: FakeExperimentWriter(),
+    )
+
+    assert code == 1
+
+
+@pytest.mark.integration
+def test_run_includes_fragmentation_rate_from_a_real_fragmentation_dir(tmp_path: Path) -> None:
+    records_dir = tmp_path / "records"
+    records_dir.mkdir()
+    output_dir = tmp_path / "out"
+    fragmentation_dir = tmp_path / "fragmentation"
+    fgd = RecordBuilder()
+    fgd.create_task(0, "task-1", "instance-1")
+    fgd.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    fgd.create_task(10, "task-2", "instance-2")
+    tetris = RecordBuilder()
+    tetris.create_task(0, "task-1", "instance-1")
+    tetris.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    tetris.create_task(10, "task-2", "instance-2")
+    (records_dir / "fgd.jsonl").write_text(_run_record_text("FGD", 1.0, fgd))
+    (records_dir / "tetris.jsonl").write_text(_run_record_text("Tetris", 1.0, tetris))
+    _write_fragmentation_csv(fragmentation_dir, "FGD", [("2024-01-01T00:00:00.000000000Z", 500, 1000, 0)])
+    _write_fragmentation_csv(fragmentation_dir, "Tetris", [("2024-01-01T00:00:00.000000000Z", 100, 1000, 0)])
+
+    code = aggregate.run(
+        [
+            "--records-dir",
+            str(records_dir),
+            "--output-dir",
+            str(output_dir),
+            "--fragmentation-dir",
+            str(fragmentation_dir),
+        ]
+    )
+
+    assert code == 0
+    report = (output_dir / "report.md").read_text(encoding="utf-8")
+    assert "0.5000" in report
+    assert "0.1000" in report
+
+
+@pytest.mark.integration
+def test_run_writes_the_experiment_report_to_a_real_output_dir(tmp_path: Path) -> None:
+    records_dir = tmp_path / "records"
+    records_dir.mkdir()
+    output_dir = tmp_path / "out"
+    fgd = RecordBuilder()
+    fgd.create_task(0, "task-1", "instance-1")
+    fgd.bind(5, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    tetris = RecordBuilder()
+    tetris.create_task(0, "task-1", "instance-1")
+    tetris.bind(2, "task-1", "instance-1", "node-1", {"cpu": "1"})
+    (records_dir / "fgd.jsonl").write_text(_run_record_text("FGD", 1.0, fgd))
+    (records_dir / "tetris.jsonl").write_text(_run_record_text("Tetris", 1.0, tetris))
+
+    code = aggregate.run(["--records-dir", str(records_dir), "--output-dir", str(output_dir)])
+
+    assert code == 0
+    report = (output_dir / "report.md").read_text(encoding="utf-8")
+    assert "## 予測" in report
 
 
 if __name__ == "__main__":

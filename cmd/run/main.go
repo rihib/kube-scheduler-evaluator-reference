@@ -25,8 +25,6 @@ import (
 	"strings"
 	"time"
 
-	appsv1 "k8s.io/api/apps/v1"
-
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/consts"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
@@ -176,7 +174,7 @@ func run(
 	// (fgd.SchedulerOptions' registry constructs a fresh plugin instance per run,
 	// definition.KubeSchedulerSpec's own doc comment on Registry: "実行ごとに
 	// スケジューラが作り直される", but all of them consult the same distribution).
-	requests, err := gpuRequestsFromEvents(events)
+	requests, err := fgd.RequestsFromEvents(events)
 	if err != nil {
 		fmt.Fprintf(stderr, "run: %v\n", err)
 		return 1
@@ -228,30 +226,6 @@ func runOneScheduler(profile string, cfgOpts []evaluator.ConfigOption, scenario 
 	code := eval.Run(context.Background())
 	fmt.Fprintf(stderr, "run: %s took %s\n", profile, time.Since(start))
 	return code
-}
-
-// gpuRequestsFromEvents reads every Pod this input version submits as an
-// fgd.Request, out of the Create events whose Object is a Pod's ReplicaSet
-// (scenarios/clusterdata's buildInputVersionJob: one ReplicaSet per Pod, replicas 1).
-// Node events (the input version's other kind) carry no such Request and are skipped.
-// clusterdata.BuildInputVersion writes the GPU annotations it reads here itself
-// (fmt.Sprintf("%d", ...)), so a malformed one is this command's own bug, not bad
-// input to recover from; it fails the whole run rather than silently treating the Pod
-// as asking for no GPU.
-func gpuRequestsFromEvents(events []definition.Event) ([]fgd.Request, error) {
-	var requests []fgd.Request
-	for _, e := range events {
-		rs, ok := e.Object().(*appsv1.ReplicaSet)
-		if !ok {
-			continue
-		}
-		req, err := fgd.RequestFromAnnotations(rs.Spec.Template.Spec.Containers, rs.Spec.Template.Annotations)
-		if err != nil {
-			return nil, fmt.Errorf("gpuRequestsFromEvents: pod %s: %w", rs.Name, err)
-		}
-		requests = append(requests, req)
-	}
-	return requests, nil
 }
 
 // eventsGenerator adapts a precomputed event slice (clusterdata.BuildInputVersion's
