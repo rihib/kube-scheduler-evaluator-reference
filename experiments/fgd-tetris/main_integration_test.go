@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -353,5 +354,71 @@ func TestReferenceCommit_FailsWhenGitCannotTellWhetherTreeIsDirty(t *testing.T) 
 	}
 	if !strings.Contains(err.Error(), "git rev-parse HEAD succeeded") {
 		t.Errorf("error = %q, want it to say that git rev-parse HEAD succeeded", err)
+	}
+}
+
+// runWithSchedulers runs the entry on the openb-shaped CSVs checked into the
+// repository, passing schedulers to --schedulers, and returns the record file
+// names in the order the records were created (each name ends with the
+// creation time in nanoseconds, "...-iteration1-<ns>.jsonl") and their headers.
+func runWithSchedulers(t *testing.T, schedulers string) (names []string, headers []recordHeader) {
+	t.Helper()
+	outDir := t.TempDir()
+	var stderr bytes.Buffer
+	code := run([]string{
+		"--nodes=" + filepath.Join("..", "..", "testdata", "openb", "openb_node_list_all_node.csv"),
+		"--pods=" + filepath.Join("..", "..", "testdata", "openb", "openb_pod_list_default.csv"),
+		"--seed=1",
+		"--shrink=1.0",
+		"--rho=0.03",
+		"--iterations=1",
+		"--schedulers=" + schedulers,
+		"--out=" + outDir,
+	}, &stderr, nil, func() (string, error) { return "fake-reference-commit", nil })
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	entries, err := os.ReadDir(outDir)
+	if err != nil {
+		t.Fatalf("failed to read output dir: %v", err)
+	}
+	stamp := func(name string) string {
+		base := strings.TrimSuffix(name, ".jsonl")
+		return base[strings.LastIndex(base, "-")+1:]
+	}
+	sort.Slice(entries, func(i, j int) bool { return stamp(entries[i].Name()) < stamp(entries[j].Name()) })
+	for _, e := range entries {
+		names = append(names, e.Name())
+		headers = append(headers, readHeader(t, filepath.Join(outDir, e.Name())))
+	}
+	return names, headers
+}
+
+// スケジューラに Tetris だけを指定すると、Tetris の記録が 1 つだけできる。
+func TestRun_WritesOnlyTetrisRecordWhenOnlyTetrisIsSelected(t *testing.T) {
+	names, headers := runWithSchedulers(t, "tetris")
+	if len(names) != 1 {
+		t.Fatalf("record file count = %d, want 1: %v", len(names), names)
+	}
+	if headers[0].Scheduler.Profile != "Tetris" {
+		t.Errorf("scheduler.profile = %q, want %q", headers[0].Scheduler.Profile, "Tetris")
+	}
+	if !strings.Contains(names[0], "tetris") {
+		t.Errorf("record file name %q does not name the scheduler", names[0])
+	}
+}
+
+// Tetris と FGD の順に指定すると、その順で 2 つの記録ができ、ファイル名でどちらの
+// スケジューラの記録かがわかる。
+func TestRun_WritesRecordsInTheOrderOfTheSelectedSchedulers(t *testing.T) {
+	names, headers := runWithSchedulers(t, "tetris,fgd")
+	if len(names) != 2 {
+		t.Fatalf("record file count = %d, want 2: %v", len(names), names)
+	}
+	if headers[0].Scheduler.Profile != "Tetris" || headers[1].Scheduler.Profile != "FGD" {
+		t.Errorf("profiles in creation order = [%q %q], want [Tetris FGD]", headers[0].Scheduler.Profile, headers[1].Scheduler.Profile)
+	}
+	if !strings.Contains(names[0], "tetris") || !strings.Contains(names[1], "fgd") {
+		t.Errorf("record file names %v do not name their schedulers", names)
 	}
 }

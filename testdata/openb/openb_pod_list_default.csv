@@ -1,0 +1,4 @@
+name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu_spec,qos,pod_phase,creation_time,deletion_time,scheduled_time
+openb-pod-0000,4000,8192,1,1000,,LS,Running,0,1000,0
+openb-pod-0001,2000,4096,1,500,,LS,Running,30,1030,30
+openb-pod-0002,1000,1024,0,0,,LS,Running,60,1060,60

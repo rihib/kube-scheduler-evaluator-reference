@@ -1,0 +1,32 @@
+//go:build integration
+
+package main
+
+import (
+	"bytes"
+	"os"
+	"testing"
+)
+
+// 記録の置き場所だけを渡し、メトリクスの送り先を渡さずに、最後まで流れて記録が
+// できる。
+func TestRun_RunsExampleWithoutMetricsDestination(t *testing.T) {
+	outDir := t.TempDir()
+
+	var stderr bytes.Buffer
+	code := run([]string{
+		"--iterations=1",
+		"--out=" + outDir,
+	}, &stderr, nil, func() (string, error) { return "fake-reference-commit", nil })
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+
+	entries, err := os.ReadDir(outDir)
+	if err != nil {
+		t.Fatalf("failed to read output dir: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("record file count = %d, want 1: %v", len(entries), entries)
+	}
+}
