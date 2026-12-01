@@ -120,7 +120,7 @@ func Run(ctx context.Context, p Params) int {
 		identity.CallerCommit = commit
 		identity.SchedulerProfile = sel.assembly.Description
 		events := withSchedulerName(p.Scenario.Events, sel.assembly.SchedulerName)
-		scenario := sel.assembly.newScenario(p.Scenario.Name+"-"+sel.name, p.Iterations, generatorOf(events), identity)
+		scenario := sel.assembly.newScenario(p.Scenario.Name+"-"+sel.name, p.Iterations, generatorOf(events), identity, definition.WithAdapters(p.Adapters...))
 
 		start := time.Now()
 		code, err := runOne(ctx, scenario, cfgOpts, metricStores)
