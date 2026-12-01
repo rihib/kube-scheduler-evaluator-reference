@@ -236,6 +236,31 @@ func TestRun_SchedulersAnExperimentAddsAreChosenByNameAlongsideTheCommonOnes(t *
 	}
 }
 
+// 実験が足したスケジューラの名前が共通の登録表の名前と同じなら、黙って差し替えずに、何も流さず
+// 失敗してその名前を知らせる。大文字を含む名前も、選べなくなるので同じく断る。
+func TestRun_RefusesAnAddedSchedulerWhoseNameCannotBeChosenOrShadowsACommonOne(t *testing.T) {
+	build := func([]definition.Event, []adapter.Adapter) (Assembly, error) {
+		return Custom("Mine", "mine", tetris.New()), nil
+	}
+	for _, name := range []string{"fgd", "My-Tetris"} {
+		t.Run(name, func(t *testing.T) {
+			store := &fakeRecordStore{}
+			var stderr bytes.Buffer
+			p := baseParams(store, &stderr, "tetris")
+			p.ExtraSchedulers = Registry{name: build}
+
+			code := Run(context.Background(), p)
+
+			if code != 2 || len(store.runs) != 0 {
+				t.Errorf("exit code = %d, runs = %d, want 2 and no run", code, len(store.runs))
+			}
+			if !strings.Contains(stderr.String(), name) {
+				t.Errorf("stderr = %q, want it to name %q", stderr.String(), name)
+			}
+		})
+	}
+}
+
 // スケジューラを 1 つも指定しなければ、何も流さずに失敗する。
 func TestRun_FailsWhenNoSchedulerIsNamed(t *testing.T) {
 	store := &fakeRecordStore{}
