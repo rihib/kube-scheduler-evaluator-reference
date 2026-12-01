@@ -383,6 +383,35 @@ func TestBuildInputVersion_PodHasNoGPUExtendedResourceRequest(t *testing.T) {
 	}
 }
 
+// CPU だけの Pod（gpu_milli が 0）には、alibabacloud.com/gpu-milli・gpu-count の
+// annotation を一切付けない。"0" を付けると、evaluator の
+// gpuAllocatedResourceOf（internal/cluster/pod/gpu.go）が「annotation はある
+// のに gpu-index が無い」を bind 後のエラーとして扱い、GPU を要求しない Pod が
+// bind されるたびに実行が失敗する。
+func TestBuildInputVersion_CPUOnlyPodHasNoGPUAnnotation(t *testing.T) {
+	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,2,V100M16\n")
+	podsCSV := strings.NewReader(podsCSVHeader +
+		"openb-pod-cpu-only,1000,1024,0,0,,LS,Running,0,100,10\n" +
+		"openb-pod-anchor,1000,1024,0,0,,LS,Running,50,150,60\n")
+
+	events, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 0.0001, 1.0)
+	if err != nil {
+		t.Fatalf("BuildInputVersion returned error: %v", err)
+	}
+
+	job := jobCreateByName(events, "openb-pod-cpu-only")
+	if job == nil {
+		t.Fatalf("no create event for openb-pod-cpu-only")
+	}
+	annotations := job.Spec.Template.Annotations
+	if _, ok := annotations["alibabacloud.com/gpu-milli"]; ok {
+		t.Errorf("annotations = %v, want no alibabacloud.com/gpu-milli for a CPU-only pod", annotations)
+	}
+	if _, ok := annotations["alibabacloud.com/gpu-count"]; ok {
+		t.Errorf("annotations = %v, want no alibabacloud.com/gpu-count for a CPU-only pod", annotations)
+	}
+}
+
 // ノードの GPU の容量は、alibabacloud.com/gpu-count と
 // alibabacloud.com/gpu-milli（1枚あたり1000）で表す。nvidia.com/gpu の
 // 拡張リソースは使わない。
@@ -413,6 +442,14 @@ func TestBuildInputVersion_NodeCapacityUsesAlibabacloudGPUKeys(t *testing.T) {
 	allocGPUCount := node.Status.Allocatable[corev1.ResourceName("alibabacloud.com/gpu-count")]
 	if got := allocGPUCount.Value(); got != 4 {
 		t.Errorf("gpu-count allocatable = %d, want 4", got)
+	}
+	// evaluator の resource_capacity（internal/cluster/prependreactor.go の
+	// capacityOf）は、ノードの GPU 1枚ごとの内訳（gpu-0, gpu-1, ...）を
+	// Node の annotation からしか作れない（capacity/allocatable だけでは
+	// 作れない）。annotation が無いと、FGD の plugin が置いた GPU の割り当て
+	// が「登録されていない容量」として記録から落とされ、実行が失敗する。
+	if got := node.Annotations["alibabacloud.com/gpu-count"]; got != "4" {
+		t.Errorf("gpu-count annotation = %q, want %q (evaluator's capacityOf reads this, not Status.Capacity, to build the per-GPU resource_capacity breakdown)", got, "4")
 	}
 }
 

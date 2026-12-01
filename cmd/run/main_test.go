@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -115,6 +116,7 @@ type fakeRecordStore struct {
 type fakeRun struct {
 	header          map[string]any
 	transitionLines int
+	transitions     []map[string]any
 }
 
 func (s *fakeRecordStore) factory(evaluator.RecordRunInfo) (evaluator.RecordWriter, error) {
@@ -145,6 +147,7 @@ func (w *fakeRecordWriter) WriteLine(v any) error {
 		return nil
 	}
 	w.run.transitionLines++
+	w.run.transitions = append(w.run.transitions, m)
 	return nil
 }
 
@@ -204,14 +207,264 @@ func TestRun_WritesOneRunPerIteration(t *testing.T) {
 		if sched == nil {
 			t.Fatalf("header is missing scheduler: %v", r.header)
 		}
-		// このコマンドは scheduler.Option を渡さないので、動くのは既定の
-		// kube-scheduler のプロファイルだけである。
-		if got, _ := sched["profile"].(string); got != "default kube-scheduler profile" {
-			t.Errorf("scheduler.profile = %q, want %q", got, "default kube-scheduler profile")
+		// units/U05.md: このコマンドは FGD の 1 本だけを流す
+		// （Tetris は units/U06.md で 2 本目として足す）。
+		if got, _ := sched["profile"].(string); got != fgdSchedulerProfile {
+			t.Errorf("scheduler.profile = %q, want %q", got, fgdSchedulerProfile)
 		}
 		if r.transitionLines == 0 {
 			t.Errorf("run with header %v recorded no transitions", r.header)
 		}
+	}
+}
+
+// GPU を要求する Pod を含む入力を FGD で流すと（units/U05.md）、すべての Pod が
+// 完了し（instance_status が "completed" になる遷移が、Pod の数だけ記録される）、
+// FGD の plugin（scenarios/fgd の GPUShare/FGDScore）がその Pod に GPU の番号を割り
+// 当てる（allocated_resource の state_key が "gpu-" で始まる遷移が記録される）。
+func TestRun_FGDPlacesGPUPodAndCompletesIt(t *testing.T) {
+	nodesPath := writeTempCSV(t, "nodes.csv", "sn,cpu_milli,memory_mib,gpu,model\n"+
+		"openb-node-0000,32000,262144,2,V100M16\n")
+	podsPath := writeTempCSV(t, runTestPodsFile, "name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu_spec,qos,pod_phase,creation_time,deletion_time,scheduled_time\n"+
+		"openb-pod-gpu,1000,1024,1,300,,LS,Running,0,1000,0\n"+
+		"openb-pod-cpu,1000,1024,0,0,,LS,Running,30,1030,30\n")
+	store := &fakeRecordStore{}
+
+	var stderr bytes.Buffer
+	code := run([]string{
+		"--nodes=" + nodesPath,
+		"--pods=" + podsPath,
+		"--seed=1",
+		"--shrink=1.0",
+		"--rho=0.03",
+		"--iterations=1",
+	}, &stderr, store.factory, func() (string, error) { return "fake-reference-commit", nil })
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	if len(store.runs) != 1 {
+		t.Fatalf("run count = %d, want 1", len(store.runs))
+	}
+
+	var completed, gpuAllocated bool
+	for _, tr := range store.runs[0].transitions {
+		if tr["operation"] == "complete" && tr["state"] == "instance_status" && tr["after"] == "completed" {
+			completed = true
+		}
+		if tr["state"] == "allocated_resource" {
+			if after, ok := tr["after"].(map[string]any); ok {
+				for key := range after {
+					if strings.HasPrefix(key, "gpu-") {
+						gpuAllocated = true
+					}
+				}
+			}
+		}
+	}
+	if !completed {
+		t.Errorf("no transition recorded the GPU pod completing (operation=complete, state=instance_status, after=completed): %+v", store.runs[0].transitions)
+	}
+	if !gpuAllocated {
+		t.Errorf("no allocated_resource transition's after map has a \"gpu-\" key: FGD's plugin did not assign the pod a GPU index: %+v", store.runs[0].transitions)
+	}
+}
+
+// gpuIndexesUsed collects, from a run's transitions, the set of "gpu-N" keys that
+// appear in any allocated_resource transition's after map (round1 レビューの
+// correctness Must・test Must: GPU の二重割り当てが無いこと、GPU 共有の経路が
+// 通ることを確かめるのに使う).
+func gpuIndexesUsed(transitions []map[string]any) map[string]int {
+	counts := map[string]int{}
+	for _, tr := range transitions {
+		if tr["state"] != "allocated_resource" {
+			continue
+		}
+		after, ok := tr["after"].(map[string]any)
+		if !ok {
+			continue
+		}
+		for key := range after {
+			if strings.HasPrefix(key, "gpu-") {
+				counts[key]++
+			}
+		}
+	}
+	return counts
+}
+
+// 1枚に満たない要求を持つ2つのPodが同じ創建時刻（投入の間隔0）で同時に届くと
+// （round1 レビューの correctness Must: kube-scheduler は assume の直後に
+// binding を別の goroutine へ投げ、2つ目の Pod の Filter/Reserve が1つ目の Bind
+// より先に走りうる）、1つ目の Pod の GPU の割り当てがまだ annotation に見えない
+// まま2つ目の Pod を置くことになる。ノードに GPU が2枚あり、どちらの Pod も
+// milli=600（2つ合わせると1000を超える）を要求するので、2つの Pod が同じ GPU に
+// 二重に割り当てられていないか（どちらも "gpu-0" になっていないか）で、二重割り
+// 当てが起きていないことを確かめられる。
+func TestRun_FGDDoesNotDoubleAllocateGPUWhenPodsArriveTogether(t *testing.T) {
+	nodesPath := writeTempCSV(t, "nodes.csv", "sn,cpu_milli,memory_mib,gpu,model\n"+
+		"openb-node-0000,32000,262144,2,V100M16\n")
+	podsPath := writeTempCSV(t, runTestPodsFile, "name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu_spec,qos,pod_phase,creation_time,deletion_time,scheduled_time\n"+
+		"openb-pod-gpu-a,1000,1024,1,600,,LS,Running,0,1000,0\n"+
+		"openb-pod-gpu-b,1000,1024,1,600,,LS,Running,0,1000,0\n"+
+		"openb-pod-anchor,1000,1024,0,0,,LS,Running,100,1100,100\n")
+	store := &fakeRecordStore{}
+
+	var stderr bytes.Buffer
+	code := run([]string{
+		"--nodes=" + nodesPath,
+		"--pods=" + podsPath,
+		"--seed=1",
+		"--shrink=1.0",
+		"--rho=0.03",
+		"--iterations=1",
+	}, &stderr, store.factory, func() (string, error) { return "fake-reference-commit", nil })
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	if len(store.runs) != 1 {
+		t.Fatalf("run count = %d, want 1", len(store.runs))
+	}
+
+	gpuKeys := gpuIndexesUsed(store.runs[0].transitions)
+	if len(gpuKeys) != 2 {
+		t.Fatalf("GPU keys used = %v, want exactly 2 distinct keys (one per pod, 600+600 milli does not fit on one GPU)", gpuKeys)
+	}
+	for key, count := range gpuKeys {
+		if count != 1 {
+			t.Errorf("GPU key %q was allocated %d times, want 1 (both pods landed on it, overcommitting it: 600+600 > 1000)", key, count)
+		}
+	}
+}
+
+// peakGPUMilli replays a run's allocated_resource transitions in the order they were
+// recorded (assign_node adds what a Pod took, release gives it back) and reports, for
+// each "gpu-N" key, the largest share held on it at any one moment. 1枚の容量
+// （1000 milli）を超える値は、同じ GPU を二重に割り当てた証拠になり、1つの Pod の
+// 要求を超える値は、その GPU を複数の Pod が同時に使った（相乗りした）証拠になる。
+func peakGPUMilli(t *testing.T, transitions []map[string]any) map[string]int64 {
+	t.Helper()
+	held := map[string]int64{}
+	peak := map[string]int64{}
+	for _, tr := range transitions {
+		if tr["state"] != "allocated_resource" {
+			continue
+		}
+		sign := int64(1)
+		resources, ok := tr["after"].(map[string]any)
+		if !ok {
+			sign = -1
+			resources, ok = tr["before"].(map[string]any)
+		}
+		if !ok {
+			continue
+		}
+		for key, value := range resources {
+			if !strings.HasPrefix(key, "gpu-") {
+				continue
+			}
+			raw, ok := value.(string)
+			if !ok {
+				t.Fatalf("allocated_resource %q = %v (%T), want a string of milli", key, value, value)
+			}
+			milli, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil {
+				t.Fatalf("allocated_resource %q = %q, want a string of milli: %v", key, raw, err)
+			}
+			held[key] += sign * milli
+			if held[key] > peak[key] {
+				peak[key] = held[key]
+			}
+		}
+	}
+	return peak
+}
+
+// 同時に届く、1枚に満たない要求の Pod は、同じ物理 GPU に相乗りする（FGD の
+// "GPU share" そのものの振る舞い。round2 レビューの test Must: 2つ目の Pod が
+// 1つ目の確定済みの annotation を読み戻して残りの空きを求める経路が、どのテスト
+// でも通っていなかった）。
+//
+// GPU が1枚だけのノードに、milli=400 の Pod を3つ同時に投げる。2つまでなら
+// 1枚（1000 milli）に収まり、3つは収まらないので、1枚が同時に抱えた milli の
+// 最大（peakGPUMilli）は 800 でなければならない。400 なら2つ目の Pod が置かれて
+// おらず（空きの読み戻しが過小）、1200 なら3つとも置かれており（過大に見積もって
+// 同じ GPU を二重に割り当てた）、どちらでも落ちる。3つを同じ要求にしてあるのは、
+// Pod の到着の順がシードで入れ替わる（--seed が Pod の順序にも効く）ため、順に
+// 依らず同じ値になるようにするため。
+func TestRun_FGDSharesOneGPUBetweenTwoFractionalPods(t *testing.T) {
+	nodesPath := writeTempCSV(t, "nodes.csv", "sn,cpu_milli,memory_mib,gpu,model\n"+
+		"openb-node-0000,32000,262144,1,V100M16\n")
+	podsPath := writeTempCSV(t, runTestPodsFile, "name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu_spec,qos,pod_phase,creation_time,deletion_time,scheduled_time\n"+
+		"openb-pod-gpu-a,1000,1024,1,400,,LS,Running,0,1000,0\n"+
+		"openb-pod-gpu-b,1000,1024,1,400,,LS,Running,0,1000,0\n"+
+		"openb-pod-gpu-c,1000,1024,1,400,,LS,Running,0,1000,0\n"+
+		"openb-pod-anchor,1000,1024,0,0,,LS,Running,100,1100,100\n")
+	store := &fakeRecordStore{}
+
+	var stderr bytes.Buffer
+	code := run([]string{
+		"--nodes=" + nodesPath,
+		"--pods=" + podsPath,
+		"--seed=1",
+		"--shrink=1.0",
+		"--rho=0.03",
+		"--iterations=1",
+	}, &stderr, store.factory, func() (string, error) { return "fake-reference-commit", nil })
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	if len(store.runs) != 1 {
+		t.Fatalf("run count = %d, want 1", len(store.runs))
+	}
+
+	peak := peakGPUMilli(t, store.runs[0].transitions)
+	if got := peak["gpu-0"]; got != 800 {
+		t.Errorf("peak milli held on gpu-0 = %d, want 800 (two of the three milli=400 pods sharing the node's one GPU)", got)
+	}
+	for key, got := range peak {
+		if got > 1000 {
+			t.Errorf("peak milli held on %s = %d, want at most 1000 (one GPU's capacity): the same GPU was allocated twice", key, got)
+		}
+	}
+}
+
+// 2枚以上を要求するPod（num_gpu=2, gpu_milli=1000）が、配線（Filter/Reserve/Bind
+// の annotation の書き込みと読み戻し）を通してもGPU 1枚ごとに正しく記録される
+// ことを確かめる（round1 レビューの test Must: whole-GPU の経路が統合テストで
+// 一度も通っていなかった）。
+func TestRun_FGDPlacesWholeGPURequestOnTwoCards(t *testing.T) {
+	nodesPath := writeTempCSV(t, "nodes.csv", "sn,cpu_milli,memory_mib,gpu,model\n"+
+		"openb-node-0000,32000,262144,2,V100M16\n")
+	podsPath := writeTempCSV(t, runTestPodsFile, "name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu_spec,qos,pod_phase,creation_time,deletion_time,scheduled_time\n"+
+		"openb-pod-gpu-whole,1000,1024,2,1000,,LS,Running,0,1000,0\n"+
+		"openb-pod-cpu,1000,1024,0,0,,LS,Running,30,1030,30\n")
+	store := &fakeRecordStore{}
+
+	var stderr bytes.Buffer
+	code := run([]string{
+		"--nodes=" + nodesPath,
+		"--pods=" + podsPath,
+		"--seed=1",
+		"--shrink=1.0",
+		"--rho=0.03",
+		"--iterations=1",
+	}, &stderr, store.factory, func() (string, error) { return "fake-reference-commit", nil })
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	if len(store.runs) != 1 {
+		t.Fatalf("run count = %d, want 1", len(store.runs))
+	}
+
+	gpuKeys := gpuIndexesUsed(store.runs[0].transitions)
+	if len(gpuKeys) != 2 {
+		t.Fatalf("GPU keys used = %v, want exactly 2 distinct keys (one pod asking for 2 whole GPUs)", gpuKeys)
+	}
+	if _, ok := gpuKeys["gpu-0"]; !ok {
+		t.Errorf("GPU keys used = %v, want gpu-0 among them (idle GPUs are taken in ascending order)", gpuKeys)
+	}
+	if _, ok := gpuKeys["gpu-1"]; !ok {
+		t.Errorf("GPU keys used = %v, want gpu-1 among them (idle GPUs are taken in ascending order)", gpuKeys)
 	}
 }
 
