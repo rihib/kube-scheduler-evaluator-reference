@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/consts"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
@@ -355,6 +356,9 @@ func (probeAdapter) Allocation(*corev1.Pod) (definition.Resources, error) {
 }
 func (probeAdapter) Satisfies(definition.RequestDetail, definition.Resources) error { return nil }
 func (probeAdapter) WriteAllocation(*corev1.Binding, definition.Resources) error    { return nil }
+func (probeAdapter) Choose(definition.Resources, definition.RequestDetail) (definition.Resources, bool, error) {
+	return definition.Resources{}, true, nil
+}
 
 // 渡したアダプターが、evaluator に届き、ノードの容量の記録に出る。
 func TestRun_GivesTheAdaptersToTheEvaluator(t *testing.T) {
@@ -363,7 +367,7 @@ func TestRun_GivesTheAdaptersToTheEvaluator(t *testing.T) {
 			store := &fakeRecordStore{}
 			var stderr bytes.Buffer
 			p := baseParams(store, &stderr, scheduler)
-			p.Adapters = []definition.Adapter{probeAdapter{}}
+			p.Adapters = []adapter.Adapter{probeAdapter{}}
 
 			code := Run(context.Background(), p)
 
