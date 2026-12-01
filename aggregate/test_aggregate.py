@@ -1031,16 +1031,17 @@ def test_run_gives_the_metrics_of_every_scheduler_and_iteration_and_the_differen
 
 
 def test_run_pairs_the_iterations_by_their_number_whatever_order_the_records_come_in() -> None:
-    # The differences are 3 (iteration 0: 5 - 2) and 5 (iteration 1: 7 - 2). Paired by position
-    # in the order given, iteration 1 of FGD would meet iteration 0 of Tetris.
-    texts = _run_texts(("FGD", 1, 7), ("Tetris", 1, 2), ("FGD", 0, 5), ("Tetris", 0, 2))
+    # Paired by number, the differences are 3 (iteration 0: 5 - 2) and 6 (iteration 1: 10 - 4).
+    # FGD comes as iterations 1, 0 and Tetris as 0, 1, so pairs by position in the order given
+    # would be 8 (10 - 2) and 1 (5 - 4), both outside [3, 6].
+    texts = _run_texts(("FGD", 1, 10), ("FGD", 0, 5), ("Tetris", 0, 2), ("Tetris", 1, 4))
 
     report = _report_of(texts)
 
     differences = report.split("## スケジューラの間の差")[1]
     line = next(line for line in differences.splitlines() if line.startswith("| 待機時間(秒)"))
     low, high = (float(v) for v in line.split("[")[1].split("]")[0].split(","))
-    assert 3.0 <= low <= high <= 5.0
+    assert 3.0 <= low <= high <= 6.0
     assert high > low
 
 
