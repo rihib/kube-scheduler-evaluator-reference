@@ -21,12 +21,29 @@ const (
 	tetrisSchedulerProfile = "Tetris"
 )
 
-// シナリオの名前は、ρごとに違う値になり、小数点を含まない（definition.NewScenario
+// 記録の scenarioID は、ρごとに違う値になり、小数点を含まない（definition.NewScenario
 // が要求する ^[a-zA-Z][a-zA-Z0-9-]*$ を満たすため）。
-func TestScenarioName_DiffersByRho(t *testing.T) {
-	a, b := scenarioName(0.5), scenarioName(1.1)
+func TestRun_ScenarioIDDiffersByRhoAndHasNoDot(t *testing.T) {
+	scenarioIDFor := func(rho string) string {
+		store := &fakeRecordStore{}
+		var stderr bytes.Buffer
+		code := run([]string{
+			"--nodes=" + writeTempCSV(t, "nodes.csv", runTestNodesCSV),
+			"--pods=" + writeTempCSV(t, runTestPodsFile, runTestPodsCSV),
+			"--shrink=1.0",
+			"--rho=" + rho,
+			"--schedulers=tetris",
+		}, &stderr, store.factory, func() (string, error) { return "fake-reference-commit", nil })
+		if code != 0 || len(store.runs) != 1 {
+			t.Fatalf("rho %s: exit code = %d, runs = %d, want 0 and 1 (stderr: %s)", rho, code, len(store.runs), stderr.String())
+		}
+		return store.runs[0].scenarioID
+	}
+
+	a, b := scenarioIDFor("0.02"), scenarioIDFor("0.03")
+
 	if a == b {
-		t.Errorf("scenarioName(0.5) == scenarioName(1.1) == %q, want different ids", a)
+		t.Errorf("scenarioID for rho 0.02 and 0.03 are both %q, want different ids", a)
 	}
 	for _, id := range []string{a, b} {
 		if strings.Contains(id, ".") {
@@ -69,15 +86,16 @@ type fakeRecordStore struct {
 }
 
 type fakeRun struct {
+	scenarioID      string
 	header          map[string]any
 	transitionLines int
 	transitions     []map[string]any
 }
 
-func (s *fakeRecordStore) factory(evaluator.RecordRunInfo) (evaluator.RecordWriter, error) {
+func (s *fakeRecordStore) factory(info evaluator.RecordRunInfo) (evaluator.RecordWriter, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	run := &fakeRun{}
+	run := &fakeRun{scenarioID: info.ScenarioID}
 	s.runs = append(s.runs, run)
 	return &fakeRecordWriter{run: run}, nil
 }

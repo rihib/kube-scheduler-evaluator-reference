@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/internal/gitrepo"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,15 @@ import (
 // defined, identically, in main_test.go: that file has no build tag, so it
 // is compiled together with this one whenever -tags integration is passed,
 // and redeclaring them here would be a build error.
+
+// repoRoot is this repository's root, resolved before any test changes directory.
+var repoRoot = func() string {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		panic(err)
+	}
+	return root
+}()
 
 // recordHeader is the subset of the transition record's header line
 // (units/U01.md) this test needs.
@@ -48,6 +58,7 @@ func readHeader(t *testing.T, path string) recordHeader {
 // すと、同じ形の記録が2つ残る）。どちらの1行目も input.rho が指定した値を
 // 持ち、scheduler.profile でどちらのスケジューラで動かしたかが区別できる。
 func TestRun_WritesOneRecordFilePerSchedulerToRealOutputDir(t *testing.T) {
+	gitrepo.Init(t)
 	nodesPath := writeTempCSV(t, "nodes.csv", runTestNodesCSV)
 	podsPath := writeTempCSV(t, runTestPodsFile, runTestPodsCSV)
 	outDir := t.TempDir()
@@ -61,7 +72,7 @@ func TestRun_WritesOneRecordFilePerSchedulerToRealOutputDir(t *testing.T) {
 		"--rho=0.03",
 		"--iterations=1",
 		"--out=" + outDir,
-	}, &stderr, nil, func() (string, error) { return "fake-reference-commit", nil })
+	}, &stderr, nil, nil)
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}
@@ -98,6 +109,7 @@ func TestRun_WritesOneRecordFilePerSchedulerToRealOutputDir(t *testing.T) {
 // 読み側に届いていることを見る（units/U07.md: run() は scheduler.profile が
 // ちょうど FGD と Tetris のとき報告を書く）。
 func TestRun_WritesRecordAggregateCanTurnIntoReport(t *testing.T) {
+	gitrepo.Init(t)
 	nodesPath := writeTempCSV(t, "nodes.csv", runTestNodesCSV)
 	podsPath := writeTempCSV(t, runTestPodsFile, runTestPodsCSV)
 	recordsDir := t.TempDir()
@@ -112,7 +124,7 @@ func TestRun_WritesRecordAggregateCanTurnIntoReport(t *testing.T) {
 		"--rho=0.03",
 		"--iterations=1",
 		"--out=" + recordsDir,
-	}, &stderr, nil, func() (string, error) { return "fake-reference-commit", nil })
+	}, &stderr, nil, nil)
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}
@@ -120,10 +132,7 @@ func TestRun_WritesRecordAggregateCanTurnIntoReport(t *testing.T) {
 	// aggregate.py は PEP723 のインラインスクリプトなので、uv が依存を解決
 	// して流す。uv が無ければこの境目の検査が静かに消えるので、飛ばさずに
 	// 落とす。
-	aggregate, err := filepath.Abs(filepath.Join("..", "..", "aggregate", "aggregate.py"))
-	if err != nil {
-		t.Fatalf("failed to resolve aggregate.py's path: %v", err)
-	}
+	aggregate := filepath.Join(repoRoot, "aggregate", "aggregate.py")
 	cmd := exec.Command("uv", "run", aggregate,
 		"--records-dir="+recordsDir, "--output-dir="+reportDir)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -147,6 +156,7 @@ func TestRun_WritesRecordAggregateCanTurnIntoReport(t *testing.T) {
 // 組み立て方が本物の記録の書き方と食い違っていても、手書きの記録を使う
 // cmd/fragrate のテストだけでは落ちないので、ここで本物の記録に通す。
 func TestRun_WritesRecordFragrateCanTurnIntoAFragmentationSeries(t *testing.T) {
+	gitrepo.Init(t)
 	nodesPath := writeTempCSV(t, "nodes.csv", runTestNodesCSV)
 	podsPath := writeTempCSV(t, runTestPodsFile, runTestPodsCSV)
 	recordsDir := t.TempDir()
@@ -160,7 +170,7 @@ func TestRun_WritesRecordFragrateCanTurnIntoAFragmentationSeries(t *testing.T) {
 		"--rho=0.03",
 		"--iterations=1",
 		"--out=" + recordsDir,
-	}, &stderr, nil, func() (string, error) { return "fake-reference-commit", nil })
+	}, &stderr, nil, nil)
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}
@@ -175,10 +185,6 @@ func TestRun_WritesRecordFragrateCanTurnIntoAFragmentationSeries(t *testing.T) {
 	// fragrate は別のコマンド（別の main パッケージ）なので、本番と同じ形の
 	// 引数で go run から動かす。--seed/--rho/--shrink/--nodes/--pods は、
 	// 上の run に渡したものと同じでなければならない。
-	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
-	if err != nil {
-		t.Fatalf("failed to resolve the repository root: %v", err)
-	}
 	outputPath := filepath.Join(t.TempDir(), "fragmentation.csv")
 	cmd := exec.Command("go", "run", "./cmd/fragrate",
 		"--nodes="+nodesPath,
@@ -207,6 +213,7 @@ func TestRun_WritesRecordFragrateCanTurnIntoAFragmentationSeries(t *testing.T) {
 // Pod の CSV のパスが存在しないときは、終了コードが0でなく、記録のファイルは
 // 1つもできない。
 func TestRun_FailsWhenPodsPathDoesNotExist(t *testing.T) {
+	gitrepo.Init(t)
 	nodesPath := writeTempCSV(t, "nodes.csv", runTestNodesCSV)
 	outDir := t.TempDir()
 
@@ -215,7 +222,7 @@ func TestRun_FailsWhenPodsPathDoesNotExist(t *testing.T) {
 		"--nodes=" + nodesPath,
 		"--pods=/no/such/file.csv",
 		"--out=" + outDir,
-	}, &stderr, nil, func() (string, error) { return "fake-reference-commit", nil })
+	}, &stderr, nil, nil)
 	if code == 0 {
 		t.Fatalf("exit code = 0, want nonzero")
 	}
@@ -228,6 +235,7 @@ func TestRun_FailsWhenPodsPathDoesNotExist(t *testing.T) {
 // ノードの CSV のパスが存在しないときも、終了コードが0でなく、記録のファイルは
 // 1つもできない。
 func TestRun_FailsWhenNodesPathDoesNotExist(t *testing.T) {
+	gitrepo.Init(t)
 	podsPath := writeTempCSV(t, runTestPodsFile, runTestPodsCSV)
 	outDir := t.TempDir()
 
@@ -236,7 +244,7 @@ func TestRun_FailsWhenNodesPathDoesNotExist(t *testing.T) {
 		"--nodes=/no/such/file.csv",
 		"--pods=" + podsPath,
 		"--out=" + outDir,
-	}, &stderr, nil, func() (string, error) { return "fake-reference-commit", nil })
+	}, &stderr, nil, nil)
 	if code == 0 {
 		t.Fatalf("exit code = 0, want nonzero")
 	}
@@ -252,18 +260,19 @@ func TestRun_FailsWhenNodesPathDoesNotExist(t *testing.T) {
 // creation time in nanoseconds, "...-iteration1-<ns>.jsonl") and their headers.
 func runWithSchedulers(t *testing.T, schedulers string) (names []string, headers []recordHeader) {
 	t.Helper()
+	gitrepo.Init(t)
 	outDir := t.TempDir()
 	var stderr bytes.Buffer
 	code := run([]string{
-		"--nodes=" + filepath.Join("..", "..", "testdata", "openb", "openb_node_list_all_node.csv"),
-		"--pods=" + filepath.Join("..", "..", "testdata", "openb", "openb_pod_list_default.csv"),
+		"--nodes=" + filepath.Join(repoRoot, "testdata", "openb", "openb_node_list_all_node.csv"),
+		"--pods=" + filepath.Join(repoRoot, "testdata", "openb", "openb_pod_list_default.csv"),
 		"--seed=1",
 		"--shrink=1.0",
 		"--rho=0.03",
 		"--iterations=1",
 		"--schedulers=" + schedulers,
 		"--out=" + outDir,
-	}, &stderr, nil, func() (string, error) { return "fake-reference-commit", nil })
+	}, &stderr, nil, nil)
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}

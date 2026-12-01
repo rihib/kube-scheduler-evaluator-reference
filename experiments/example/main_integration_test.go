@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/internal/gitrepo"
 	"os"
 	"testing"
 )
@@ -11,13 +12,14 @@ import (
 // 記録の置き場所だけを渡し、メトリクスの送り先を渡さずに、最後まで流れて記録が
 // できる。
 func TestRun_RunsExampleWithoutMetricsDestination(t *testing.T) {
+	gitrepo.Init(t)
 	outDir := t.TempDir()
 
 	var stderr bytes.Buffer
 	code := run([]string{
 		"--iterations=1",
 		"--out=" + outDir,
-	}, &stderr, nil, func() (string, error) { return "fake-reference-commit", nil })
+	}, &stderr)
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}

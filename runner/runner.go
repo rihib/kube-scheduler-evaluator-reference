@@ -45,11 +45,10 @@ type Params struct {
 	// how the reference repository's commit is found; nil selects the real ones.
 	RecordWriterFactory evaluator.RecordWriterFactory
 	ReferenceCommit     func() (string, error)
-
-	// EvaluatorOptions are applied to the evaluator after everything Run sets. A test
-	// whose binary carries no module information uses them to replace how the
-	// evaluator finds its own commit.
-	EvaluatorOptions []evaluator.ConfigOption
+	// EvaluatorCommit replaces how the evaluator finds its own commit; nil selects the
+	// real one. A test binary of this package carries no module information to find
+	// it from.
+	EvaluatorCommit func() (string, error)
 
 	Stderr io.Writer
 }
@@ -117,7 +116,9 @@ func Run(ctx context.Context, p Params) int {
 	if p.RecordWriterFactory != nil {
 		cfgOpts = append(cfgOpts, evaluator.WithRecordWriterFactory(p.RecordWriterFactory))
 	}
-	cfgOpts = append(cfgOpts, p.EvaluatorOptions...)
+	if p.EvaluatorCommit != nil {
+		cfgOpts = append(cfgOpts, evaluator.WithCommitProvider(p.EvaluatorCommit))
+	}
 	var metricStores []definition.MetricStore
 	if p.MetricsURL != "" {
 		metricStores = append(metricStores, definition.NewMetricStore(definition.VictoriaMetrics, p.MetricsURL))

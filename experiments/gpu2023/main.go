@@ -14,7 +14,6 @@ import (
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/runner"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
-	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 )
 
@@ -24,17 +23,11 @@ const (
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stderr, nil, nil))
+	os.Exit(run(os.Args[1:], os.Stderr))
 }
 
 // run parses args in the same shape as the real command line and runs the scenario.
-// recordWriterFactory and referenceCommitProvider are injected so tests can pass Fakes;
-// nil selects their real implementations.
-func run(
-	args []string, stderr io.Writer,
-	recordWriterFactory evaluator.RecordWriterFactory,
-	referenceCommitProvider func() (string, error),
-) int {
+func run(args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet("gpu2023", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	nodes := fs.String("nodes", defaultNodeList, "openb node list CSV: a file path or an http(s) URL")
@@ -54,14 +47,12 @@ func run(
 	}
 
 	return runner.Run(context.Background(), runner.Params{
-		Scenario:            runner.Scenario{Name: clusterdata.GPU2023Name, Events: events},
-		Schedulers:          runner.ParseSchedulers(*schedulers),
-		Iterations:          *iterations,
-		OutDir:              *outDir,
-		MetricsURL:          *metricsURL,
-		RecordWriterFactory: recordWriterFactory,
-		ReferenceCommit:     referenceCommitProvider,
-		Stderr:              stderr,
+		Scenario:   runner.Scenario{Name: clusterdata.GPU2023Name, Events: events},
+		Schedulers: runner.ParseSchedulers(*schedulers),
+		Iterations: *iterations,
+		OutDir:     *outDir,
+		MetricsURL: *metricsURL,
+		Stderr:     stderr,
 	})
 }
 

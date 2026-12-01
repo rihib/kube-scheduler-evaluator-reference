@@ -153,12 +153,8 @@ func baseParams(store *fakeRecordStore, stderr *bytes.Buffer, schedulers ...stri
 		Identity:            definition.RunIdentity{TraceName: "trace", TraceVersion: "v1", InputSeed: "7", Rho: 0.5},
 		RecordWriterFactory: store.factory,
 		ReferenceCommit:     func() (string, error) { return "fake-commit", nil },
-		// A test binary of this package carries no module information, so the
-		// evaluator cannot find its own commit there.
-		EvaluatorOptions: []evaluator.ConfigOption{
-			evaluator.WithCommitProvider(func() (string, error) { return "fake-evaluator-commit", nil }),
-		},
-		Stderr: stderr,
+		EvaluatorCommit:     func() (string, error) { return "fake-evaluator-commit", nil },
+		Stderr:              stderr,
 	}
 }
 
