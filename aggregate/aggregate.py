@@ -1035,11 +1035,29 @@ class ReportText:
         return cls("記録の集計", {}, "", (), "", ())
 
 
-def _is_metric_key(key: str) -> bool:
-    """Whether key names a metric of the report: a scalar one, or one resource of
-    unplaceable_free ("unplaceable_free:<resource>"; "unplaceable_free" alone names the
-    origin of all of them)."""
-    return key == _UNPLACEABLE_FREE or key.startswith(f"{_UNPLACEABLE_FREE}:") or any(key == k for k, _, _ in _SCALAR_METRICS)
+def _is_scalar_metric_key(key: str) -> bool:
+    return any(key == k for k, _, _ in _SCALAR_METRICS)
+
+
+def _is_origin_key(key: str) -> bool:
+    """Whether key names a metric an origin can be given for: a scalar one, or
+    "unplaceable_free" for all of its resources at once (the table looks the origin up by
+    that name, see MetricRow.origin_key)."""
+    return key == _UNPLACEABLE_FREE or _is_scalar_metric_key(key)
+
+
+def _unplaceable_free_resource(key: str) -> str | None:
+    """The resource of a key "unplaceable_free:<resource>", or None for any other key."""
+    prefix = f"{_UNPLACEABLE_FREE}:"
+    if not key.startswith(prefix):
+        return None
+    return key.removeprefix(prefix) or None
+
+
+def _is_prediction_metric_key(key: str) -> bool:
+    """Whether key names a metric a prediction can compare: a scalar one, or one resource
+    of unplaceable_free ("unplaceable_free:<resource>"), as a row of the report does."""
+    return _is_scalar_metric_key(key) or _unplaceable_free_resource(key) is not None
 
 
 def _text_field(obj: dict, name: str, where: str) -> str:
@@ -1072,7 +1090,7 @@ def parse_report_text(text: str) -> ReportText:
     for name in ("intro", "note"):
         if not isinstance(predictions_doc.get(name, ""), str):
             raise ValueError(f"'predictions.{name}' is not a string")  # noqa: TRY004
-    unknown = [m for m in (*origins, *(p.metric for p in predictions)) if not _is_metric_key(m)]
+    unknown = [m for m in origins if not _is_origin_key(m)] + [p.metric for p in predictions if not _is_prediction_metric_key(p.metric)]
     if unknown:
         raise ValueError(f"not a metric of the report: {', '.join(sorted(set(unknown)))}")
     limitations = doc.get("limitations", [])
@@ -1173,7 +1191,12 @@ def _render_predictions(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], t
         if missing:
             lines.append(f"- {prediction.id}: {prediction.claim} — n/a（{', '.join(missing)} の記録が無い）")
             continue
-        diff = _difference(row, by_scheduler[prediction.left], by_scheduler[prediction.right], seed=seed) if row is not None else None
+        if row is None:
+            # The key passed parse_report_text, so it is one resource of unplaceable_free
+            # that no record has (every scalar metric has a row).
+            lines.append(f"- {prediction.id}: {prediction.claim} — n/a（{_unplaceable_free_resource(prediction.metric)} がどの記録にも無い）")
+            continue
+        diff = _difference(row, by_scheduler[prediction.left], by_scheduler[prediction.right], seed=seed)
         if diff is None:
             lines.append(f"- {prediction.id}: {prediction.claim} — n/a（この指標が、どちらかのスケジューラの反復で求まらなかった）")
         else:
