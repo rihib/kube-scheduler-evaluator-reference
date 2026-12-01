@@ -89,6 +89,7 @@ def _parsed_resources(raw: dict[str, str] | None) -> dict[str, float]:
     return {k: parse_quantity(v) for k, v in (raw or {}).items()}
 
 
+# The key of one GPU, "gpu#<number>": the form scenarios/adapter.Key writes for the GPU adapter.
 _GPU_RESOURCE_KEY_RE = re.compile(r"^gpu#\d+$")
 
 
@@ -106,12 +107,12 @@ class _World:
     GPU totals, the used-node count, and the set of currently-pending
     instances are maintained incrementally here (updated by the handler that
     changes them) rather than recomputed by scanning every node or every
-    instance ever created each time a caller asks: at the scale of a trace of thousands of Pods a full scan of
-    `instance_status` — which only ever grows, to the trace's total Pod count,
-    and never shrinks — on every one of ~15,000+ time points made
-    compute_experiment_metrics' replay loop O(time points x Pods), too slow
-    to finish; the same loop also rescanned every node's resources from
-    scratch each time point.
+    instance ever created each time a caller asks. At the scale of a trace of
+    thousands of Pods a full scan of `instance_status` (which only ever grows,
+    to the trace's total Pod count, and never shrinks) on every one of
+    ~15,000+ time points made compute_experiment_metrics' replay loop
+    O(time points x Pods), too slow to finish; the same loop also rescanned
+    every node's resources from scratch each time point.
     """
 
     def __init__(self) -> None:
@@ -129,12 +130,13 @@ class _World:
         self.pending_instances: set[str] = set()
         self._gpu_capacity_total = 0.0
         self._gpu_allocated_total = 0.0
-        # _node_instance_count is exact integer bookkeeping: _used_node_count used to sum node_allocated's
-        # float amounts and test for > 0, but release's float subtraction
-        # (aggregate.py's own add/subtract of parsed quantities) leaves a
-        # nonzero residue for Pods whose cpu is not a multiple of a power of two
-        # (milli-CPU amounts are not exact in binary floating point), which this
-        # bookkeeping is immune to because it counts *instances*, not resource amounts.
+        # _node_instance_count is exact integer bookkeeping: _used_node_count
+        # used to sum node_allocated's float amounts and test for > 0, but
+        # release's float subtraction (this module's own add/subtract of parsed
+        # quantities) leaves a nonzero residue for Pods whose cpu is not a
+        # multiple of a power of two (milli-CPU amounts are not exact in binary
+        # floating point). This bookkeeping is immune to that because it counts
+        # *instances*, not resource amounts.
         self._node_instance_count: dict[str, int] = {}
         self._used_node_count = 0
 
@@ -244,8 +246,8 @@ class _World:
         return self._gpu_capacity_total, self._gpu_allocated_total
 
     def used_node_count(self) -> int:
-        """使われたノードの数: ノードのうち、割り当てのあるPodが1つ以上あるもの
-        , maintained incrementally (O(1))."""
+        """使われたノードの数: ノードのうち、割り当てのあるPodが1つ以上あるもの。
+        O(1) で増減して持つ。"""
         return self._used_node_count
 
     def resource_names(self) -> set[str]:
@@ -295,21 +297,22 @@ def _resource_free_aggregates(world: _World, resources: set[str]) -> tuple[dict[
 
 def _is_fragmentation_blocked(pending_requests: Sequence[dict[str, float]], free_sum: dict[str, float], free_max: dict[str, float]) -> bool:
     """True if some pending task's request fits the cluster's aggregate free
-        resources but fits no single node (experiment.md 3.4's 置けない空き資源の量).
+    resources but fits no single node (the 置けない空き資源の量 of the glossary).
 
-        Takes the caller's own pending_requests (world.pending_task_requests())
-        rather than world itself, so a caller that already computed it once this
-        time point (e.g. to derive which resources even need checking) does not
-        pay for a second pass over the live pending set.
+    Takes the caller's own pending_requests (world.pending_task_requests())
+    rather than world itself, so a caller that already computed it once this
+    time point (e.g. to derive which resources even need checking) does not
+    pay for a second pass over the live pending set.
 
-        Checks each required resource's own max independently rather than scanning
-        every node to find one that satisfies all of a task's resources at once
-    . This can miss a
-        real fragmentation case where every resource individually has *some* node
-        with enough of it, but no *single* node has enough of all of them
-        together; it never reports fragmentation that is not real, because a
-        resource whose own max is too small rules out every node on that resource
-        alone.
+    Checks each required resource's own max independently rather than scanning
+    every node to find one that satisfies all of a task's resources at once:
+    that scan made this O(pending tasks x nodes x resources) per interval,
+    which does not finish at the scale of a trace of thousands of Pods. This
+    can miss a real fragmentation case where every resource individually has
+    *some* node with enough of it, but no *single* node has enough of all of
+    them together; it never reports fragmentation that is not real, because a
+    resource whose own max is too small rules out every node on that resource
+    alone.
     """
     for request in pending_requests:
         if not any(amount > 0 for amount in request.values()):
@@ -325,9 +328,9 @@ def _is_fragmentation_blocked(pending_requests: Sequence[dict[str, float]], free
 
 @dataclass(frozen=True)
 class DiffResult:
-    """A - B for one metric, across input versions.
+    """A - B for one metric, over the iterations two schedulers share.
 
-    raw holds the single value when there is exactly one version; ci holds the
+    raw holds the single value when there is exactly one iteration; ci holds the
     bootstrap 95% confidence interval when there are more than one. Exactly one
     of the two is set — enforced below,
     so a DiffResult that violates it fails at construction instead of later,
@@ -342,23 +345,23 @@ class DiffResult:
             raise ValueError("DiffResult requires exactly one of raw or ci to be set")
 
 
-def bootstrap_diff(per_version_diffs: Sequence[float], *, seed: int, iterations: int = 10000) -> DiffResult:
-    """Combines per-version diffs (scheduler A's metric minus scheduler B's, one
-    value per input version) into the value to report: the diff itself when there
-    is one version, otherwise a bootstrap 95% CI.
+def bootstrap_diff(per_iteration_diffs: Sequence[float], *, seed: int, iterations: int = 10000) -> DiffResult:
+    """Combines per-iteration diffs (scheduler A's metric minus scheduler B's, one
+    value per iteration both ran) into the value to report: the diff itself when
+    there is one iteration, otherwise a bootstrap 95% CI.
 
     Takes a plain seed rather than an injected random number generator: a fresh
     generator is built from it on every call, so this metric's CI depends only
-    on (per_version_diffs, seed) and not on how many other metrics were
+    on (per_iteration_diffs, seed) and not on how many other metrics were
     bootstrapped first against a shared generator. That keeps this seam stable
-    when the number of versions or iterations grows: adding one only changes the
-    length of per_version_diffs, not this function's inputs' shape, and no other
+    when the number of iterations grows: adding one only changes the
+    length of per_iteration_diffs, not this function's inputs' shape, and no other
     metric's result shifts because of it.
     """
-    if len(per_version_diffs) == 1:
-        return DiffResult(raw=per_version_diffs[0], ci=None)
+    if len(per_iteration_diffs) == 1:
+        return DiffResult(raw=per_iteration_diffs[0], ci=None)
     rng = np.random.default_rng(seed)
-    diffs_arr = np.asarray(per_version_diffs, dtype=float)
+    diffs_arr = np.asarray(per_iteration_diffs, dtype=float)
     resampled_means = rng.choice(diffs_arr, size=(iterations, len(diffs_arr)), replace=True).mean(axis=1)
     low, high = np.percentile(resampled_means, [2.5, 97.5])
     return DiffResult(raw=None, ci=(float(low), float(high)))
@@ -455,7 +458,7 @@ def _complete_records(parsed: list[tuple[Path, RunRecord]], records_dir: str) ->
     if truncated_count:
         print(f"warning: skipped {truncated_count} truncated record(s) under {records_dir}", file=sys.stderr)
     if transitionless_count:
-        print(f"warning: skipped {transitionless_count} record(s) with no transitions (遷移が無い) under {records_dir}", file=sys.stderr)
+        print(f"warning: skipped {transitionless_count} record(s) with no transitions under {records_dir}", file=sys.stderr)
     return complete
 
 
@@ -491,6 +494,20 @@ def _read_report_text(path: str | None) -> ReportText | None:
     except (OSError, ValueError) as e:
         print(f"error: failed to read the report text from {path}: {e}", file=sys.stderr)
         return None
+
+
+def _run_metrics(records: list[tuple[Path, RunRecord]], fragmentation_dir: str | None) -> list[RunMetrics] | None:
+    """The metrics of every record, each with the series named after its file; None if a series cannot be read."""
+    runs = []
+    for path, r in records:
+        rows: list[FragmentationRow] = []
+        if fragmentation_dir:
+            read = _read_fragmentation_rows(Path(fragmentation_dir) / f"{path.stem}.csv")
+            if read is None:
+                return None
+            rows = read
+        runs.append(RunMetrics(r.header.scheduler_profile, r.header.iteration, compute_experiment_metrics(r.transitions, rows)))
+    return runs
 
 
 def run(
@@ -539,15 +556,9 @@ def run(
         # not look like a clean run.
         print("warning: --fragmentation-dir not given; fragmentation_rate and pending_gpu_request_milli will be n/a", file=sys.stderr)
 
-    runs = []
-    for path, r in records:
-        rows: list[FragmentationRow] = []
-        if args.fragmentation_dir:
-            read = _read_fragmentation_rows(Path(args.fragmentation_dir) / f"{path.stem}.csv")
-            if read is None:
-                return 1
-            rows = read
-        runs.append(RunMetrics(r.header.scheduler_profile, r.header.iteration, compute_experiment_metrics(r.transitions, rows)))
+    runs = _run_metrics(records, args.fragmentation_dir)
+    if runs is None:
+        return 1
 
     writer = writer_factory(Path(args.output_dir))
     try:

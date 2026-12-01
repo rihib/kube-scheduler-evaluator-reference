@@ -39,6 +39,7 @@ type ClassWeight struct {
 	Weight  float64
 }
 
-// Distribution is FGD's arrival task distribution: the classes of Pod request that together cover at least 95% of the
-// Pods a run submits, built once per run by BuildDistribution.
+// Distribution is FGD's arrival task distribution: the classes of Pod request that
+// together cover at least 95% of the Pods a run submits, built once per run by
+// BuildDistribution.
 type Distribution []ClassWeight

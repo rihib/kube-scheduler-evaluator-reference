@@ -560,7 +560,7 @@ def test_run_reports_on_the_records_that_remain_and_says_a_record_without_transi
 
     assert code == 0
     assert "Tetris" not in writer.texts["report.md"]
-    assert "遷移" in capsys.readouterr().err
+    assert "no transitions" in capsys.readouterr().err
 
 
 def test_run_fails_when_every_record_has_no_transitions() -> None:

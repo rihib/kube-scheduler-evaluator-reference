@@ -41,9 +41,9 @@ func RequestFromAnnotations(containers []v1.Container, annotations map[string]st
 	return fragmentation.Request{MilliCPU: milliCPU, MilliGPU: milli, GPUCount: count, GPUType: gpuType}, nil
 }
 
-// RequestsFromEvents reads every Pod an input version submits as an fgd.Request, in
+// RequestsFromEvents reads every Pod an input version submits as a fragmentation.Request, in
 // submission order, out of the Create events whose Object is a ReplicaSet of one Pod.
-// Events of other objects (nodes, say) carry no such Request and are skipped.
+// Events of other objects (nodes, say) carry no such request and are skipped.
 //
 // It is exported so that the scheduler's registration and a replay of a recorded run
 // (the fragmentation measurement) build the same distribution from the same input the
