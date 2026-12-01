@@ -107,5 +107,22 @@ func replicaSet(rsName string) *appsv1.ReplicaSet {
 	return rs
 }
 
+// constraintTaskDuration is how long the Pod of the constraint scenario runs.
+const constraintTaskDuration = time.Minute
+
 // constraintEvents is a node in zone a and a node in zone b, then a Pod whose nodeSelector asks for zone a.
-func constraintEvents() []definition.Event { return nil }
+func constraintEvents() []definition.Event {
+	events := make([]definition.Event, 0, 3)
+	for _, zone := range []string{"a", "b"} {
+		n := node()
+		n.Name = name + "-node-" + zone
+		n.Labels = map[string]string{"zone": zone}
+		events = append(events, definition.NewEvent(definition.EventTypeCreate, n, 0))
+	}
+	pinned := replicaSet("pinned")
+	pinned.Spec.Template.Annotations = map[string]string{
+		definition.ExecutionDurationAnnotationKey(consts.UserID): constraintTaskDuration.String(),
+	}
+	pinned.Spec.Template.Spec.NodeSelector = map[string]string{"zone": "a"}
+	return append(events, definition.NewEvent(definition.EventTypeCreate, pinned, 0))
+}
