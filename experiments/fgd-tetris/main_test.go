@@ -156,9 +156,8 @@ func runsByProfile(t *testing.T, runs []*fakeRun) map[string][]*fakeRun {
 // run(--iterations=3) は、スケジューラ（FGD と Tetris の2本）ごとに反復の回数だけ
 // 記録の実行ができ、どの実行の1行目にも、動かしたスケジューラを指す
 // scheduler.profile が正しく入り、どの実行も遷移を1件以上記録する。
-// scheduler.profile は、集計（aggregate/aggregate.py の _diffs_for_group と
-// build_rho_sections）がスケジューラを区別する鍵なので、書き違えると落ちずに誤った集
-// 計になる。
+// scheduler.profile と iteration は、集計（aggregate/aggregate.py）が記録をスケジューラ
+// ごと・反復ごとに区別する鍵なので、書き違えると落ちずに誤った集計になる。
 func TestRun_WritesOneRunPerIterationPerScheduler(t *testing.T) {
 	nodesPath := writeTempCSV(t, "nodes.csv", runTestNodesCSV)
 	podsPath := writeTempCSV(t, runTestPodsFile, runTestPodsCSV)
