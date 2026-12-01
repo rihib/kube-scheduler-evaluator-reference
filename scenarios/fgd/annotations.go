@@ -26,8 +26,9 @@ const (
 	MilliAnnotationKey = "alibabacloud.com/gpu-milli"
 	CountAnnotationKey = "alibabacloud.com/gpu-count"
 	IndexAnnotationKey = "alibabacloud.com/gpu-index"
-	// ModelAnnotationKey names the GPU model a Pod is constrained to, the key FGD's
-	// public implementation reads for Request.GPUType.
+	// ModelAnnotationKey names the GPU model a Pod is constrained to (a Pod
+	// annotation) and the GPU model a Node has (a Node label), the key FGD's
+	// public implementation reads for Request.GPUType and NodeState.GPUType.
 	ModelAnnotationKey = "alibabacloud.com/gpu-card-model"
 )
 
@@ -171,9 +172,10 @@ func (p *pendingGPUAllocations) nodeStateAndStillPending(nodeInfo *framework.Nod
 	node := nodeInfo.Node()
 	cpuFree := nodeInfo.Allocatable.MilliCPU - nodeInfo.Requested.MilliCPU
 
+	gpuType := node.Labels[ModelAnnotationKey]
 	count, ok := nodeInfo.Allocatable.ScalarResources[v1.ResourceName(CountAnnotationKey)]
 	if !ok {
-		return NodeState{MilliCPUFree: cpuFree}, nil, nil
+		return NodeState{MilliCPUFree: cpuFree, GPUType: gpuType}, nil, nil
 	}
 	free := make([]int64, count)
 	for i := range free {
@@ -198,7 +200,7 @@ func (p *pendingGPUAllocations) nodeStateAndStillPending(nodeInfo *framework.Nod
 			free[idx] -= milli
 		}
 	}
-	return NodeState{MilliCPUFree: cpuFree, GPUFreeMilli: free}, stillPending, nil
+	return NodeState{MilliCPUFree: cpuFree, GPUType: gpuType, GPUFreeMilli: free}, stillPending, nil
 }
 
 // gpuAllocationOf reads a bound Pod's own placement back from its annotations
