@@ -54,6 +54,20 @@ func FinalizeNodeCapacity(node *corev1.Node) {
 	node.Status.Allocatable = allocatable
 }
 
+// NodeDeleteEvents deletes all nodes after all pods have finished: only the
+// first deletion waits (NodeDeletionDelay), so they all fire together at the end.
+func NodeDeleteEvents(nodes []*corev1.Node) []definition.Event {
+	events := make([]definition.Event, 0, len(nodes))
+	for i, node := range nodes {
+		interval := time.Duration(0)
+		if i == 0 {
+			interval = NodeDeletionDelay
+		}
+		events = append(events, definition.NewEvent(definition.EventTypeDelete, node, interval))
+	}
+	return events
+}
+
 // JobBase builds the ReplicaSet parts common to every GPU representation:
 // ObjectMeta, Selector/Replicas, the deadline/execution-duration/qos/gpu-spec
 // annotations, the scheduler name, and the container's cpu/memory

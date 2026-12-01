@@ -1,11 +1,8 @@
 package main
 
 import (
-	"encoding/csv"
-	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
@@ -35,20 +32,7 @@ func gpu2023Events(nodeList, podList io.Reader) ([]definition.Event, error) {
 		return nil, err
 	}
 	events = append(events, podEvents...)
-	return append(events, nodeDeletions(nodes)...), nil
-}
-
-// nodeDeletions deletes all nodes after all pods have finished.
-func nodeDeletions(nodes []*corev1.Node) []definition.Event {
-	events := make([]definition.Event, 0, len(nodes))
-	for i, node := range nodes {
-		interval := time.Duration(0)
-		if i == 0 {
-			interval = clusterdata.NodeDeletionDelay
-		}
-		events = append(events, definition.NewEvent(definition.EventTypeDelete, node, interval))
-	}
-	return events
+	return append(events, clusterdata.NodeDeleteEvents(nodes)...), nil
 }
 
 // buildNode builds a Node whose GPUs (if any) are the nvidia.com/gpu
@@ -62,125 +46,38 @@ func buildNode(name string, cpuMilli, memoryMiB, gpuCount int64, model string) *
 	return node
 }
 
-// name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu_spec,qos,pod_phase,creation_time,deletion_time,scheduled_time
-// openb-pod-0035,16000,32768,1,1000,V100M16|V100M32,LS,Running,9967058,9968575,9967063
+// podEvents reads the openb pod CSV and builds a Create event for every row. Each
+// event's interval is the gap between its pod's creation time and the next pod's, so
+// the pods arrive in the order and at the pace the trace recorded them.
 func podEvents(podList io.Reader, schedulerName string) ([]definition.Event, error) {
-	var events []definition.Event
-	reader := csv.NewReader(podList)
-	reader.FieldsPerRecord = -1
-	reader.TrimLeadingSpace = true
+	pods, err := clusterdata.ReadPods(podList)
+	if err != nil {
+		return nil, err
+	}
 
-	var (
-		previousJob       *appsv1.ReplicaSet
-		previousCreation  int64
-		havePreviousEvent bool
-	)
-
-	for {
-		record, err := reader.Read()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("csv read error: %w", err)
-		}
-		if len(record) < 11 {
-			return nil, fmt.Errorf("clusterdata: malformed record (len=%d)", len(record))
-		}
-
-		podName := strings.TrimSpace(record[0])
-		if strings.EqualFold(podName, "name") {
-			continue
-		}
-		if podName == "" {
-			return nil, fmt.Errorf("clusterdata: record with empty pod name")
-		}
-		cpuMilli, err := clusterdata.ParseIntField(record[1], "cpu_milli")
-		if err != nil {
-			return nil, err
-		}
-		memoryMiB, err := clusterdata.ParseIntField(record[2], "memory_mib")
-		if err != nil {
-			return nil, err
-		}
-		gpuCount, err := clusterdata.ParseIntField(record[3], "num_gpu")
-		if err != nil {
-			return nil, err
-		}
-		gpuMilli, err := clusterdata.ParseIntField(record[4], "gpu_milli")
-		if err != nil {
-			return nil, err
-		}
-		gpuSpec := strings.TrimSpace(record[5])
-		qos := strings.TrimSpace(record[6])
-		creationTime, err := clusterdata.ParseIntField(record[8], "creation_time")
-		if err != nil {
-			return nil, err
-		}
-		deletionTime, err := clusterdata.ParseIntField(record[9], "deletion_time")
-		if err != nil {
-			return nil, err
-		}
-		durationSeconds := deletionTime - creationTime
+	events := make([]definition.Event, 0, len(pods))
+	for i, p := range pods {
+		durationSeconds := p.DeletionTime - p.CreationTime
 		if durationSeconds < 0 {
-			return nil, fmt.Errorf("clusterdata: negative execution duration for %s", podName)
+			return nil, fmt.Errorf("clusterdata: negative execution duration for %s", p.Name)
 		}
-		executionDuration := time.Duration(durationSeconds) * time.Second
-
-		if !havePreviousEvent {
-			previousJob = buildJob(
-				schedulerName,
-				podName,
-				cpuMilli,
-				memoryMiB,
-				gpuCount,
-				gpuMilli,
-				gpuSpec,
-				qos,
-				executionDuration,
-			)
-			previousCreation = creationTime
-			havePreviousEvent = true
-			continue
-		}
-
-		intervalSeconds := creationTime - previousCreation
-		if intervalSeconds < 0 {
-			return nil, fmt.Errorf("clusterdata: negative interval between pod creations: %d - %d", creationTime, previousCreation)
-		}
-		interval := time.Duration(intervalSeconds) * time.Second
-		if interval <= 0 {
-			interval = clusterdata.DefaultInterval
-		}
-
-		events = append(events, definition.NewEvent(
-			definition.EventTypeCreate,
-			previousJob,
-			interval,
-		))
-
-		previousJob = buildJob(
-			schedulerName,
-			podName,
-			cpuMilli,
-			memoryMiB,
-			gpuCount,
-			gpuMilli,
-			gpuSpec,
-			qos,
-			executionDuration,
+		job := buildJob(
+			schedulerName, p.Name, p.CPUMilli, p.MemoryMiB, p.GPUCount, p.GPUMilli, p.GPUSpec, p.QoS,
+			time.Duration(durationSeconds)*time.Second,
 		)
-		previousCreation = creationTime
-	}
 
-	if havePreviousEvent {
-		events = append(events, definition.NewEvent(
-			definition.EventTypeCreate,
-			previousJob,
-			clusterdata.DefaultInterval,
-		))
+		interval := clusterdata.DefaultInterval
+		if i+1 < len(pods) {
+			intervalSeconds := pods[i+1].CreationTime - p.CreationTime
+			if intervalSeconds < 0 {
+				return nil, fmt.Errorf("clusterdata: negative interval between pod creations: %d - %d", pods[i+1].CreationTime, p.CreationTime)
+			}
+			if gap := time.Duration(intervalSeconds) * time.Second; gap > 0 {
+				interval = gap
+			}
+		}
+		events = append(events, definition.NewEvent(definition.EventTypeCreate, job, interval))
 	}
-
 	return events, nil
 }
 

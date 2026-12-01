@@ -197,7 +197,7 @@ func compose(
 	events := make([]definition.Event, 0, len(selectedCoreNodes)*2+len(used))
 	events = append(events, nodeCreateEvents(selectedCoreNodes)...)
 	events = append(events, podEvents(used, multiplier)...)
-	events = append(events, nodeDeleteEvents(selectedCoreNodes)...)
+	events = append(events, clusterdata.NodeDeleteEvents(selectedCoreNodes)...)
 
 	summary := Summary{
 		SelectedNodeCount:       len(selectedNodes),
@@ -478,19 +478,6 @@ func nodeCreateEvents(nodes []*corev1.Node) []definition.Event {
 	events := make([]definition.Event, 0, len(nodes))
 	for _, node := range nodes {
 		events = append(events, definition.NewEvent(definition.EventTypeCreate, node, clusterdata.DefaultInterval))
-	}
-	return events
-}
-
-// nodeDeleteEvents deletes all nodes after all pods have finished.
-func nodeDeleteEvents(nodes []*corev1.Node) []definition.Event {
-	events := make([]definition.Event, 0, len(nodes))
-	for i, node := range nodes {
-		interval := time.Duration(0)
-		if i == 0 {
-			interval = clusterdata.NodeDeletionDelay
-		}
-		events = append(events, definition.NewEvent(definition.EventTypeDelete, node, interval))
 	}
 	return events
 }
