@@ -69,7 +69,7 @@ func NodeDeleteEvents(nodes []*corev1.Node) []definition.Event {
 }
 
 // JobBase builds the ReplicaSet parts common to every GPU representation:
-// ObjectMeta, Selector/Replicas, the deadline/execution-duration/qos/gpu-spec
+// ObjectMeta, Selector/Replicas, the execution-duration/qos/gpu-spec
 // annotations, the scheduler name, and the container's cpu/memory
 // Requests/Limits. Callers add their own GPU representation and any
 // nodeAffinity.
@@ -80,7 +80,6 @@ func JobBase(
 	executionDuration time.Duration,
 ) *appsv1.ReplicaSet {
 	podLabels := map[string]string{"app": "example-app"}
-	deadline := executionDuration * 2
 	gpuSpecAnnotationKey := fmt.Sprintf("%s/gpu-spec", consts.UserID)
 	qosAnnotationKey := fmt.Sprintf("%s/qos", consts.UserID)
 
@@ -88,9 +87,6 @@ func JobBase(
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      podName,
 			Namespace: "default",
-			Annotations: map[string]string{
-				definition.DeadlineDurationAnnotationKey(consts.UserID): deadline.String(),
-			},
 		},
 		Spec: appsv1.ReplicaSetSpec{
 			Replicas: ptr.To[int32](1),
