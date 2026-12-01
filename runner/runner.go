@@ -47,10 +47,6 @@ type Params struct {
 	// how the reference repository's commit is found; nil selects the real ones.
 	RecordWriterFactory evaluator.RecordWriterFactory
 	ReferenceCommit     func() (string, error)
-	// EvaluatorCommit replaces how the evaluator finds its own commit; nil selects the
-	// real one. A test binary of this package carries no module information to find
-	// it from.
-	EvaluatorCommit func() (string, error)
 	// EvaluatorVersion replaces how the evaluator finds its own version (a commit or a
 	// tag's name); nil selects the real one. A test binary of this package carries no
 	// module information to find it from.
@@ -114,13 +110,13 @@ func Run(ctx context.Context, p Params) int {
 	if p.RecordWriterFactory != nil {
 		cfgOpts = append(cfgOpts, evaluator.WithRecordWriterFactory(p.RecordWriterFactory))
 	}
-	if p.EvaluatorCommit != nil {
-		cfgOpts = append(cfgOpts, evaluator.WithVersionProvider(p.EvaluatorCommit))
+	if p.EvaluatorVersion != nil {
+		cfgOpts = append(cfgOpts, evaluator.WithVersionProvider(p.EvaluatorVersion))
 	}
 
 	for _, sel := range selected {
 		identity := p.Identity
-		_ = commit
+		identity.CallerCommit = commit
 		identity.SchedulerProfile = sel.assembly.Description
 		events := withSchedulerName(p.Scenario.Events, sel.assembly.SchedulerName)
 		scenario := sel.assembly.newScenario(p.Scenario.Name+"-"+sel.name, p.Iterations, generatorOf(events), identity)
