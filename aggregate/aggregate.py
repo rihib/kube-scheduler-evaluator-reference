@@ -1024,6 +1024,13 @@ class ReportText:
         return cls("記録の集計", {}, "", (), "", ())
 
 
+def _is_metric_key(key: str) -> bool:
+    """Whether key names a metric of the report: a scalar one, or one resource of
+    unplaceable_free ("unplaceable_free:<resource>"; "unplaceable_free" alone names the
+    origin of all of them)."""
+    return key == _UNPLACEABLE_FREE or key.startswith(f"{_UNPLACEABLE_FREE}:") or any(key == k for k, _, _ in _SCALAR_METRICS)
+
+
 def _text_field(obj: dict, name: str, where: str) -> str:
     value = obj.get(name)
     if not isinstance(value, str):
@@ -1051,6 +1058,12 @@ def parse_report_text(text: str) -> ReportText:
     predictions = tuple(
         Prediction(*(_text_field(item, name, "a prediction") for name in ("id", "metric", "left", "right", "claim"))) for item in items
     )
+    for name in ("intro", "note"):
+        if not isinstance(predictions_doc.get(name, ""), str):
+            raise ValueError(f"'predictions.{name}' is not a string")  # noqa: TRY004
+    unknown = [m for m in (*origins, *(p.metric for p in predictions)) if not _is_metric_key(m)]
+    if unknown:
+        raise ValueError(f"not a metric of the report: {', '.join(sorted(set(unknown)))}")
     limitations = doc.get("limitations", [])
     if not isinstance(limitations, list) or not all(isinstance(item, str) for item in limitations):
         raise ValueError("'limitations' is not a list of strings")
@@ -1145,9 +1158,11 @@ def _render_predictions(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], t
         lines += [text.predictions_intro, ""]
     for prediction in text.predictions:
         row = row_by_key.get(prediction.metric)
-        diff = None
-        if row is not None and prediction.left in by_scheduler and prediction.right in by_scheduler:
-            diff = _difference(row, by_scheduler[prediction.left], by_scheduler[prediction.right], seed=seed)
+        missing = [name for name in (prediction.left, prediction.right) if name not in by_scheduler]
+        if missing:
+            lines.append(f"- {prediction.id}: {prediction.claim} — n/a（{', '.join(missing)} の記録が無い）")
+            continue
+        diff = _difference(row, by_scheduler[prediction.left], by_scheduler[prediction.right], seed=seed) if row is not None else None
         if diff is None:
             lines.append(f"- {prediction.id}: {prediction.claim} — n/a（この指標が、どちらかのスケジューラの反復で求まらなかった）")
         else:
