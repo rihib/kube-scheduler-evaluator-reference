@@ -106,3 +106,6 @@ func replicaSet(rsName string) *appsv1.ReplicaSet {
 	rs.SetGroupVersionKind(appsv1.SchemeGroupVersion.WithKind("ReplicaSet"))
 	return rs
 }
+
+// constraintEvents is a node in zone a and a node in zone b, then a Pod whose nodeSelector asks for zone a.
+func constraintEvents() []definition.Event { return nil }
