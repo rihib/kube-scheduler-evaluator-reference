@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import csv
 import io
+import itertools
 import json
 import re
 import statistics
@@ -413,10 +414,91 @@ def _parse_args(argv: list[str]):
     parser.add_argument(
         "--fragmentation-dir",
         default=None,
-        help="Folder with cmd/fragrate's <FGD|Tetris>.csv fragmentation time series. "
-        "Without it, fragmentation_rate and pending_gpu_request_milli are n/a.",
+        help="Folder with the fragmentation time series of each record, as cmd/fragrate writes them: "
+        "<record file name without .jsonl>.csv. Without it, fragmentation_rate and pending_gpu_request_milli are n/a.",
+    )
+    parser.add_argument(
+        "--report-text",
+        default=None,
+        help="JSON file with the text of the report that belongs to the experiment: its title, "
+        "where each metric comes from, the predictions and the limitations. Without it, the report has "
+        "a neutral title and neither predictions nor limitations.",
     )
     return parser.parse_args(argv)
+
+
+def _read_record_texts_or_none(read_record_texts, records_dir: str) -> Sequence[tuple[Path, str]] | None:
+    try:
+        return read_record_texts(Path(records_dir))
+    except (OSError, UnicodeDecodeError) as e:
+        # Only a real I/O failure or a record file that is not valid UTF-8 is a failure
+        # of reading: a bug inside the adapter itself propagates and crashes instead of
+        # being relabeled as "failed to read records" with no traceback.
+        print(f"error: failed to read records from {records_dir}: {e}", file=sys.stderr)
+        return None
+
+
+def _parse_records(texts: Sequence[tuple[Path, str]]) -> list[tuple[Path, RunRecord]] | None:
+    parsed = []
+    for path, text in texts:
+        try:
+            parsed.append((path, parse_record(text)))
+        except (json.JSONDecodeError, KeyError, ValueError) as e:
+            # Only parse_record's own documented failure modes (a malformed line, a
+            # missing field, a cut-off record it cannot recover from): a bug inside
+            # parse_record itself propagates and crashes instead of being relabeled.
+            print(f"error: failed to parse {path}: {e}", file=sys.stderr)
+            return None
+    return parsed
+
+
+def _complete_records(parsed: list[tuple[Path, RunRecord]], records_dir: str) -> list[tuple[Path, RunRecord]]:
+    """The records to report on: those whose write was not cut off and that observed
+    something. A record interrupted right after its header parses as complete but
+    observed nothing; its metrics are no measurement, and nothing in them would tell the
+    difference against another scheduler that it is missing."""
+    complete = [(path, r) for path, r in parsed if not r.truncated and r.transitions]
+    truncated_count = sum(1 for _, r in parsed if r.truncated)
+    transitionless_count = sum(1 for _, r in parsed if not r.truncated and not r.transitions)
+    if truncated_count:
+        print(f"warning: skipped {truncated_count} truncated record(s) under {records_dir}", file=sys.stderr)
+    if transitionless_count:
+        print(f"warning: skipped {transitionless_count} record(s) with no transitions (遷移が無い) under {records_dir}", file=sys.stderr)
+    return complete
+
+
+def _find_duplicate_run(records: list[tuple[Path, RunRecord]]) -> str | None:
+    """A description of two records of the same scheduler and iteration, or None."""
+    seen: dict[tuple[str, int], Path] = {}
+    for path, r in records:
+        key = (r.header.scheduler_profile, r.header.iteration)
+        if key in seen:
+            return f"{seen[key]} and {path} are both iteration {key[1]} of scheduler {key[0]}"
+        seen[key] = path
+    return None
+
+
+def _read_fragmentation_rows(path: Path) -> list[FragmentationRow] | None:
+    try:
+        return parse_fragmentation_csv(path.read_text(encoding="utf-8"))
+    except OSError as e:
+        print(f"error: failed to read the fragmentation series from {path}: {e}", file=sys.stderr)
+    except (KeyError, TypeError, ValueError) as e:
+        # A malformed series: a missing column, a row with fewer columns than the header
+        # (csv.DictReader fills those in as None, so float() raises TypeError), or a value
+        # that is not a number. The error names the file instead of leaving a traceback.
+        print(f"error: failed to parse the fragmentation series from {path}: {e}", file=sys.stderr)
+    return None
+
+
+def _read_report_text(path: str | None) -> ReportText | None:
+    if path is None:
+        return ReportText.neutral()
+    try:
+        return parse_report_text(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        print(f"error: failed to read the report text from {path}: {e}", file=sys.stderr)
+        return None
 
 
 def run(
@@ -425,117 +507,63 @@ def run(
     read_record_texts: Callable[[Path], Sequence[tuple[Path, str]]] | None = None,
     writer_factory: Callable[[Path], object] = FileReportWriter,
 ) -> int:
-    """The report command (units/U04.md): reads every record under --records-dir
-    and writes the report under --output-dir.
+    """The report command: reads every record under --records-dir and writes the report
+    under --output-dir, for any number of schedulers and iterations.
 
-    read_record_texts and writer_factory are injected (decisions.md) so tests
-    can pass Fakes; the defaults are the real file-based adapters.
-    read_record_texts is deliberately thin — it only returns each file's path
-    and raw text — because parsing (parse_record) is this module's own logic
-    and always runs for real, never behind a Fake (rihib:interface-judge
-    round 1, Must 2). Returning the path alongside the text (not just the
-    text) lets a parse failure name which file it came from (round1 review,
-    IMO).
+    read_record_texts and writer_factory are injected so tests can pass Fakes; the
+    defaults are the real file-based adapters. read_record_texts is deliberately thin (it
+    only returns each file's path and raw text) because parsing (parse_record) is this
+    module's own logic and always runs for real, never behind a Fake. The path travels
+    with the text so a parse failure can say which file it came from.
     """
     if read_record_texts is None:
         read_record_texts = read_record_texts_from_folder
     args = _parse_args(argv)
 
-    try:
-        texts = read_record_texts(Path(args.records_dir))
-    except (OSError, UnicodeDecodeError) as e:
-        # Only a real I/O failure or a record file that is not valid UTF-8
-        # (round2 review, correctness IMO; round3 review added the decode
-        # failure, which is a ValueError rather than an OSError): a bug inside
-        # the adapter itself (TypeError, ...) propagates and crashes instead
-        # of being relabeled as "failed to read records" with no traceback.
-        print(f"error: failed to read records from {args.records_dir}: {e}", file=sys.stderr)
+    texts = _read_record_texts_or_none(read_record_texts, args.records_dir)
+    if texts is None:
         return 1
     if not texts:
         print(f"error: no records found in {args.records_dir}", file=sys.stderr)
         return 1
-
-    parsed = []
-    for path, text in texts:
-        try:
-            parsed.append(parse_record(text))
-        except (json.JSONDecodeError, KeyError, ValueError) as e:
-            # Only parse_record's own documented failure modes — a malformed
-            # line, a missing field, a cut-off record it can't recover from
-            # (round2 review, correctness IMO). A bug inside parse_record
-            # itself propagates and crashes instead of being relabeled as
-            # "failed to parse <file>" with no traceback.
-            print(f"error: failed to parse {path}: {e}", file=sys.stderr)
-            return 1
-
-    records = [r for r in parsed if not r.truncated and r.transitions]
-    truncated_count = sum(1 for r in parsed if r.truncated)
-    # A record whose write was interrupted right after the header parses as
-    # complete (units/U04.md "着手時に決めること" — the cut landed on a line
-    # boundary, so truncated stays False) but observed nothing at all. Its
-    # pending_count_at_end of 0 is not a measurement, and unlike the
-    # per-resource metrics there is no missing key to tell the diff so: left
-    # in, it reported a difference between the two schedulers that no run ever
-    # observed (round3 review, correctness Must 2).
-    transitionless_count = sum(1 for r in parsed if not r.truncated and not r.transitions)
-    if truncated_count:
-        print(f"warning: skipped {truncated_count} truncated record(s) under {args.records_dir}", file=sys.stderr)
-    if transitionless_count:
-        print(
-            f"warning: skipped {transitionless_count} record(s) with no transitions (遷移が無い) under {args.records_dir}",
-            file=sys.stderr,
-        )
+    parsed = _parse_records(texts)
+    if parsed is None:
+        return 1
+    records = _complete_records(parsed, args.records_dir)
     if not records:
         print(f"error: no complete records with transitions to aggregate under {args.records_dir}", file=sys.stderr)
         return 1
-
-    fgd_records = [r for r in records if r.header.scheduler_profile == FGD_PROFILE]
-    tetris_records = [r for r in records if r.header.scheduler_profile == TETRIS_PROFILE]
-    if len(fgd_records) != 1 or len(tetris_records) != 1:
-        print(
-            f"error: expected exactly one {FGD_PROFILE} and one {TETRIS_PROFILE} record under "
-            f"{args.records_dir}, found {len(fgd_records)} {FGD_PROFILE} and {len(tetris_records)} {TETRIS_PROFILE}",
-            file=sys.stderr,
-        )
+    duplicate = _find_duplicate_run(records)
+    if duplicate is not None:
+        print(f"error: {duplicate}", file=sys.stderr)
+        return 1
+    report_text = _read_report_text(args.report_text)
+    if report_text is None:
         return 1
 
-    fragmentation_by_profile = {FGD_PROFILE: [], TETRIS_PROFILE: []}
-    if args.fragmentation_dir:
-        for profile in (FGD_PROFILE, TETRIS_PROFILE):
-            path = Path(args.fragmentation_dir) / f"{profile}.csv"
-            try:
-                fragmentation_by_profile[profile] = parse_fragmentation_csv(path.read_text(encoding="utf-8"))
-            except OSError as e:
-                print(f"error: failed to read fragmentation series for {profile} from {path}: {e}", file=sys.stderr)
-                return 1
-            except (KeyError, TypeError, ValueError) as e:
-                # A malformed CSV (a missing column, a row with fewer columns
-                # than the header — csv.DictReader fills those in as None, so
-                # float() raises TypeError, not ValueError (round2 review,
-                # nits) — or a value that is not a number): the same "name the
-                # file" treatment parse_record's own except gets above (round1
-                # review, nits), instead of a bare traceback that does not say
-                # which fragmentation file was bad.
-                print(f"error: failed to parse fragmentation series for {profile} from {path}: {e}", file=sys.stderr)
-                return 1
-    else:
-        # Without --fragmentation-dir, fragmentation_rate and
-        # pending_gpu_request_milli are silently n/a in the report (round1
-        # review, nits): warn the same way a skipped record does, so a
-        # forgotten flag does not look like a clean run.
+    if not args.fragmentation_dir:
+        # Without the series, fragmentation_rate and pending_gpu_request_milli are
+        # n/a in the report. Warn the way a skipped record does, so a forgotten flag does
+        # not look like a clean run.
         print("warning: --fragmentation-dir not given; fragmentation_rate and pending_gpu_request_milli will be n/a", file=sys.stderr)
 
-    fgd_metrics = compute_experiment_metrics(fgd_records[0].transitions, fragmentation_by_profile[FGD_PROFILE])
-    tetris_metrics = compute_experiment_metrics(tetris_records[0].transitions, fragmentation_by_profile[TETRIS_PROFILE])
+    runs = []
+    for path, r in records:
+        rows: list[FragmentationRow] = []
+        if args.fragmentation_dir:
+            read = _read_fragmentation_rows(Path(args.fragmentation_dir) / f"{path.stem}.csv")
+            if read is None:
+                return 1
+            rows = read
+        runs.append(RunMetrics(r.header.scheduler_profile, r.header.iteration, compute_experiment_metrics(r.transitions, rows)))
 
     writer = writer_factory(Path(args.output_dir))
     try:
-        write_experiment_report(fgd_metrics, tetris_metrics, writer, seed=args.seed)
+        writer.write_text("report.md", render_report(runs, report_text, seed=args.seed))
     except OSError as e:
-        # Only a failure to write the files themselves is reported as "the report
-        # command failed" (round1 review, Must): a bug inside metrics computation
-        # (TypeError, ZeroDivisionError, ...) propagates and crashes instead of
-        # being relabeled as an output-directory problem with no traceback.
+        # Only a failure to write the files themselves is reported as "the report command
+        # failed": a bug inside metrics computation propagates and crashes instead of being
+        # relabeled as an output-directory problem with no traceback.
         print(f"error: failed to write report to {args.output_dir}: {e}", file=sys.stderr)
         return 1
     return 0
@@ -935,58 +963,181 @@ def compute_experiment_metrics(
     )
 
 
-# FGD_PROFILE and TETRIS_PROFILE must match the Description of the "fgd" and "tetris"
-# schedulers in runner/registry.go: the record header's scheduler.profile string is
-# the only way this module tells which record is which, so the two runs have to be
-# identified, not just paired.
-FGD_PROFILE = "FGD"
-TETRIS_PROFILE = "Tetris"
+# --- the report ---
 
-# Each row: (label, which paper reports it, the getter off ExperimentMetrics).
-# spec.md decision 12's 並べる指標.
-_SCALAR_METRIC_ROWS: list[tuple[str, str, Callable[[ExperimentMetrics], float | None]]] = [
-    ("割り当てられないGPUの割合", "FGDの論文", lambda m: m.unallocatable_gpu_fraction),
-    ("使われたノードの数", "FGDの論文", lambda m: m.used_node_count),
-    ("待機しているPodのGPUの要求の合計(milli)", "FGDの論文", lambda m: m.pending_gpu_request_milli),
-    ("断片化率", "FGDの論文", lambda m: m.fragmentation_rate),
-    ("JCTの平均(秒)", "Tetrisの論文", lambda m: m.jct_mean),
-    ("JCTの中央値(秒)", "Tetrisの論文", lambda m: m.jct_median),
-    ("makespan(秒)", "Tetrisの論文", lambda m: m.makespan),
-    ("待機時間(秒)", "共通", lambda m: m.wait_time_mean),
+
+@dataclass(frozen=True)
+class RunMetrics:
+    """The metrics of the run of one scheduler in one iteration."""
+
+    scheduler: str
+    iteration: int
+    metrics: ExperimentMetrics
+
+
+# Each metric: (key, label, the getter off ExperimentMetrics). The key is what the report
+# text names a metric by. The resources of unplaceable_free are rows of their own, with the
+# key "unplaceable_free:<resource>".
+_SCALAR_METRICS: list[tuple[str, str, Callable[[ExperimentMetrics], float | None]]] = [
+    ("unallocatable_gpu_fraction", "割り当てられないGPUの割合", lambda m: m.unallocatable_gpu_fraction),
+    ("used_node_count", "使われたノードの数", lambda m: m.used_node_count),
+    ("pending_gpu_request_milli", "待機しているPodのGPUの要求の合計(milli)", lambda m: m.pending_gpu_request_milli),
+    ("fragmentation_rate", "断片化率", lambda m: m.fragmentation_rate),
+    ("jct_mean", "JCTの平均(秒)", lambda m: m.jct_mean),
+    ("jct_median", "JCTの中央値(秒)", lambda m: m.jct_median),
+    ("makespan", "makespan(秒)", lambda m: m.makespan),
+    ("wait_time_mean", "待機時間(秒)", lambda m: m.wait_time_mean),
 ]
 
-
-def _diff_or_none(a: float | None, b: float | None, *, seed: int) -> DiffResult | None:
-    if a is None or b is None:
-        return None
-    return bootstrap_diff([a - b], seed=seed)
+_UNPLACEABLE_FREE = "unplaceable_free"
 
 
-def _render_metrics_table(fgd: ExperimentMetrics, tetris: ExperimentMetrics, *, seed: int) -> list[str]:
-    lines = ["## 指標", "", "| 指標 | 出どころ | FGD | Tetris | 差(FGD − Tetris) |", "| --- | --- | --- | --- | --- |"]
-    for label, origin, getter in _SCALAR_METRIC_ROWS:
-        a, b = getter(fgd), getter(tetris)
-        diff = _diff_or_none(a, b, seed=seed)
-        lines.append(f"| {label} | {origin} | {_format_optional(a)} | {_format_optional(b)} | {_format_diff(diff) if diff else 'n/a'} |")
-    for r in sorted(set(fgd.unplaceable_free) | set(tetris.unplaceable_free)):
-        a, b = fgd.unplaceable_free.get(r), tetris.unplaceable_free.get(r)
-        diff = _diff_or_none(a, b, seed=seed)
-        lines.append(
-            f"| 置けない空き資源の量:{r}(資源の量×秒) | 共通 | {_format_optional(a)} | {_format_optional(b)} | {_format_diff(diff) if diff else 'n/a'} |"
-        )
+@dataclass(frozen=True)
+class MetricRow:
+    key: str
+    label: str
+    value_of: Callable[[ExperimentMetrics], float | None]
+
+    @property
+    def origin_key(self) -> str:
+        return self.key.split(":")[0]
+
+
+def _metric_rows(runs: Sequence[RunMetrics]) -> list[MetricRow]:
+    rows = [MetricRow(key, label, getter) for key, label, getter in _SCALAR_METRICS]
+    resources = sorted({r for run in runs for r in run.metrics.unplaceable_free})
+    rows += [
+        MetricRow(f"{_UNPLACEABLE_FREE}:{r}", f"置けない空き資源の量:{r}(資源の量×秒)", lambda m, r=r: m.unplaceable_free.get(r))
+        for r in resources
+    ]
+    return rows
+
+
+@dataclass(frozen=True)
+class Prediction:
+    """A claim written before the runs, about the difference of one metric between two
+    schedulers (left minus right)."""
+
+    id: str
+    metric: str
+    left: str
+    right: str
+    claim: str
+
+
+@dataclass(frozen=True)
+class ReportText:
+    """The text of a report that belongs to the experiment, not to the aggregation."""
+
+    title: str
+    metric_origins: dict[str, str]
+    predictions_intro: str
+    predictions: tuple[Prediction, ...]
+    predictions_note: str
+    limitations: tuple[str, ...]
+
+    @classmethod
+    def neutral(cls) -> ReportText:
+        return cls("記録の集計", {}, "", (), "", ())
+
+
+def _text_field(obj: dict, name: str, where: str) -> str:
+    value = obj.get(name)
+    if not isinstance(value, str):
+        raise ValueError(f"{where} needs {name!r} as a string")  # noqa: TRY004
+    return value
+
+
+def parse_report_text(text: str) -> ReportText:
+    """Parses the JSON text of a report: {"title", "metric_origins", "predictions":
+    {"intro", "items": [{"id", "metric", "left", "right", "claim"}], "note"}, "limitations"}.
+    Only the title is required. Raises ValueError for anything else the report cannot use."""
+    doc = json.loads(text)
+    if not isinstance(doc, dict):
+        raise ValueError("the report text is not a JSON object")  # noqa: TRY004
+    title = _text_field(doc, "title", "the report text")
+    origins = doc.get("metric_origins", {})
+    if not isinstance(origins, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in origins.items()):
+        raise ValueError("'metric_origins' is not an object of strings")
+    predictions_doc = doc.get("predictions", {})
+    if not isinstance(predictions_doc, dict):
+        raise ValueError("'predictions' is not an object")  # noqa: TRY004
+    items = predictions_doc.get("items", [])
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise ValueError("'predictions.items' is not a list of objects")
+    predictions = tuple(
+        Prediction(*(_text_field(item, name, "a prediction") for name in ("id", "metric", "left", "right", "claim"))) for item in items
+    )
+    limitations = doc.get("limitations", [])
+    if not isinstance(limitations, list) or not all(isinstance(item, str) for item in limitations):
+        raise ValueError("'limitations' is not a list of strings")
+    return ReportText(
+        title=title,
+        metric_origins=dict(origins),
+        predictions_intro=predictions_doc.get("intro", ""),
+        predictions=predictions,
+        predictions_note=predictions_doc.get("note", ""),
+        limitations=tuple(limitations),
+    )
+
+
+def _by_scheduler(runs: Sequence[RunMetrics]) -> dict[str, dict[int, ExperimentMetrics]]:
+    by_scheduler: dict[str, dict[int, ExperimentMetrics]] = {}
+    for run in runs:
+        by_scheduler.setdefault(run.scheduler, {})[run.iteration] = run.metrics
+    return by_scheduler
+
+
+def _difference(row: MetricRow, left: dict[int, ExperimentMetrics], right: dict[int, ExperimentMetrics], *, seed: int) -> DiffResult | None:
+    """The difference of a metric, left minus right, over the iterations both schedulers
+    have: the difference itself for one iteration, a bootstrap confidence interval for more.
+    None when no such iteration measured the metric in both."""
+    diffs = []
+    for iteration in sorted(left.keys() & right.keys()):
+        a, b = row.value_of(left[iteration]), row.value_of(right[iteration])
+        if a is not None and b is not None:
+            diffs.append(a - b)
+    return bootstrap_diff(diffs, seed=seed) if diffs else None
+
+
+def _render_metrics_table(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], text: ReportText) -> list[str]:
+    heading = " | ".join(f"{run.scheduler} #{run.iteration}" for run in runs)
+    lines = ["## 指標", "", f"| 指標 | 出どころ | {heading} |", "| --- | --- " + "| --- " * len(runs) + "|"]
+    for row in rows:
+        origin = text.metric_origins.get(row.origin_key, "-")
+        values = " | ".join(_format_optional(row.value_of(run.metrics)) for run in runs)
+        lines.append(f"| {row.label} | {origin} | {values} |")
     lines.append("")
     return lines
 
 
-def _diff_direction(diff: DiffResult) -> str:
-    """FGDの方が小さい/Tetrisの方が小さい/差が無いを、diffの値から決める。
+def _render_differences(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], *, seed: int) -> list[str]:
+    by_scheduler = _by_scheduler(runs)
+    lines = ["## スケジューラの間の差", ""]
+    if len(by_scheduler) < 2:
+        return [*lines, "スケジューラが1つだけなので、差は求められない。", ""]
+    lines += [
+        (
+            "差は、同じ反復の番号の指標どうしの差（前のスケジューラ − 後のスケジューラ）から求める。"
+            "両方にある反復が1つなら差そのもの、2つ以上ならブートストラップの95%信頼区間を示す。"
+        ),
+        "",
+    ]
+    for left, right in itertools.combinations(sorted(by_scheduler), 2):
+        lines += [f"### {left} − {right}", "", "| 指標 | 差 |", "| --- | --- |"]
+        for row in rows:
+            diff = _difference(row, by_scheduler[left], by_scheduler[right], seed=seed)
+            lines.append(f"| {row.label} | {_format_diff(diff) if diff else 'n/a'} |")
+        lines.append("")
+    return lines
 
-    diff.raw（版が1つのときの素の差）と diff.ci（版が複数のときのブート
-    ストラップ信頼区間）のどちらでも向きを決められるようにする（round1
-    レビュー、correctness nits: 以前は `diff.raw or 0` だけを見ており、
-    ci側が使われる（版が複数になる）と常に「差が無い」になっていた）。
-    ciは両端の符号がそろっているときだけ向きを決め、ゼロをまたぐときは
-    「差が無い」とする。
+
+def _diff_direction(diff: DiffResult, left: str, right: str) -> str:
+    """Which scheduler's value is smaller, from the sign of diff (left minus right).
+
+    diff.raw (the plain difference of one iteration) and diff.ci (the bootstrap interval
+    of several) both decide it. An interval decides only when both ends have the same
+    sign; one that spans zero is "no difference".
     """
     if diff.raw is not None:
         value = diff.raw
@@ -997,85 +1148,48 @@ def _diff_direction(diff: DiffResult) -> str:
     else:
         value = 0.0
     if value < 0:
-        return "FGDの方が小さい"
+        return f"{left}の方が小さい"
     if value > 0:
-        return "Tetrisの方が小さい"
+        return f"{right}の方が小さい"
     return "差が無い"
 
 
-def _render_predictions(fgd: ExperimentMetrics, tetris: ExperimentMetrics, *, seed: int) -> list[str]:
-    lines = ["## 予測", "", "流す前に書いた3つの予測（spec.mdの決まり13）と、結果の差（FGD − Tetris）の向きと大きさ。", ""]
-
-    def line(label: str, claim: str, a: float | None, b: float | None) -> str:
-        diff = _diff_or_none(a, b, seed=seed)
+def _render_predictions(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], text: ReportText, *, seed: int) -> list[str]:
+    by_scheduler = _by_scheduler(runs)
+    row_by_key = {row.key: row for row in rows}
+    lines = ["## 予測", ""]
+    if text.predictions_intro:
+        lines += [text.predictions_intro, ""]
+    for prediction in text.predictions:
+        row = row_by_key.get(prediction.metric)
+        diff = None
+        if row is not None and prediction.left in by_scheduler and prediction.right in by_scheduler:
+            diff = _difference(row, by_scheduler[prediction.left], by_scheduler[prediction.right], seed=seed)
         if diff is None:
-            return f"- {label}: {claim} — n/a（どちらかの run でこの指標が求まらなかった）"
-        value = _format_diff(diff)
-        return f"- {label}: {claim} — 差 {value}（{_diff_direction(diff)}）"
-
-    lines.append(
-        line(
-            "P1a",
-            "割り当てられないGPUの割合は、FGDの方が小さい（FGDの主張）",
-            fgd.unallocatable_gpu_fraction,
-            tetris.unallocatable_gpu_fraction,
-        )
-    )
-    lines.append(line("P1b", "断片化率は、FGDの方が小さい（FGDの主張）", fgd.fragmentation_rate, tetris.fragmentation_rate))
-    lines.append(line("P2", "JCTの平均は、Tetrisの方が小さい（残りの仕事量の少ないPodを先に選ぶため）", fgd.jct_mean, tetris.jct_mean))
-    lines.append(line("P3", "makespanには差が出ない", fgd.makespan, tetris.makespan))
+            lines.append(f"- {prediction.id}: {prediction.claim} — n/a（この指標が、どちらかのスケジューラの反復で求まらなかった）")
+        else:
+            direction = _diff_direction(diff, prediction.left, prediction.right)
+            lines.append(f"- {prediction.id}: {prediction.claim} — 差 {_format_diff(diff)}（{direction}）")
     lines.append("")
-    lines.append(
-        "2本（版と反復がそれぞれ1つずつ）では信頼区間を出せないため、当たり外れは判定しない。"
-        "向きと大きさを並べるだけにする。予測していない違いが出た場合も、それは成果として扱う。"
-    )
-    lines.append("")
+    if text.predictions_note:
+        lines += [text.predictions_note, ""]
     return lines
 
 
-def _render_limitations() -> list[str]:
-    return [
-        "## 結果の限界",
-        "",
-        (
-            "- この実験は判定（当たり外れの統計的な検定）を行わない。版と反復がそれぞれ1つずつで、"
-            "信頼区間を出せないため（上の「予測」を参照）。"
-        ),
-        (
-            "- Tetrisの再実装は、本文§3.2〜3.4からの拡張を含む: a − ε·pを最大化する形で符号を解釈し、"
-            "GPUをCPU・メモリと並ぶ1つの資源としてノードの空きの合計に含めている。公平性のつまみ"
-            "（f）とDAGのbarrierは使わず、ディスク・ネットワーク・リモート資源のペナルティは扱わない。"
-        ),
-        (
-            "- 縮めたクラスタ（openbの約1/20、ノードの形ごとの割合を保って縮めたもの）の上で動かしている。"
-            "元の1213台のクラスタでの結果とは異なりうる。"
-        ),
-        (
-            "- 「置けない空き資源の量」は用語集の定義どおり、投入期間について時間で積分した量で、"
-            "単位は資源の量×秒（cpuはコア×秒、memoryはバイト×秒）。ほかの指標のような時間平均ではない。"
-        ),
-        (
-            "- 「置けない空き資源の量」はcpu・memoryについてだけ求めている。待機中のPodのGPUの要求"
-            "（gpu-milli/gpu-count）は、評価器の記録のtask_immutable.resource_requestには乗らない"
-            "（Pod templateのannotationにしか無いため）ので、GPUについての置けない空き資源は求めていない。"
-        ),
-        "",
-    ]
-
-
-def render_experiment_report(fgd: ExperimentMetrics, tetris: ExperimentMetrics, *, seed: int) -> str:
-    """Renders U07's report (units/U07.md scenario 3/4): both papers'
-    metrics in one FGD/Tetris/diff table with each metric's origin, the
-    predictions section, and the limitations section."""
-    lines = ["# FGDとTetrisを比べる報告", ""]
-    lines += _render_metrics_table(fgd, tetris, seed=seed)
-    lines += _render_predictions(fgd, tetris, seed=seed)
-    lines += _render_limitations()
+def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int) -> str:
+    """Renders the report of runs, in any number of schedulers and iterations: every run's
+    metrics, the difference between each pair of schedulers, and the predictions and
+    limitations the experiment wrote."""
+    ordered = sorted(runs, key=lambda run: (run.scheduler, run.iteration))
+    rows = _metric_rows(ordered)
+    lines = [f"# {text.title}", ""]
+    lines += _render_metrics_table(ordered, rows, text)
+    lines += _render_differences(ordered, rows, seed=seed)
+    if text.predictions:
+        lines += _render_predictions(ordered, rows, text, seed=seed)
+    if text.limitations:
+        lines += ["## 結果の限界", "", *(f"- {item}" for item in text.limitations), ""]
     return "\n".join(lines)
-
-
-def write_experiment_report(fgd: ExperimentMetrics, tetris: ExperimentMetrics, writer, *, seed: int) -> None:
-    writer.write_text("report.md", render_experiment_report(fgd, tetris, seed=seed))
 
 
 if __name__ == "__main__":
