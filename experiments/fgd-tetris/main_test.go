@@ -232,8 +232,8 @@ func TestRun_HeaderTellsInputSettingsAndEnvironmentAndOnlyTheSchedulerDiffers(t 
 	if got := execution["caller_commit"]; got != "fake-reference-commit" {
 		t.Errorf("execution.caller_commit = %v, want fake-reference-commit", got)
 	}
-	if got, _ := execution["evaluator_version"].(string); !regexp.MustCompile(`^[0-9a-f]{12}$`).MatchString(got) {
-		t.Errorf("execution.evaluator_version = %q, want the 12-character commit the evaluator is pinned at", got)
+	if got, _ := execution["evaluator_version"].(string); !regexp.MustCompile(`^([0-9a-f]{12}|v[0-9]+\.[0-9]+\.[0-9]+\S*)$`).MatchString(got) {
+		t.Errorf("execution.evaluator_version = %q, want the 12-character commit or the tag name the evaluator is pinned at", got)
 	}
 	if got, _ := execution["hardware"].(string); got == "" {
 		t.Errorf("execution.hardware is empty, want the machine's description")
