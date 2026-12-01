@@ -1,6 +1,6 @@
 // Package alibaba is the adapter for the way Alibaba's GPU-sharing scheduler traces
-// write GPUs: a count on the node, a share and a
-// count on the Pod, and the GPUs a bound Pod holds, all as annotations.
+// write GPUs: a count on the node, a share and a count on the Pod, and the GPUs a
+// bound Pod holds, all as annotations.
 package alibaba
 
 import (
@@ -206,12 +206,9 @@ func (Adapter) Satisfies(detail definition.RequestDetail, allocation definition.
 
 // WriteAllocation writes the numbers of the GPUs of allocation to IndexKey, in order.
 func (Adapter) WriteAllocation(b *corev1.Binding, allocation definition.Resources) error {
-	indexes, err := adapter.IndexesOf(Kind, allocation)
+	indexes, err := adapter.IndexesOfAll(Kind, allocation)
 	if err != nil {
 		return fmt.Errorf("alibaba: %w", err)
-	}
-	if len(indexes) != len(allocation.Names()) {
-		return fmt.Errorf("alibaba: the allocation %v holds a key that is not a GPU's", allocation)
 	}
 	if len(indexes) == 0 {
 		return nil

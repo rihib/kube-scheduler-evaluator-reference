@@ -42,7 +42,7 @@ const matchingRecordBody = "\n" +
 	`{"time":"2024-01-01T00:00:00.000000000Z","seq":2,"operation":"create_task","component_id":"instance-1","task_id":"task-1","state":"instance_status","after":"pending","task_immutable":{"resource_request":{"cpu":"0","memory":"1Mi"}}}` + "\n"
 
 // 1つのGPU共有Pod（半分の要求）が、1本のGPUを持つノードに投入され、10秒後に
-// bindされる。gpu-0の値は、評価器が実際に書く形(strconv.Itoaの素の整数、
+// bindされる。gpu#0の値は、評価器が実際に書く形(strconv.Itoaの素の整数、
 // milliそのもの)にそろえている。1000=1枚分、500=半分（round1レビュー、
 // correctnessのMust: Kubernetesの数量記法("500m"等)で書くと、本番の記録とは
 // 違う書き方になり、q.MilliValue()での1000倍の取り違えがテストで検知できない）。
@@ -450,7 +450,7 @@ func TestRun_SkipsNodeWithoutAnyGPUResource(t *testing.T) {
 		t.Fatalf("output has %d line(s), want 3:\n%s", len(lines), content)
 	}
 	// no-gpu-nodeのcpu=5(5000m)はgpu_free_milliに混ざらないので、
-	// openb-node-0000だけのgpu-0(1000)が両方の時点で続く。frag=500は
+	// openb-node-0000だけのgpu#0(1000)が両方の時点で続く。frag=500は
 	// fragrateOnePodCSVの分布(半分のGPU共有クラスとCPUだけのクラス、
 	// 重み0.5ずつ)と同じ計算。
 	if !strings.HasSuffix(lines[1], ",500,1000,500") {

@@ -908,7 +908,7 @@ def test_compute_experiment_metrics_never_puts_a_gpu_resource_in_unplaceable_fre
     # round1レビュー、correctness Must: 待機中のPodの要求(task_immutable.
     # resource_request)にはGPUの要求が決して乗らない(Pod templateの
     # annotationにしか無い)。cpuだけの要求で断片化(置けない空き資源)が起きた
-    # 時点でも、ノードがgpu-0を持っていても、unplaceable_freeにgpu-0の行が
+    # 時点でも、ノードがgpu#0を持っていても、unplaceable_freeにgpu#0の行が
     # 出てはならない(GPU以外の判定でGPUの行が埋まる食い違いを防ぐ)。
     b = RecordBuilder()
     b.register_node(0, "node-1", {"cpu": "5", "gpu#0": "1000"})

@@ -117,12 +117,9 @@ func (a deviceAdapter) Satisfies(detail definition.RequestDetail, allocation def
 }
 
 func (a deviceAdapter) WriteAllocation(b *corev1.Binding, allocation definition.Resources) error {
-	indexes, err := adapter.IndexesOf(a.kind, allocation)
+	indexes, err := adapter.IndexesOfAll(a.kind, allocation)
 	if err != nil {
 		return fmt.Errorf("smoke: %w", err)
-	}
-	if len(indexes) != len(allocation.Names()) {
-		return fmt.Errorf("smoke: the allocation %v holds a key that is not a %s's", allocation, a.kind)
 	}
 	if len(indexes) == 0 {
 		return nil

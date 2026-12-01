@@ -56,7 +56,8 @@ func (p *gpuSharePlugin) Filter(_ context.Context, _ *framework.CycleState, pod 
 // fits reports whether node has enough free GPU capacity for req, the same fit test
 // ScoreAndGPUIndexes' two branches use to decide whether a placement exists at all
 // without needing dist or computing an actual score: Filter only needs a yes/no
-// answer, and fragmentation never affects whether a placement exists, only which one Score/Reserve prefers.
+// answer, and fragmentation never affects whether a placement exists, only which one
+// Score/Reserve prefers.
 func fits(node NodeState, req Request) bool {
 	if req.GPUCount == 1 && req.MilliGPU < gpuCapacityMilli {
 		for _, free := range node.GPUFreeMilli {

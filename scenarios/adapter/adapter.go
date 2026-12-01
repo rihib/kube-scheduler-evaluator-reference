@@ -74,5 +74,12 @@ func IndexesOf(kind string, r definition.Resources) ([]int, error) {
 // IndexesOf, but every key must be one of kind's: an adapter writing its allocation
 // must not drop a key it does not own without a word.
 func IndexesOfAll(kind string, allocation definition.Resources) ([]int, error) {
-	return nil, nil
+	indexes, err := IndexesOf(kind, allocation)
+	if err != nil {
+		return nil, err
+	}
+	if len(indexes) != len(allocation.Names()) {
+		return nil, fmt.Errorf("adapter: the allocation %v holds a key that is not a key of %q", allocation, kind)
+	}
+	return indexes, nil
 }

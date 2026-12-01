@@ -58,7 +58,7 @@ type expectedNode struct {
 // describe: every created Node carrying alibaba.CountKey (scenarios/
 // experiments/fgd-tetris/scenario's buildNode puts the GPU count there, and
 // evaluator's cluster.capacityOf turns that same annotation into the
-// record's gpu-0..gpu-N resource_capacity keys).
+// record's gpu#0..gpu#N resource_capacity keys).
 func expectedNodesFromEvents(events []definition.Event) (map[string]expectedNode, error) {
 	nodes := map[string]expectedNode{}
 	for _, e := range events {
