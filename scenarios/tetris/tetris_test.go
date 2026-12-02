@@ -182,15 +182,15 @@ func TestSchedule_EstimatesDurationAsMedianOfSameShapeCompletions(t *testing.T) 
 func TestSchedule_FallsBackToTheMedianOfAllCompletionsWhenNoneSharesTheShape(t *testing.T) {
 	reqUnmatched := podRequest{milliCPU: 600}
 	reqMatched := podRequest{milliCPU: 100}
-	otherShape := podRequest{milliCPU: 999}
+	shapeOfNoPendingPod := podRequest{milliCPU: 999}
 	s := definition.ClusterState{
 		Nodes:   []definition.Node{nodeOf("n", 1000, 0)},
 		Pending: []definition.PendingPod{pendingOf("unmatched", reqUnmatched), pendingOf("matched", reqMatched)},
 		Completed: []definition.CompletedPod{
 			completedOf(reqMatched, 1*time.Second),
-			completedOf(otherShape, 50*time.Second),
-			completedOf(otherShape, 60*time.Second),
-			completedOf(otherShape, 70*time.Second),
+			completedOf(shapeOfNoPendingPod, 50*time.Second),
+			completedOf(shapeOfNoPendingPod, 60*time.Second),
+			completedOf(shapeOfNoPendingPod, 70*time.Second),
 		},
 	}
 
@@ -235,11 +235,14 @@ func TestSchedule_BreaksATieByEarlierSubmissionOrder(t *testing.T) {
 }
 
 func TestSchedule_EstimatesDurationByShapeIgnoringMemory(t *testing.T) {
-	node := nodeOf("n", 1000, 1_000_000)
+	const memoryNegligibleNextToTheRequests = 1_000_000
+	node := nodeOf("n", 1000, memoryNegligibleNextToTheRequests)
 	reqC := podRequest{milliCPU: 500, memoryBytes: 10}
 	sameShapeA := podRequest{milliCPU: 500, memoryBytes: 1}
 	sameShapeB := podRequest{milliCPU: 500, memoryBytes: 2}
 	reqE := podRequest{milliCPU: 200, memoryBytes: 77}
+	shapeOfNoPendingPod := podRequest{milliCPU: 999}
+	const muchLongerThanTheSameShapeDurations = 1000 * time.Second
 	s := definition.ClusterState{
 		Nodes:   []definition.Node{node},
 		Pending: []definition.PendingPod{pendingOf("c", reqC), pendingOf("e", reqE)},
@@ -247,9 +250,9 @@ func TestSchedule_EstimatesDurationByShapeIgnoringMemory(t *testing.T) {
 			completedOf(sameShapeA, 1*time.Second),
 			completedOf(sameShapeB, 1*time.Second),
 			completedOf(reqE, 2*time.Second),
-			completedOf(podRequest{milliCPU: 999}, 1000*time.Second),
-			completedOf(podRequest{milliCPU: 999}, 1000*time.Second),
-			completedOf(podRequest{milliCPU: 999}, 1000*time.Second),
+			completedOf(shapeOfNoPendingPod, muchLongerThanTheSameShapeDurations),
+			completedOf(shapeOfNoPendingPod, muchLongerThanTheSameShapeDurations),
+			completedOf(shapeOfNoPendingPod, muchLongerThanTheSameShapeDurations),
 		},
 	}
 
