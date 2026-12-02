@@ -24,6 +24,7 @@ func run(args []string, stderr io.Writer) int {
 	schedulers := fs.String("schedulers", "default", "comma-separated names of the schedulers to run, in order")
 	outDir := fs.String("out", "log", "directory each run's transition record is written to")
 	metricsURL := fs.String("metrics-url", "", "where to send metrics, e.g. http://localhost:8428 (empty: none are sent)")
+	external := fs.Bool("external", false, "run against a real cluster's kube-scheduler (external execution mode); only schedulers that are kube-scheduler without added plugins can run")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -35,6 +36,7 @@ func run(args []string, stderr io.Writer) int {
 		Iterations: *iterations,
 		OutDir:     *outDir,
 		MetricsURL: *metricsURL,
+		External:   *external,
 		Stderr:     stderr,
 	})
 }
