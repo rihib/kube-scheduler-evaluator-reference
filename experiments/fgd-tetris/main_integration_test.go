@@ -4,8 +4,8 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/internal/gitrepo"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/internal/recordheader"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,30 +27,6 @@ var repoRoot = func() string {
 	}
 	return root
 }()
-
-// recordHeader is the subset of the transition record's header line this test needs.
-type recordHeader struct {
-	Input struct {
-		Params map[string]string `json:"params"`
-	} `json:"input"`
-	Scheduler struct {
-		Profile string `json:"profile"`
-	} `json:"scheduler"`
-}
-
-func readHeader(t *testing.T, path string) recordHeader {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("failed to read record file %s: %v", path, err)
-	}
-	firstLine := strings.SplitN(string(data), "\n", 2)[0]
-	var h recordHeader
-	if err := json.Unmarshal([]byte(firstLine), &h); err != nil {
-		t.Fatalf("header line of %s is not valid JSON: %v (line: %s)", path, err, firstLine)
-	}
-	return h
-}
 
 // 本物の記録の出力先（一時フォルダ）に向けて動かすと、記録のファイルが2つ
 // できる（FGD と Tetris の2本を1つのコマンドで流すと、同じ形の記録が2つ残る）。
@@ -86,7 +62,7 @@ func TestRun_WritesOneRecordFilePerSchedulerToRealOutputDir(t *testing.T) {
 
 	profiles := map[string]bool{}
 	for _, e := range entries {
-		h := readHeader(t, filepath.Join(outDir, e.Name()))
+		h := recordheader.Read(t, filepath.Join(outDir, e.Name()))
 		if got := h.Input.Params["rho"]; got != "0.03" {
 			t.Errorf("input.params.rho = %q, want 0.03", got)
 		}
@@ -280,7 +256,7 @@ func TestRun_FailsWhenNodesPathDoesNotExist(t *testing.T) {
 // repository, passing schedulers to --schedulers, and returns the record file
 // names in the order the records were created (each name ends with the
 // creation time in nanoseconds, "...-iteration1-<ns>.jsonl") and their headers.
-func runWithSchedulers(t *testing.T, schedulers string) (names []string, headers []recordHeader) {
+func runWithSchedulers(t *testing.T, schedulers string) (names []string, headers []recordheader.Header) {
 	t.Helper()
 	gitrepo.Init(t)
 	outDir := t.TempDir()
@@ -309,7 +285,7 @@ func runWithSchedulers(t *testing.T, schedulers string) (names []string, headers
 	sort.Slice(entries, func(i, j int) bool { return stamp(entries[i].Name()) < stamp(entries[j].Name()) })
 	for _, e := range entries {
 		names = append(names, e.Name())
-		headers = append(headers, readHeader(t, filepath.Join(outDir, e.Name())))
+		headers = append(headers, recordheader.Read(t, filepath.Join(outDir, e.Name())))
 	}
 	return names, headers
 }
