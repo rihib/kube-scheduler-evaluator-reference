@@ -182,3 +182,24 @@ func TestRun_RefusesWithoutRunningWhenAFlagValueCannotMakeAnInflatedInput(t *tes
 		})
 	}
 }
+
+func TestRun_RefusesWithoutRunningAndSaysHowToFixItWhenTheLastPodIsSubmittedNoEarlierThanTheShortestPodFinishes(t *testing.T) {
+	nodesPath := writeTempCSV(t, "nodes.csv", runTestNodesCSV)
+	podsPath := writeTempCSV(t, runTestPodsFile, runTestPodsCSV)
+	store := &fakeRecordStore{}
+
+	var stderr bytes.Buffer
+	code := run([]string{"--nodes=" + nodesPath, "--pods=" + podsPath, "--interval=100s"}, &stderr, store.factory, fakeCommit)
+
+	if code != 2 {
+		t.Errorf("exit code = %d, want 2 (stderr: %s)", code, stderr.String())
+	}
+	if len(store.runs) != 0 {
+		t.Errorf("run count = %d, want 0", len(store.runs))
+	}
+	for _, want := range []string{"20 pods", "shortest execution duration 16m40s", "--interval below", "--duration-scale above"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("stderr = %q, want it to contain %q", stderr.String(), want)
+		}
+	}
+}
