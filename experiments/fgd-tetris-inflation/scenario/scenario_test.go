@@ -18,18 +18,18 @@ import (
 const nodesCSVHeader = "sn,cpu_milli,memory_mib,gpu,model\n"
 const podsCSVHeader = "name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu_spec,qos,pod_phase,creation_time,deletion_time,scheduled_time\n"
 
-func build(t *testing.T, nodes, pods string, p Params) ([]definition.Event, Summary, error) {
+func build(t *testing.T, nodes, pods string, p Params) ([]definition.Event, error) {
 	t.Helper()
 	return Build(strings.NewReader(nodesCSVHeader+nodes), strings.NewReader(podsCSVHeader+pods), p)
 }
 
-func mustBuild(t *testing.T, nodes, pods string, p Params) ([]definition.Event, Summary) {
+func mustBuild(t *testing.T, nodes, pods string, p Params) []definition.Event {
 	t.Helper()
-	events, summary, err := build(t, nodes, pods, p)
+	events, err := build(t, nodes, pods, p)
 	if err != nil {
 		t.Fatalf("Build() error = %v", err)
 	}
-	return events, summary
+	return events
 }
 
 func defaultParams() Params {
@@ -65,7 +65,7 @@ func podNames(events []definition.Event) []string {
 }
 
 func TestBuild_UsesEveryGPUNodeAndNoOther(t *testing.T) {
-	events, _ := mustBuild(t,
+	events := mustBuild(t,
 		"openb-node-cpu,64000,524288,0,\n"+
 			"openb-node-a,8000,65536,2,V100M16\n"+
 			"openb-node-b,8000,65536,2,V100M16\n"+
@@ -86,7 +86,7 @@ func TestBuild_UsesEveryGPUNodeAndNoOther(t *testing.T) {
 func TestBuild_AddsCopiesUntilTheNextOneWouldExceedTheInflatedCapacity(t *testing.T) {
 	params := defaultParams()
 	params.Inflation = 1.5
-	events, _ := mustBuild(t,
+	events := mustBuild(t,
 		"openb-node-a,8000,65536,2,V100M16\n",
 		"openb-pod-0,1000,1024,1,1000,,LS,Running,0,1000,0\n",
 		params)
@@ -110,7 +110,7 @@ func TestBuild_AddsCopiesUntilTheNextOneWouldExceedTheInflatedCapacity(t *testin
 func TestBuild_LeavesPendingPodsOutAndNeverCopiesThem(t *testing.T) {
 	params := defaultParams()
 	params.Inflation = 1.5
-	events, _ := mustBuild(t,
+	events := mustBuild(t,
 		"openb-node-a,8000,65536,2,V100M16\n",
 		"openb-pod-pending,1000,1024,1,1000,,LS,Pending,0,0,\n"+
 			"openb-pod-running,1000,1024,1,1000,,LS,Running,10,1010,10\n",
@@ -135,7 +135,7 @@ func TestBuild_ShufflesPodsInsteadOfOrderingThemByCreationTime(t *testing.T) {
 		creationOrder = append(creationOrder, name)
 		fmt.Fprintf(&pods, "%s,1000,1024,1,1000,,LS,Running,%d,%d,%d\n", name, i*10, i*10+500, i*10)
 	}
-	events, _ := mustBuild(t, "openb-node-a,64000,524288,12,V100M16\n", pods.String(), defaultParams())
+	events := mustBuild(t, "openb-node-a,64000,524288,12,V100M16\n", pods.String(), defaultParams())
 
 	names := podNames(events)
 	if len(names) != 12 {
@@ -150,7 +150,7 @@ func TestBuild_SubmitsTheFirstPodAtOnceAndEveryOtherPodOneIntervalAfterThePrevio
 	params := defaultParams()
 	params.Inflation = 3.0
 	params.Interval = 250 * time.Microsecond
-	events, _ := mustBuild(t,
+	events := mustBuild(t,
 		"openb-node-a,8000,65536,1,V100M16\n",
 		"openb-pod-0,1000,1024,1,1000,,LS,Running,0,1000,0\n",
 		params)
@@ -166,7 +166,7 @@ func TestBuild_SubmitsTheFirstPodAtOnceAndEveryOtherPodOneIntervalAfterThePrevio
 }
 
 func TestBuild_DeletesEveryNodeAfterTheLastPodWithTheFirstDeletionWaitingLongest(t *testing.T) {
-	events, _ := mustBuild(t,
+	events := mustBuild(t,
 		"openb-node-a,8000,65536,2,V100M16\n"+
 			"openb-node-b,8000,65536,2,V100M16\n",
 		"openb-pod-0,1000,1024,1,1000,,LS,Running,0,1000,0\n",
@@ -204,7 +204,7 @@ func TestBuild_ScalesEveryPodsExecutionDurationByDurationScale(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			params := defaultParams()
 			params.DurationScale = tc.scale
-			events, _ := mustBuild(t,
+			events := mustBuild(t,
 				"openb-node-a,8000,65536,1,V100M16\n",
 				"openb-pod-0,1000,1024,1,1000,,LS,Running,0,1500,500\n",
 				params)
@@ -249,7 +249,7 @@ func TestBuild_RefusesWhenTheLastPodIsSubmittedNoEarlierThanTheShortestExecution
 			params.Interval = tc.interval
 			params.DurationScale = tc.scale
 
-			_, _, err := build(t,
+			_, err := build(t,
 				"openb-node-a,8000,65536,1,V100M16\n",
 				"openb-pod-0,1000,1024,1,1000,,LS,Running,0,1010,1000\n",
 				params)
@@ -271,7 +271,7 @@ func TestBuild_AcceptsALastSubmissionJustBeforeTheShortestExecutionDuration(t *t
 	params.Inflation = 3.0
 	params.Interval = 4 * time.Second
 
-	_, _, err := build(t,
+	_, err := build(t,
 		"openb-node-a,8000,65536,1,V100M16\n",
 		"openb-pod-0,1000,1024,1,1000,,LS,Running,0,1010,1000\n",
 		params)
@@ -289,7 +289,7 @@ func TestBuild_RefusesWhenNoPodAsksForAGPUBecauseNothingCouldInflateTheRequests(
 	}
 	for name, pods := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := build(t, "openb-node-a,8000,65536,2,V100M16\n", pods, defaultParams())
+			_, err := build(t, "openb-node-a,8000,65536,2,V100M16\n", pods, defaultParams())
 
 			if err == nil || !strings.Contains(err.Error(), "GPU") {
 				t.Errorf("Build() error = %v, want an error that says no pod asks for a GPU", err)

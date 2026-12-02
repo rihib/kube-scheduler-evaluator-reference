@@ -25,16 +25,14 @@ type Params struct {
 
 var ErrSubmissionNotBeforeShortestPodFinishes = errors.New("scenario: submission does not end before the shortest pod finishes")
 
-type Summary struct{}
-
-func Build(nodesCSV, podsCSV io.Reader, p Params) ([]definition.Event, Summary, error) {
+func Build(nodesCSV, podsCSV io.Reader, p Params) ([]definition.Event, error) {
 	records, err := clusterdata.ReadNodes(nodesCSV)
 	if err != nil {
-		return nil, Summary{}, err
+		return nil, err
 	}
 	pods, err := clusterdata.ReadPods(podsCSV)
 	if err != nil {
-		return nil, Summary{}, err
+		return nil, err
 	}
 	rng := rand.New(rand.NewSource(p.Seed))
 	pods = withoutPending(pods)
@@ -53,11 +51,11 @@ func Build(nodesCSV, podsCSV io.Reader, p Params) ([]definition.Event, Summary, 
 	}
 
 	if !anyGPURequest(pods) {
-		return nil, Summary{}, errors.New("scenario: no pod asks for a GPU, so there is nothing to inflate")
+		return nil, errors.New("scenario: no pod asks for a GPU, so there is nothing to inflate")
 	}
 	inflated := inflate(pods, capacityMilli, p.Inflation, rng)
 	if err := checkSubmissionEndsBeforeShortestPodFinishes(inflated, p); err != nil {
-		return nil, Summary{}, err
+		return nil, err
 	}
 	for i, pod := range inflated {
 		interval := p.Interval
@@ -67,7 +65,7 @@ func Build(nodesCSV, podsCSV io.Reader, p Params) ([]definition.Event, Summary, 
 		events = append(events, definition.NewEvent(definition.EventTypeCreate, alibaba.NewReplicaSet(pod, p.DurationScale), interval))
 	}
 	events = append(events, clusterdata.NodeDeleteEvents(nodes)...)
-	return events, Summary{}, nil
+	return events, nil
 }
 
 func checkSubmissionEndsBeforeShortestPodFinishes(pods []clusterdata.PodRecord, p Params) error {
