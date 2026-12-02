@@ -22,7 +22,7 @@ import re
 import statistics
 import sys
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import ClassVar
@@ -796,7 +796,6 @@ def _fragmentation_rate(row: FragmentationRow) -> float:
 
 
 def _rate_at(samples: Sequence[tuple[float, float]], time: float) -> float | None:
-    """The value of the latest sample at or before time; None when no sample is that early."""
     earlier = [sample for sample in samples if sample[0] <= time]
     return max(earlier, key=lambda sample: sample[0])[1] if earlier else None
 
@@ -812,6 +811,39 @@ def _requested_gpu_milli(tr: Transition) -> float:
             f"task {tr.task_id}: its gpu request detail {gpu!r} has no list of shares, so the GPUs it asks for cannot be added up"
         )
     return sum(parse_quantity(share) for share in shares)
+
+
+@dataclass(frozen=True)
+class PointMetrics:
+    unallocatable_gpu_fraction: float | None
+    used_node_count: float
+    waiting_task_count: float
+    completed_task_count: float
+    fragmentation_rate: float | None = None
+
+
+class _SubmissionPoint:
+    def __init__(self, percent: float | None) -> None:
+        self._percent = percent
+        self._requested_gpu_milli = 0.0
+        self._reached = False
+
+    def is_reached_by(self, tr: Transition, gpu_capacity_milli: float) -> bool:
+        if self._percent is None or self._reached:
+            return False
+        self._requested_gpu_milli += _requested_gpu_milli(tr)
+        self._reached = gpu_capacity_milli > 0 and self._requested_gpu_milli >= gpu_capacity_milli * self._percent / 100
+        return self._reached
+
+
+def _point_metrics_of(world: _World, completed_task_count: int) -> PointMetrics:
+    capacity, allocated = world.gpu_totals()
+    return PointMetrics(
+        unallocatable_gpu_fraction=1.0 - allocated / capacity if capacity > 0 else None,
+        used_node_count=float(world.used_node_count()),
+        waiting_task_count=float(len(world.pending_instances)),
+        completed_task_count=float(completed_task_count),
+    )
 
 
 @dataclass(frozen=True)
@@ -841,11 +873,7 @@ class ExperimentMetrics:
     jct_median: float | None
     makespan: float | None
     unplaceable_free: dict[str, float]
-    point_unallocatable_gpu_fraction: float | None = None
-    point_used_node_count: float | None = None
-    point_waiting_task_count: float | None = None
-    point_completed_task_count: float | None = None
-    point_fragmentation_rate: float | None = None
+    point: PointMetrics | None = None
 
 
 def compute_experiment_metrics(
@@ -897,12 +925,8 @@ def compute_experiment_metrics(
     def on_wait(wait: float) -> None:
         wait_values.append(wait)
 
-    requested_gpu_milli = 0.0
-    point_reached = False
-    point_unallocatable_gpu_fraction: float | None = None
-    point_used_node_count: float | None = None
-    point_waiting_task_count: float | None = None
-    point_completed_task_count: float | None = None
+    submission_point = _SubmissionPoint(submission_point_percent)
+    point: PointMetrics | None = None
     point_time: float | None = None
 
     i, n = 0, len(ordered)
@@ -914,16 +938,7 @@ def compute_experiment_metrics(
             tr = ordered[j]
             if tr.operation == OpCreateTask and tr.state == StateInstanceStatus and tr.task_id not in task_submitted:
                 task_submitted[tr.task_id] = t_val
-                if submission_point_percent is not None:
-                    requested_gpu_milli += _requested_gpu_milli(tr)
-                capacity_milli = world.gpu_totals()[0]
-                if (
-                    submission_point_percent is not None
-                    and not point_reached
-                    and capacity_milli > 0
-                    and requested_gpu_milli >= capacity_milli * submission_point_percent / 100
-                ):
-                    point_reached = point_reached_here = True
+                point_reached_here = point_reached_here or submission_point.is_reached_by(tr, world.gpu_totals()[0])
             if tr.operation == OpComplete:
                 task_completed[tr.task_id] = t_val
             world.apply(tr, t_val, on_wait=on_wait)
@@ -932,13 +947,9 @@ def compute_experiment_metrics(
         capacity, allocated = world.gpu_totals()
         if capacity > 0:
             gpu_fraction_samples.append((t_val, 1.0 - allocated / capacity))
-            if point_reached_here:
-                point_unallocatable_gpu_fraction = 1.0 - allocated / capacity
         if point_reached_here:
             point_time = t_val
-            point_used_node_count = float(world.used_node_count())
-            point_waiting_task_count = float(len(world.pending_instances))
-            point_completed_task_count = float(len(task_completed))
+            point = _point_metrics_of(world, len(task_completed))
         used_node_samples.append((t_val, float(world.used_node_count())))
 
         pending_requests = world.pending_task_requests()
@@ -965,7 +976,8 @@ def compute_experiment_metrics(
     # _time_weighted_average's step function), inflating 断片化率.
     fragmentation_samples = [(parse_time(row.time), _fragmentation_rate(row)) for row in fragmentation_rows]
     fragmentation_rate = _time_weighted_average(fragmentation_samples, window) if window and fragmentation_samples else None
-    point_fragmentation_rate = _rate_at(fragmentation_samples, point_time) if point_time is not None else None
+    if point is not None and point_time is not None:
+        point = replace(point, fragmentation_rate=_rate_at(fragmentation_samples, point_time))
     pending_samples = [(parse_time(row.time), row.pending_gpu_request_milli) for row in fragmentation_rows]
     pending_gpu_request_milli = _time_weighted_average(pending_samples, window) if window and pending_samples else None
 
@@ -986,11 +998,7 @@ def compute_experiment_metrics(
         jct_median=jct_median,
         makespan=makespan,
         unplaceable_free=unplaceable_free,
-        point_unallocatable_gpu_fraction=point_unallocatable_gpu_fraction,
-        point_used_node_count=point_used_node_count,
-        point_waiting_task_count=point_waiting_task_count,
-        point_completed_task_count=point_completed_task_count,
-        point_fragmentation_rate=point_fragmentation_rate,
+        point=point,
     )
 
 
@@ -1020,14 +1028,20 @@ _SCALAR_METRICS: list[tuple[str, str, Callable[[ExperimentMetrics], float | None
     ("wait_time_mean", "待機時間(秒)", lambda m: m.wait_time_mean),
 ]
 
-# The metrics at the time the requested GPUs reach X% of the capacity: (key, label with the
-# percent in {percent}, the getter). They have rows only for a report text that names X.
 _POINT_METRICS: list[tuple[str, str, Callable[[ExperimentMetrics], float | None]]] = [
-    ("point_unallocatable_gpu_fraction", "投入量 {percent}% の時点の割り当てられないGPUの割合", lambda m: m.point_unallocatable_gpu_fraction),
-    ("point_used_node_count", "投入量 {percent}% の時点の使われたノードの数", lambda m: m.point_used_node_count),
-    ("point_waiting_task_count", "投入量 {percent}% の時点の待っているタスクの数", lambda m: m.point_waiting_task_count),
-    ("point_fragmentation_rate", "投入量 {percent}% の時点の断片化率", lambda m: m.point_fragmentation_rate),
-    ("point_completed_task_count", "投入量 {percent}% の時点までに完了したタスクの数", lambda m: m.point_completed_task_count),
+    (
+        "point_unallocatable_gpu_fraction",
+        "投入量 {percent}% の時点の割り当てられないGPUの割合",
+        lambda m: m.point.unallocatable_gpu_fraction if m.point else None,
+    ),
+    ("point_used_node_count", "投入量 {percent}% の時点の使われたノードの数", lambda m: m.point.used_node_count if m.point else None),
+    ("point_waiting_task_count", "投入量 {percent}% の時点の待っているタスクの数", lambda m: m.point.waiting_task_count if m.point else None),
+    ("point_fragmentation_rate", "投入量 {percent}% の時点の断片化率", lambda m: m.point.fragmentation_rate if m.point else None),
+    (
+        "point_completed_task_count",
+        "投入量 {percent}% の時点までに完了したタスクの数",
+        lambda m: m.point.completed_task_count if m.point else None,
+    ),
 ]
 
 _UNPLACEABLE_FREE = "unplaceable_free"
@@ -1122,7 +1136,8 @@ def _text_field(obj: dict, name: str, where: str) -> str:
 def parse_report_text(text: str) -> ReportText:
     """Parses the JSON text of a report: {"title", "metric_origins", "predictions":
     {"intro", "items": [{"id", "metric", "left", "right", "claim"}], "note"}, "limitations",
-    "submission_point_percent", "metrics"}. Only the title is required. Raises ValueError for anything else the report cannot use."""
+    "submission_point_percent", "metrics"}.
+    Only the title is required. Raises ValueError for anything else the report cannot use."""
     doc = json.loads(text)
     if not isinstance(doc, dict):
         raise ValueError("the report text is not a JSON object")  # noqa: TRY004
@@ -1246,10 +1261,9 @@ def _diff_direction(diff: DiffResult, left: str, right: str) -> str:
 
 
 def _missing_row_reason(metric: str) -> str:
-    resource = _unplaceable_free_resource(metric)
-    if resource is None:
+    if any(metric == key for key, _, _ in _POINT_METRICS):
         return "報告の文章に submission_point_percent が無いので、この指標は求めていない"
-    return f"{resource} がどの記録にも無い"
+    return f"{_unplaceable_free_resource(metric)} がどの記録にも無い"
 
 
 def _render_predictions(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], text: ReportText, *, seed: int) -> list[str]:

@@ -1026,7 +1026,7 @@ def test_compute_experiment_metrics_reads_the_unallocatable_gpu_fraction_at_the_
 
     metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
 
-    assert metrics.point_unallocatable_gpu_fraction == pytest.approx(0.25)
+    assert metrics.point.unallocatable_gpu_fraction == pytest.approx(0.25)
 
 
 def test_compute_experiment_metrics_sums_the_shares_of_a_task_that_asks_for_several_gpus() -> None:
@@ -1038,7 +1038,7 @@ def test_compute_experiment_metrics_sums_the_shares_of_a_task_that_asks_for_seve
 
     metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
 
-    assert metrics.point_unallocatable_gpu_fraction == pytest.approx(0.5)
+    assert metrics.point.unallocatable_gpu_fraction == pytest.approx(0.5)
 
 
 def test_compute_experiment_metrics_takes_the_point_from_the_percent_of_the_capacity() -> None:
@@ -1051,7 +1051,7 @@ def test_compute_experiment_metrics_takes_the_point_from_the_percent_of_the_capa
 
     metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=50)
 
-    assert metrics.point_unallocatable_gpu_fraction == pytest.approx(0.75)
+    assert metrics.point.unallocatable_gpu_fraction == pytest.approx(0.75)
 
 
 def test_compute_experiment_metrics_counts_the_used_nodes_after_every_transition_of_the_time_of_the_point() -> None:
@@ -1064,7 +1064,7 @@ def test_compute_experiment_metrics_counts_the_used_nodes_after_every_transition
 
     metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
 
-    assert metrics.point_used_node_count == 2
+    assert metrics.point.used_node_count == 2
 
 
 def test_compute_experiment_metrics_counts_the_tasks_waiting_at_the_point() -> None:
@@ -1077,7 +1077,7 @@ def test_compute_experiment_metrics_counts_the_tasks_waiting_at_the_point() -> N
 
     metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
 
-    assert metrics.point_waiting_task_count == 2
+    assert metrics.point.waiting_task_count == 2
 
 
 def test_compute_experiment_metrics_counts_the_tasks_completed_up_to_and_including_the_time_of_the_point() -> None:
@@ -1094,7 +1094,7 @@ def test_compute_experiment_metrics_counts_the_tasks_completed_up_to_and_includi
 
     metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
 
-    assert metrics.point_completed_task_count == 2
+    assert metrics.point.completed_task_count == 2
 
 
 def _point_at_five_seconds() -> RecordBuilder:
@@ -1109,7 +1109,7 @@ def test_compute_experiment_metrics_reads_the_fragmentation_rate_from_the_row_of
 
     metrics = aggregate.compute_experiment_metrics(_point_at_five_seconds().transitions, rows, submission_point_percent=100)
 
-    assert metrics.point_fragmentation_rate == pytest.approx(0.25)
+    assert metrics.point.fragmentation_rate == pytest.approx(0.25)
 
 
 def test_compute_experiment_metrics_reads_the_fragmentation_rate_from_the_nearest_row_before_the_point_when_the_time_has_none() -> None:
@@ -1117,7 +1117,7 @@ def test_compute_experiment_metrics_reads_the_fragmentation_rate_from_the_neares
 
     metrics = aggregate.compute_experiment_metrics(_point_at_five_seconds().transitions, rows, submission_point_percent=100)
 
-    assert metrics.point_fragmentation_rate == pytest.approx(0.25)
+    assert metrics.point.fragmentation_rate == pytest.approx(0.25)
 
 
 def test_compute_experiment_metrics_counts_the_fragmentation_rate_at_the_point_as_zero_when_no_gpu_is_free() -> None:
@@ -1125,7 +1125,7 @@ def test_compute_experiment_metrics_counts_the_fragmentation_rate_at_the_point_a
 
     metrics = aggregate.compute_experiment_metrics(_point_at_five_seconds().transitions, rows, submission_point_percent=100)
 
-    assert metrics.point_fragmentation_rate == 0.0
+    assert metrics.point.fragmentation_rate == 0.0
 
 
 def test_compute_experiment_metrics_has_no_point_metric_when_the_requested_gpus_never_reach_the_percent() -> None:
@@ -1135,25 +1135,13 @@ def test_compute_experiment_metrics_has_no_point_metric_when_the_requested_gpus_
 
     metrics = aggregate.compute_experiment_metrics(b.transitions, [_frag_row(0, 0, 1000, 0)], submission_point_percent=100)
 
-    assert (
-        metrics.point_unallocatable_gpu_fraction,
-        metrics.point_used_node_count,
-        metrics.point_waiting_task_count,
-        metrics.point_completed_task_count,
-        metrics.point_fragmentation_rate,
-    ) == (None, None, None, None, None)
+    assert metrics.point is None
 
 
 def test_compute_experiment_metrics_has_no_point_metric_without_a_percent() -> None:
     metrics = aggregate.compute_experiment_metrics(_point_at_five_seconds().transitions, [_frag_row(5, 0, 1000, 0)])
 
-    assert (
-        metrics.point_unallocatable_gpu_fraction,
-        metrics.point_used_node_count,
-        metrics.point_waiting_task_count,
-        metrics.point_completed_task_count,
-        metrics.point_fragmentation_rate,
-    ) == (None, None, None, None, None)
+    assert metrics.point is None
 
 
 def test_compute_experiment_metrics_has_no_point_fragmentation_rate_without_a_row_at_or_before_the_point() -> None:
@@ -1161,8 +1149,8 @@ def test_compute_experiment_metrics_has_no_point_fragmentation_rate_without_a_ro
         _point_at_five_seconds().transitions, [_frag_row(9, 300, 300, 0)], submission_point_percent=100
     )
 
-    assert metrics.point_fragmentation_rate is None
-    assert metrics.point_used_node_count == 0
+    assert metrics.point.fragmentation_rate is None
+    assert metrics.point.used_node_count == 0
 
 
 def test_compute_experiment_metrics_has_no_point_metric_when_no_node_has_a_gpu() -> None:
@@ -1172,7 +1160,7 @@ def test_compute_experiment_metrics_has_no_point_metric_when_no_node_has_a_gpu()
 
     metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
 
-    assert metrics.point_waiting_task_count is None
+    assert metrics.point is None
 
 
 def _devices_cluster_record() -> RecordBuilder:
@@ -1185,7 +1173,7 @@ def _devices_cluster_record() -> RecordBuilder:
 def test_compute_experiment_metrics_reads_a_record_whose_gpu_request_detail_is_a_device_count_when_no_percent_is_given() -> None:
     metrics = aggregate.compute_experiment_metrics(_devices_cluster_record().transitions, [])
 
-    assert metrics.point_unallocatable_gpu_fraction is None
+    assert metrics.point is None
 
 
 def test_compute_experiment_metrics_fails_naming_the_task_whose_gpu_request_detail_has_no_shares_when_a_percent_is_given() -> None:
@@ -1663,7 +1651,7 @@ def test_compute_experiment_metrics_counts_only_the_capacity_of_the_nodes_regist
 
     metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
 
-    assert metrics.point_unallocatable_gpu_fraction == pytest.approx(0.0)
+    assert metrics.point.unallocatable_gpu_fraction == pytest.approx(0.0)
 
 
 def test_compute_experiment_metrics_does_not_move_the_point_for_a_task_that_asks_for_no_gpu() -> None:
@@ -1675,7 +1663,7 @@ def test_compute_experiment_metrics_does_not_move_the_point_for_a_task_that_asks
 
     metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
 
-    assert metrics.point_waiting_task_count == 4
+    assert metrics.point.waiting_task_count == 4
 
 
 # --- run: the fragmentation series of each record ---
