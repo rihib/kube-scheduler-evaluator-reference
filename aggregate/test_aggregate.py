@@ -293,7 +293,9 @@ class RecordBuilder:
         self._write(time, "register_node", node_id, state="resource_capacity", after=capacity)
         return self
 
-    def create_task(self, time, task_id, instance_id, cpu="1", memory="0", gpu="0", gpu_shares: list[str] | None = None) -> RecordBuilder:
+    def create_task(
+        self, time, task_id, instance_id, cpu="1", memory="0", gpu="0", gpu_shares: list[str] | None = None, request_detail: dict | None = None
+    ) -> RecordBuilder:
         immutable = {
             "owner": "u1",
             "group": "g1",
@@ -304,6 +306,8 @@ class RecordBuilder:
         }
         if gpu_shares is not None:
             immutable["request_detail"] = {"gpu": {"shares": gpu_shares}}
+        if request_detail is not None:
+            immutable["request_detail"] = request_detail
         self._write(time, "create_task", instance_id, task_id=task_id, state="instance_status", after="pending", task_immutable=immutable)
         self._write(time, "create_task", instance_id, task_id=task_id, state="assigned_node", after=None)
         return self
@@ -1169,6 +1173,24 @@ def test_compute_experiment_metrics_has_no_point_metric_when_no_node_has_a_gpu()
     metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
 
     assert metrics.point_waiting_task_count is None
+
+
+def _devices_cluster_record() -> RecordBuilder:
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"gpu#0": "1000"})
+    b.create_task(0, "task-1", "instance-1", request_detail={"gpu": 1, "fpga": 1})
+    return b
+
+
+def test_compute_experiment_metrics_reads_a_record_whose_gpu_request_detail_is_a_device_count_when_no_percent_is_given() -> None:
+    metrics = aggregate.compute_experiment_metrics(_devices_cluster_record().transitions, [])
+
+    assert metrics.point_unallocatable_gpu_fraction is None
+
+
+def test_compute_experiment_metrics_fails_naming_the_task_whose_gpu_request_detail_has_no_shares_when_a_percent_is_given() -> None:
+    with pytest.raises(ValueError, match="task-1"):
+        aggregate.compute_experiment_metrics(_devices_cluster_record().transitions, [], submission_point_percent=100)
 
 
 # --- run: schedulers and iterations of any number, the report ---
