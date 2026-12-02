@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
+	"strings"
 	"time"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
@@ -30,6 +31,7 @@ func Build(nodesCSV, podsCSV io.Reader, p Params) ([]definition.Event, Summary, 
 		return nil, Summary{}, err
 	}
 	rng := rand.New(rand.NewSource(p.Seed))
+	pods = withoutPending(pods)
 
 	var events []definition.Event
 	var capacityMilli int64
@@ -44,6 +46,16 @@ func Build(nodesCSV, podsCSV io.Reader, p Params) ([]definition.Event, Summary, 
 		events = append(events, definition.NewEvent(definition.EventTypeCreate, alibaba.NewReplicaSet(pod, 1), 0))
 	}
 	return events, Summary{}, nil
+}
+
+func withoutPending(pods []clusterdata.PodRecord) []clusterdata.PodRecord {
+	var kept []clusterdata.PodRecord
+	for _, p := range pods {
+		if !strings.EqualFold(p.Phase, "Pending") {
+			kept = append(kept, p)
+		}
+	}
+	return kept
 }
 
 func gpuRequestMilli(p clusterdata.PodRecord) int64 {
