@@ -11,7 +11,6 @@ import (
 	"io"
 	"math"
 	"os"
-	"strconv"
 	"strings"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/experiments/fgd-tetris/scenario"
@@ -21,8 +20,6 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 )
-
-const traceName = "openb"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stderr, nil, nil))
@@ -66,9 +63,9 @@ func run(
 		return 1
 	}
 
-	inputID := clusterdata.InputID(*podsPath)
-	if !strings.HasPrefix(inputID, traceName) {
-		fmt.Fprintf(stderr, "run: --pods file name %q does not start with the %s trace name; this command only supports the %s trace\n", inputID, traceName, traceName)
+	inputID, err := clusterdata.OpenbInputID(*podsPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "run: %v\n", err)
 		return 2
 	}
 
@@ -96,8 +93,5 @@ func run(
 }
 
 func scenarioName(rho float64) string {
-	rhoLabel := strconv.FormatFloat(rho, 'f', -1, 64)
-	rhoLabel = strings.ReplaceAll(rhoLabel, "-", "neg")
-	rhoLabel = strings.ReplaceAll(rhoLabel, ".", "p")
-	return fmt.Sprintf("fgd-tetris-rho%s", rhoLabel)
+	return "fgd-tetris-rho" + clusterdata.IDPart(rho)
 }
