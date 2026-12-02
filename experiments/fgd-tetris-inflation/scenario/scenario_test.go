@@ -142,3 +142,22 @@ func TestBuild_ShufflesPodsInsteadOfOrderingThemByCreationTime(t *testing.T) {
 		t.Errorf("pod order = %v, want a shuffled order, not the creation_time order", names)
 	}
 }
+
+func TestBuild_SubmitsTheFirstPodAtOnceAndEveryOtherPodOneIntervalAfterThePrevious(t *testing.T) {
+	params := defaultParams()
+	params.Inflation = 3.0
+	params.Interval = 250 * time.Microsecond
+	events, _ := mustBuild(t,
+		"openb-node-a,8000,65536,1,V100M16\n",
+		"openb-pod-0,1000,1024,1,1000,,LS,Running,0,1000,0\n",
+		params)
+
+	var intervals []time.Duration
+	for _, e := range podCreates(events) {
+		intervals = append(intervals, e.Interval())
+	}
+	want := []time.Duration{0, 250 * time.Microsecond, 250 * time.Microsecond}
+	if !slices.Equal(intervals, want) {
+		t.Errorf("pod intervals = %v, want %v", intervals, want)
+	}
+}
