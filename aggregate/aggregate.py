@@ -17,6 +17,7 @@ import csv
 import io
 import itertools
 import json
+import math
 import re
 import statistics
 import sys
@@ -1111,8 +1112,8 @@ def _text_field(obj: dict, name: str, where: str) -> str:
 
 def parse_report_text(text: str) -> ReportText:
     """Parses the JSON text of a report: {"title", "metric_origins", "predictions":
-    {"intro", "items": [{"id", "metric", "left", "right", "claim"}], "note"}, "limitations"}.
-    Only the title is required. Raises ValueError for anything else the report cannot use."""
+    {"intro", "items": [{"id", "metric", "left", "right", "claim"}], "note"}, "limitations",
+    "submission_point_percent", "metrics"}. Only the title is required. Raises ValueError for anything else the report cannot use."""
     doc = json.loads(text)
     if not isinstance(doc, dict):
         raise ValueError("the report text is not a JSON object")  # noqa: TRY004
@@ -1132,7 +1133,19 @@ def parse_report_text(text: str) -> ReportText:
     for name in ("intro", "note"):
         if not isinstance(predictions_doc.get(name, ""), str):
             raise ValueError(f"'predictions.{name}' is not a string")  # noqa: TRY004
-    unknown = [m for m in origins if not _is_origin_key(m)] + [p.metric for p in predictions if not _is_prediction_metric_key(p.metric)]
+    percent = doc.get("submission_point_percent")
+    if percent is not None and (
+        isinstance(percent, bool) or not isinstance(percent, int | float) or not math.isfinite(percent) or percent <= 0
+    ):
+        raise ValueError("'submission_point_percent' is not a positive finite number")
+    listed = doc.get("metrics")
+    if listed is not None and (not isinstance(listed, list) or not all(isinstance(item, str) for item in listed)):
+        raise ValueError("'metrics' is not a list of strings")
+    unknown = (
+        [m for m in origins if not _is_origin_key(m)]
+        + [p.metric for p in predictions if not _is_prediction_metric_key(p.metric)]
+        + [m for m in listed or [] if not _is_origin_key(m)]
+    )
     if unknown:
         raise ValueError(f"not a metric of the report: {', '.join(sorted(set(unknown)))}")
     limitations = doc.get("limitations", [])
@@ -1145,7 +1158,8 @@ def parse_report_text(text: str) -> ReportText:
         predictions=predictions,
         predictions_note=predictions_doc.get("note", ""),
         limitations=tuple(limitations),
-        submission_point_percent=doc.get("submission_point_percent"),
+        submission_point_percent=percent,
+        metrics=None if listed is None else tuple(listed),
     )
 
 
@@ -1262,9 +1276,10 @@ def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int) ->
     limitations the experiment wrote."""
     ordered = sorted(runs, key=lambda run: (run.scheduler, run.iteration))
     rows = _metric_rows(ordered, text.submission_point_percent)
+    shown = [row for row in rows if text.metrics is None or row.origin_key in text.metrics]
     lines = [f"# {text.title}", ""]
-    lines += _render_metrics_table(ordered, rows, text)
-    lines += _render_differences(ordered, rows, seed=seed)
+    lines += _render_metrics_table(ordered, shown, text)
+    lines += _render_differences(ordered, shown, seed=seed)
     if text.predictions:
         lines += _render_predictions(ordered, rows, text, seed=seed)
     if text.limitations:
