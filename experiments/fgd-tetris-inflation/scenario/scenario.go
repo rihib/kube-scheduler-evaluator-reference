@@ -52,6 +52,9 @@ func Build(nodesCSV, podsCSV io.Reader, p Params) ([]definition.Event, Summary, 
 		}
 	}
 
+	if !anyGPURequest(pods) {
+		return nil, Summary{}, errors.New("scenario: no pod asks for a GPU, so there is nothing to inflate")
+	}
 	inflated := inflate(pods, capacityMilli, p.Inflation, rng)
 	if err := checkSubmissionEndsBeforeShortestPodFinishes(inflated, p); err != nil {
 		return nil, Summary{}, err
@@ -87,6 +90,15 @@ func checkSubmissionEndsBeforeShortestPodFinishes(pods []clusterdata.PodRecord, 
 
 func seconds(s float64) time.Duration {
 	return time.Duration(s * float64(time.Second))
+}
+
+func anyGPURequest(pods []clusterdata.PodRecord) bool {
+	for _, p := range pods {
+		if gpuRequestMilli(p) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func withoutPending(pods []clusterdata.PodRecord) []clusterdata.PodRecord {
