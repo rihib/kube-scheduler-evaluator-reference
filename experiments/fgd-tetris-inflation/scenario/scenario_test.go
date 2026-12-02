@@ -77,3 +77,27 @@ func TestBuild_UsesEveryGPUNodeAndNoOther(t *testing.T) {
 		t.Errorf("created nodes = %v, want %v", names, want)
 	}
 }
+
+func TestBuild_AddsCopiesUntilTheNextOneWouldExceedTheInflatedCapacity(t *testing.T) {
+	params := defaultParams()
+	params.Inflation = 1.5
+	events, _ := mustBuild(t,
+		"openb-node-a,8000,65536,2,V100M16\n",
+		"openb-pod-0,1000,1024,1,1000,,LS,Running,0,1000,0\n",
+		params)
+
+	names := podNames(events)
+	if len(names) != 3 {
+		t.Fatalf("pod count = %d (%v), want 3: the original and two copies, since a third copy would make 4000 > 2000*1.5", len(names), names)
+	}
+	seen := map[string]bool{}
+	for _, name := range names {
+		if seen[name] {
+			t.Errorf("pod name %q appears twice in %v, want unique names", name, names)
+		}
+		seen[name] = true
+	}
+	if !seen["openb-pod-0"] {
+		t.Errorf("pod names = %v, want the original openb-pod-0 among them", names)
+	}
+}
