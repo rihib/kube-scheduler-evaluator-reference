@@ -1,7 +1,9 @@
 package scenario
 
 import (
+	"fmt"
 	"io"
+	"math/rand"
 	"time"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
@@ -23,11 +25,45 @@ func Build(nodesCSV, podsCSV io.Reader, p Params) ([]definition.Event, Summary, 
 	if err != nil {
 		return nil, Summary{}, err
 	}
+	pods, err := clusterdata.ReadPods(podsCSV)
+	if err != nil {
+		return nil, Summary{}, err
+	}
+	rng := rand.New(rand.NewSource(p.Seed))
+
 	var events []definition.Event
+	var capacityMilli int64
 	for _, n := range records {
 		if n.GPUCount > 0 {
+			capacityMilli += n.GPUCount * 1000
 			events = append(events, definition.NewEvent(definition.EventTypeCreate, alibaba.NewNode(n), 0))
 		}
 	}
+
+	for _, pod := range inflate(pods, capacityMilli, p.Inflation, rng) {
+		events = append(events, definition.NewEvent(definition.EventTypeCreate, alibaba.NewReplicaSet(pod, 1), 0))
+	}
 	return events, Summary{}, nil
+}
+
+func gpuRequestMilli(p clusterdata.PodRecord) int64 {
+	return p.GPUMilli * p.GPUCount
+}
+
+func inflate(pods []clusterdata.PodRecord, capacityMilli int64, inflation float64, rng *rand.Rand) []clusterdata.PodRecord {
+	limit := float64(capacityMilli) * inflation
+	total := int64(0)
+	for _, p := range pods {
+		total += gpuRequestMilli(p)
+	}
+	result := append([]clusterdata.PodRecord(nil), pods...)
+	for copies := 1; ; copies++ {
+		picked := pods[rng.Intn(len(pods))]
+		if float64(total+gpuRequestMilli(picked)) > limit {
+			return result
+		}
+		total += gpuRequestMilli(picked)
+		picked.Name = fmt.Sprintf("%s-copy-%d", picked.Name, copies)
+		result = append(result, picked)
+	}
 }
