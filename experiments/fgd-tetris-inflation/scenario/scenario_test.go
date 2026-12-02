@@ -1,6 +1,8 @@
 package scenario
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -119,5 +121,24 @@ func TestBuild_LeavesPendingPodsOutAndNeverCopiesThem(t *testing.T) {
 		if !strings.HasPrefix(name, "openb-pod-running") {
 			t.Errorf("pod name %q, want only the running pod and its copies", name)
 		}
+	}
+}
+
+func TestBuild_ShufflesPodsInsteadOfOrderingThemByCreationTime(t *testing.T) {
+	var pods strings.Builder
+	var creationOrder []string
+	for i := 0; i < 12; i++ {
+		name := fmt.Sprintf("openb-pod-%02d", i)
+		creationOrder = append(creationOrder, name)
+		fmt.Fprintf(&pods, "%s,1000,1024,1,1000,,LS,Running,%d,%d,%d\n", name, i*10, i*10+500, i*10)
+	}
+	events, _ := mustBuild(t, "openb-node-a,64000,524288,12,V100M16\n", pods.String(), defaultParams())
+
+	names := podNames(events)
+	if len(names) != 12 {
+		t.Fatalf("pod count = %d, want the 12 originals and no copies", len(names))
+	}
+	if slices.Equal(names, creationOrder) {
+		t.Errorf("pod order = %v, want a shuffled order, not the creation_time order", names)
 	}
 }
