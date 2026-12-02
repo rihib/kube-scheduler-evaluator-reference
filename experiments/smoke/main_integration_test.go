@@ -15,7 +15,6 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator-reference/internal/gitrepo"
 )
 
-// repoRoot is this repository's root, resolved before any test changes directory.
 var repoRoot = func() string {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -24,15 +23,11 @@ var repoRoot = func() string {
 	return root
 }()
 
-// runScenario runs the named scenario once with kube-scheduler's default profile, with
-// the record in a temporary directory, and returns the lines of the record after its
-// header. No metrics destination is given.
 func runScenario(t *testing.T, scenario string) []map[string]any {
 	t.Helper()
 	return runScenarioWith(t, scenario, "default")
 }
 
-// runScenarioWith is runScenario with the scheduler named by schedulers.
 func runScenarioWith(t *testing.T, scenario, schedulers string) []map[string]any {
 	t.Helper()
 	outDir := runScenarioInto(t, scenario, schedulers)
@@ -56,8 +51,6 @@ func runScenarioWith(t *testing.T, scenario, schedulers string) []map[string]any
 	return lines
 }
 
-// runScenarioInto runs the named scenario once with the scheduler named by schedulers and
-// returns the temporary directory its record was written to.
 func runScenarioInto(t *testing.T, scenario, schedulers string) string {
 	t.Helper()
 	gitrepo.Init(t)
@@ -96,8 +89,6 @@ func timeOf(t *testing.T, line map[string]any) time.Time {
 	return parsed
 }
 
-// サービスのシナリオは、run が失敗せずに最後まで進み、記録では、そのインスタンスが
-// 置かれてから 100 秒後に「完了」ではなく「削除」で終わる。
 func TestRun_ServiceEndsWithDeleteNotComplete(t *testing.T) {
 	lines := runScenario(t, "service")
 
@@ -113,8 +104,6 @@ func TestRun_ServiceEndsWithDeleteNotComplete(t *testing.T) {
 	}
 }
 
-// 消さないサービスのシナリオは、run が失敗せずに終わり、そのインスタンスの最後の状態は
-// 「動いている」のまま（完了も削除も記録されない）。
 func TestRun_UnfinishedServiceStaysRunning(t *testing.T) {
 	lines := runScenario(t, "unfinished-service")
 
@@ -128,7 +117,6 @@ func TestRun_UnfinishedServiceStaysRunning(t *testing.T) {
 	}
 }
 
-// ジョブのシナリオは、2 つのタスクの job_id が同じ（持ち主の uid）で、task_id は別になる。
 func TestRun_JobTasksShareTheJobID(t *testing.T) {
 	lines := runScenario(t, "job")
 
@@ -150,10 +138,6 @@ func TestRun_JobTasksShareTheJobID(t *testing.T) {
 	}
 }
 
-// 2 種類のデバイスのシナリオを、Alibaba の形と違う 2 つのアダプターを渡して Tetris で
-// 流すと、run が最後まで進み、記録のノードの容量と Pod の割当に gpu#… と fpga#… の
-// 両方のキーが、タスクの作成の行の request_detail に 2 種類の要求が出る。Tetris も
-// evaluator も、デバイスの書き方を知らない。
 func TestRun_DevicesRecordsTheKeysAndTheRequestsOfBothKinds(t *testing.T) {
 	lines := runScenarioWith(t, "devices", "tetris")
 
@@ -195,15 +179,10 @@ func TestRun_DevicesRecordsTheKeysAndTheRequestsOfBothKinds(t *testing.T) {
 	}
 }
 
-// The record of the devices scenario, whose nodes and Pods have two kinds of devices, is read
-// by the aggregation as it is: the keys and the request detail of the second kind are no
-// reason for it to fail, and the run gets its column in the report.
 func TestRun_DevicesRecordCanBeAggregated(t *testing.T) {
 	recordsDir := runScenarioInto(t, "devices", "tetris")
 	reportDir := t.TempDir()
 
-	// aggregate.py is a script with inline dependencies that uv resolves. Without uv this
-	// check would silently vanish, so the test fails instead of skipping.
 	aggregate := filepath.Join(repoRoot, "aggregate", "aggregate.py")
 	cmd := exec.Command("uv", "run", aggregate, "--records-dir="+recordsDir, "--output-dir="+reportDir)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -219,8 +198,6 @@ func TestRun_DevicesRecordCanBeAggregated(t *testing.T) {
 	}
 }
 
-// 配置の制約のシナリオを、制約を見るスケジューラで流すと、run が最後まで進み、
-// 記録では Pod が zone=a のノードに置かれて完了する。
 func TestRun_ConstraintPlacedOnTheMatchingNodeByTheSchedulerThatReadsIt(t *testing.T) {
 	lines := runScenarioWith(t, "constraint", "zone-aware")
 
@@ -238,9 +215,6 @@ func TestRun_ConstraintPlacedOnTheMatchingNodeByTheSchedulerThatReadsIt(t *testi
 	}
 }
 
-// 制約を無視して zone=b に置くスケジューラは、その決定を適用せずに run が失敗する
-// （どの Pod のどの制約を破ったかは evaluator のログに出る。Apply の文面は単体テストで確かめる）。
-// 制約を破る配置は記録に入らない。
 func TestRun_ConstraintViolatedByTheSchedulerThatIgnoresItFailsTheRun(t *testing.T) {
 	gitrepo.Init(t)
 	outDir := t.TempDir()
@@ -251,8 +225,6 @@ func TestRun_ConstraintViolatedByTheSchedulerThatIgnoresItFailsTheRun(t *testing
 	if code == 0 {
 		t.Fatalf("exit code = 0, want a failure (stderr: %s)", stderr.String())
 	}
-	// The run must have started and been stopped by the refused decision, not by an
-	// unknown scheduler or scenario (those exit with 2 before any record exists).
 	if code == 2 || !strings.Contains(stderr.String(), "Zone-blind") {
 		t.Errorf("exit code = %d, stderr = %q, want the Zone-blind run to have started and failed", code, stderr.String())
 	}

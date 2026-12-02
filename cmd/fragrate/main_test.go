@@ -9,12 +9,6 @@ import (
 	"testing"
 )
 
-// The tests call run with the arguments the command takes (--record and --output),
-// the way an experimenter does, and read the CSV it writes. The records are written by
-// hand in the shape the evaluator writes them, so that one test's record shows what
-// that test is about.
-
-// recordBuilder writes the lines of a record body, numbering them in order.
 type recordBuilder struct {
 	lines []string
 }
@@ -32,19 +26,14 @@ func (r *recordBuilder) add(seconds int, fields string) *recordBuilder {
 	return r
 }
 
-// registerNode registers a node with the given capacity, a JSON object of quantities (a
-// GPU is a bare number of milli-GPU, as the evaluator writes it).
 func (r *recordBuilder) registerNode(seconds int, node, capacity string) *recordBuilder {
 	return r.add(seconds, fmt.Sprintf(`"operation":"register_node","component_id":%q,"state":"resource_capacity","after":%s`, node, capacity))
 }
 
-// labelNode gives a node the labels the evaluator records as its node_attribute.
 func (r *recordBuilder) labelNode(seconds int, node, labels string) *recordBuilder {
 	return r.add(seconds, fmt.Sprintf(`"operation":"register_node","component_id":%q,"state":"node_attribute","after":%s`, node, labels))
 }
 
-// createTask creates a task whose first instance is pending. request and detail are the JSON of
-// the task's resource_request and request_detail.
 func (r *recordBuilder) createTask(seconds int, instance, task, request, detail string) *recordBuilder {
 	immutable := fmt.Sprintf(`"resource_request":%s`, request)
 	if detail != "" {
@@ -57,7 +46,6 @@ func (r *recordBuilder) recreate(seconds int, instance, task string) *recordBuil
 	return r.add(seconds, fmt.Sprintf(`"operation":"recreate","component_id":%q,"task_id":%q,"state":"instance_status","after":"pending"`, instance, task))
 }
 
-// bind places an instance on a node with the given allocation, and starts it.
 func (r *recordBuilder) bind(seconds int, instance, task, node, allocated string) *recordBuilder {
 	r.add(seconds, fmt.Sprintf(`"operation":"assign_node","component_id":%q,"task_id":%q,"state":"assigned_node","after":%q`, instance, task, node))
 	r.add(seconds, fmt.Sprintf(`"operation":"assign_node","component_id":%q,"task_id":%q,"state":"allocated_resource","state_key":%q,"after":%s`, node, task, instance, allocated))
@@ -88,8 +76,6 @@ func writeTempFile(t *testing.T, name, content string) string {
 	return path
 }
 
-// runFragrate runs the command on a record text and returns its exit code, what it wrote to
-// stderr, and the CSV rows it wrote (the header line left out; nil if it wrote none).
 func runFragrate(t *testing.T, record string) (code int, stderr string, rows []string) {
 	t.Helper()
 	recordPath := writeTempFile(t, "record.jsonl", record)
@@ -108,7 +94,6 @@ func runFragrate(t *testing.T, record string) (code int, stderr string, rows []s
 	return code, errBuf.String(), lines[1:]
 }
 
-// mustRun runs the command on a record text and requires it to succeed.
 func mustRun(t *testing.T, record *recordBuilder) []string {
 	t.Helper()
 	code, stderr, rows := runFragrate(t, record.text())
@@ -118,7 +103,6 @@ func mustRun(t *testing.T, record *recordBuilder) []string {
 	return rows
 }
 
-// wantRows requires rows to be, in order, one row for each of the given times and values.
 func wantRows(t *testing.T, rows []string, want ...string) {
 	t.Helper()
 	if len(rows) != len(want) {
@@ -144,10 +128,6 @@ const (
 	allocatedHalf = `{"cpu":"0","gpu#0":"500"}`
 )
 
-// The command needs only a record: a half-GPU Pod and a CPU-only Pod arrive on a node with
-// one GPU, and the half-GPU Pod is placed ten seconds later. The arrival distribution is
-// the two Pods' requests, half and half. A CPU-only class can never use the GPU, so half of
-// the free GPU is lost to it; the half-GPU class fits.
 func TestRun_WritesTheFragmentationSeriesOfARecordAlone(t *testing.T) {
 	record := newRecord().
 		registerNode(0, "n0", oneGPUNode).
@@ -227,8 +207,6 @@ func TestRun_FailsWhenTheRecordIsEmpty(t *testing.T) {
 	}
 }
 
-// A capacity that cannot be read is an error, not an empty node: a node whose GPU went
-// missing from the series without a word would make every later number wrong.
 func TestRun_FailsWhenAGPUCapacityIsNotAnInteger(t *testing.T) {
 	code, stderr, _ := runFragrate(t, newRecord().registerNode(0, "n0", `{"cpu":"1","gpu#0":"half"}`).text())
 
@@ -290,7 +268,6 @@ func TestRun_FailsWhenATasksGPURequestDetailIsNotOneTheAdapterWrites(t *testing.
 	}
 }
 
-// A task that asks for nothing at all has no resource_request in the record. It asks for no CPU.
 func TestRun_ReadsATaskWithoutAResourceRequestAsAskingForNoCPU(t *testing.T) {
 	record := newRecord().
 		registerNode(0, "n0", oneGPUNode).
@@ -301,8 +278,6 @@ func TestRun_ReadsATaskWithoutAResourceRequestAsAskingForNoCPU(t *testing.T) {
 	wantRows(t, rows, row(0, 0, 1000, 500))
 }
 
-// When a Pod completes and its allocation is released, the free GPU returns (a release that
-// is not applied leaves the free share at 500 at t=15).
 func TestRun_ReturnsTheFreeGPUWhenAnAllocationIsReleased(t *testing.T) {
 	record := newRecord().
 		registerNode(0, "n0", oneGPUNode).
@@ -320,7 +295,6 @@ func TestRun_ReturnsTheFreeGPUWhenAnAllocationIsReleased(t *testing.T) {
 	)
 }
 
-// A node with no GPU takes no part in the series: its CPU does not count as free GPU.
 func TestRun_LeavesANodeWithoutGPUsOutOfTheSeries(t *testing.T) {
 	record := newRecord().
 		registerNode(0, "n0", oneGPUNode).
@@ -336,8 +310,6 @@ func TestRun_LeavesANodeWithoutGPUsOutOfTheSeries(t *testing.T) {
 	)
 }
 
-// Each task's own request is the one that counts while it waits: once the first Pod is
-// placed, what is pending is the second Pod's 700 and not the first Pod's 300.
 func TestRun_CountsEachWaitingTasksOwnRequest(t *testing.T) {
 	record := newRecord().
 		registerNode(0, "n0", oneGPUNode).
@@ -353,7 +325,6 @@ func TestRun_CountsEachWaitingTasksOwnRequest(t *testing.T) {
 	)
 }
 
-// A request for two GPUs of a share each counts both while it waits.
 func TestRun_CountsTheShareOfEveryGPUOfAWaitingRequest(t *testing.T) {
 	record := newRecord().
 		registerNode(0, "n0", `{"cpu":"1","gpu#0":"1000","gpu#1":"1000"}`).
@@ -364,8 +335,6 @@ func TestRun_CountsTheShareOfEveryGPUOfAWaitingRequest(t *testing.T) {
 	wantRows(t, rows, row(0, 0, 2000, 1000))
 }
 
-// The fragmentation and the free GPU of every GPU node are summed (neither overwritten
-// nor counted twice).
 func TestRun_SumsTheSeriesAcrossGPUNodes(t *testing.T) {
 	record := newRecord().
 		registerNode(0, "n0", oneGPUNode).
@@ -392,8 +361,6 @@ func TestRun_DropsADeregisteredNodeFromTheSeries(t *testing.T) {
 	)
 }
 
-// A node that goes away with an allocation takes the allocation with it: the free GPU does
-// not turn negative, nor stay at the half it had.
 func TestRun_DropsTheAllocationOfADeregisteredNode(t *testing.T) {
 	record := newRecord().
 		registerNode(0, "n0", oneGPUNode).
@@ -411,7 +378,6 @@ func TestRun_DropsTheAllocationOfADeregisteredNode(t *testing.T) {
 	)
 }
 
-// An instance deleted while it waits stops being pending.
 func TestRun_StopsCountingAnInstanceDeletedWhileItWaits(t *testing.T) {
 	record := newRecord().
 		registerNode(0, "n0", oneGPUNode).
@@ -428,8 +394,6 @@ func TestRun_StopsCountingAnInstanceDeletedWhileItWaits(t *testing.T) {
 	)
 }
 
-// A recreated instance waits with the request of its task, and is not a new arrival: the
-// distribution counts the task once.
 func TestRun_CountsARecreatedInstanceAsWaitingWithItsTasksRequest(t *testing.T) {
 	record := newRecord().
 		registerNode(0, "n0", oneGPUNode).
@@ -447,9 +411,6 @@ func TestRun_CountsARecreatedInstanceAsWaitingWithItsTasksRequest(t *testing.T) 
 	)
 }
 
-// A Pod constrained to a GPU model cannot use a node of another model, and the model of a
-// node is the one its record gives as the node's labels. Half the Pods ask for a model the node
-// is not, so that half of the distribution loses the whole free GPU.
 func TestRun_LosesTheFreeGPUToARequestOfAnotherModel(t *testing.T) {
 	record := newRecord().
 		registerNode(0, "n0", `{"cpu":"10","gpu#0":"1000"}`).
@@ -474,7 +435,6 @@ func TestRun_KeepsTheFreeGPUForARequestThatListsTheModelOfTheNode(t *testing.T) 
 	wantRows(t, rows, row(0, 0, 1000, 1000))
 }
 
-// A node whose record names no model is of none, so no Pod that names a model can use it.
 func TestRun_LosesTheFreeGPUOfANodeWithoutAModelToARequestThatNamesOne(t *testing.T) {
 	record := newRecord().
 		registerNode(0, "n0", `{"cpu":"10","gpu#0":"1000"}`).
@@ -486,8 +446,6 @@ func TestRun_LosesTheFreeGPUOfANodeWithoutAModelToARequestThatNamesOne(t *testin
 	wantRows(t, rows, row(0, 1000, 1000, 1000))
 }
 
-// The record of a run with devices of another kind next to the GPU is read the same: the
-// keys and the request detail of the other kind are no part of the series.
 func TestRun_LeavesDevicesOfAnotherKindOutOfTheSeries(t *testing.T) {
 	record := newRecord().
 		registerNode(0, "n0", `{"cpu":"1","gpu#0":"1000","fpga#0":"1","fpga#1":"1"}`).
@@ -503,8 +461,6 @@ func TestRun_LeavesDevicesOfAnotherKindOutOfTheSeries(t *testing.T) {
 	)
 }
 
-// A Pod that asks for more CPU than the node has cannot use the node's GPU, however much of
-// it is free: all of it counts as fragmented.
 func TestRun_LosesTheFreeGPUToARequestThatAsksForMoreCPUThanTheNodeHas(t *testing.T) {
 	record := newRecord().
 		registerNode(0, "n0", oneGPUNode).
@@ -515,8 +471,6 @@ func TestRun_LosesTheFreeGPUToARequestThatAsksForMoreCPUThanTheNodeHas(t *testin
 	wantRows(t, rows, row(0, 1000, 1000, 500))
 }
 
-// The CPU an allocation takes is no longer free: after the first Pod takes the node's whole
-// CPU, the second Pod of the same request cannot be hosted and the free half GPU is fragmented.
 func TestRun_TakesTheCPUOfAnAllocationOutOfTheNodesFreeCPU(t *testing.T) {
 	oneCPU := `{"cpu":"1"}`
 	record := newRecord().
@@ -533,8 +487,6 @@ func TestRun_TakesTheCPUOfAnAllocationOutOfTheNodesFreeCPU(t *testing.T) {
 	)
 }
 
-// The lines of a record are replayed in the order they were written, whatever order they are
-// in the file.
 func TestRun_ReplaysLinesInTheOrderTheyWereWritten(t *testing.T) {
 	ordered := newRecord().
 		registerNode(0, "n0", oneGPUNode).

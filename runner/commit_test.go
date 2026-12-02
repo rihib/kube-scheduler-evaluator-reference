@@ -5,7 +5,6 @@ import (
 	"testing"
 )
 
-// ビルド情報に vcs.revision があれば、それを reference のコミットとして使う。
 func TestReferenceCommitFrom_UsesVCSRevisionWhenPresent(t *testing.T) {
 	commit, found := referenceCommitFrom(&debug.BuildInfo{
 		Settings: []debug.BuildSetting{{Key: "vcs.revision", Value: "abc123"}},
@@ -15,8 +14,6 @@ func TestReferenceCommitFrom_UsesVCSRevisionWhenPresent(t *testing.T) {
 	}
 }
 
-// vcs.revision が無ければ（go test のバイナリなど）、呼び出し元が git に
-// フォールバックできるよう found = false を返す。
 func TestReferenceCommitFrom_ReportsNotFoundWithoutVCSRevision(t *testing.T) {
 	commit, found := referenceCommitFrom(&debug.BuildInfo{})
 	if found {
@@ -24,8 +21,6 @@ func TestReferenceCommitFrom_ReportsNotFoundWithoutVCSRevision(t *testing.T) {
 	}
 }
 
-// vcs.modified が true なら、汚れた作業ツリーから作られたバイナリだと分かる
-// よう、コミットに "-dirty" を付ける。
 func TestReferenceCommitFrom_MarksDirtyWhenVCSModified(t *testing.T) {
 	commit, found := referenceCommitFrom(&debug.BuildInfo{
 		Settings: []debug.BuildSetting{

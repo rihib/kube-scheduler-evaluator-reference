@@ -11,8 +11,6 @@ import (
 	"testing"
 )
 
-// 記録の置き場所だけを渡し、メトリクスの送り先を渡さずに、最後まで流れて記録が
-// できる。
 func TestRun_RunsExampleWithoutMetricsDestination(t *testing.T) {
 	gitrepo.Init(t)
 	outDir := t.TempDir()

@@ -13,8 +13,6 @@ import (
 	"testing"
 )
 
-// testdata is the repository's testdata directory, resolved before the test changes
-// directory.
 var testdata = func() string {
 	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata"))
 	if err != nil {
@@ -23,11 +21,6 @@ var testdata = func() string {
 	return dir
 }()
 
-// openb の形の数行の CSV（リポジトリに置いたもの）を --nodes・--pods で渡すと、
-// ネットワークに出ずに最後まで流れる。nvidia.com/gpu で GPU を求める upstream の
-// シナリオを、アダプター無しで流せるので、記録のノードの容量、GPU を求める Pod の
-// 要求と割当に nvidia.com/gpu が整数のまま出て、GPU の要らない Pod の要求と GPU の
-// 無いノードの容量には出ない。メトリクスの送り先は渡さない。
 func TestRun_RunsGPU2023FromLocalCSVsWithoutAdapter(t *testing.T) {
 	gitrepo.Init(t)
 	outDir := t.TempDir()
@@ -55,9 +48,9 @@ func TestRun_RunsGPU2023FromLocalCSVsWithoutAdapter(t *testing.T) {
 		t.Fatalf("failed to read record: %v", err)
 	}
 
-	capacityGPU := map[string]any{} // node name -> nvidia.com/gpu in its capacity (absent: no entry)
-	var requests []map[string]any   // each created task's resource_request
-	var allocatedGPU []any          // nvidia.com/gpu of each allocation
+	capacityGPU := map[string]any{}
+	var requests []map[string]any
+	var allocatedGPU []any
 	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n")[1:] {
 		var l struct {
 			Operation     string `json:"operation"`
@@ -110,14 +103,11 @@ func TestRun_RunsGPU2023FromLocalCSVsWithoutAdapter(t *testing.T) {
 	}
 }
 
-// asMap returns v as a JSON object, or nil if it is not one.
 func asMap(v any) map[string]any {
 	m, _ := v.(map[string]any)
 	return m
 }
 
-// CSV のパスが存在しなければ、どちらの一覧かを示して終了コードが 0 でなくなり、
-// 記録のファイルは 1 つもできない。
 func TestRun_FailsWhenACSVPathDoesNotExist(t *testing.T) {
 	gitrepo.Init(t)
 	nodes := filepath.Join(testdata, "openb", "openb_node_list_all_node.csv")

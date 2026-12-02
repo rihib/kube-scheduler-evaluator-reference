@@ -32,8 +32,6 @@ func hasKey(annotations map[string]string, suffix string) bool {
 	return false
 }
 
-// サービスのシナリオは、ノードと、実行時間を付けない 1 Pod の ReplicaSet を作り、
-// 100 秒後にその ReplicaSet を消す。
 func TestServiceEvents_CreatesAServiceAndDeletesItAfter100Seconds(t *testing.T) {
 	events := serviceEvents()
 
@@ -73,7 +71,6 @@ func TestServiceEvents_CreatesAServiceAndDeletesItAfter100Seconds(t *testing.T) 
 	}
 }
 
-// 消さないサービスのシナリオは、サービスを作るだけで、何も消さない。
 func TestUnfinishedServiceEvents_NeverDeletesTheService(t *testing.T) {
 	events := unfinishedServiceEvents()
 
@@ -91,7 +88,6 @@ func TestUnfinishedServiceEvents_NeverDeletesTheService(t *testing.T) {
 	}
 }
 
-// ジョブのシナリオは、同じ持ち主（controller）の ownerReference を付けた別名の ReplicaSet を 2 つ作る。
 func TestJobEvents_CreatesTwoReplicaSetsOfTheSameController(t *testing.T) {
 	created := replicaSetsOf(t, jobEvents(), definition.EventTypeCreate)
 
@@ -114,7 +110,6 @@ func TestJobEvents_CreatesTwoReplicaSetsOfTheSameController(t *testing.T) {
 	}
 }
 
-// 知らないシナリオの名前は、実行前に終了コード 2 で断り、選べる名前を知らせる。
 func TestRun_RefusesAnUnknownScenario(t *testing.T) {
 	var stderr bytes.Buffer
 
