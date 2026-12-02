@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/consts"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -185,5 +186,37 @@ func TestBuild_DeletesEveryNodeAfterTheLastPodWithTheFirstDeletionWaitingLongest
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("node deletions = %v, want %v", got, want)
+	}
+}
+
+func TestBuild_ScalesEveryPodsExecutionDurationByDurationScale(t *testing.T) {
+	cases := []struct {
+		name  string
+		scale float64
+		want  string
+	}{
+		{"1 より大きい倍率は実行時間を延ばす", 2, "33m20s"},
+		{"1 より小さい倍率は実行時間を縮める", 0.5, "8m20s"},
+		{"倍率 1 は実行時間を変えない", 1, "16m40s"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			params := defaultParams()
+			params.DurationScale = tc.scale
+			events, _ := mustBuild(t,
+				"openb-node-a,8000,65536,1,V100M16\n",
+				"openb-pod-0,1000,1024,1,1000,,LS,Running,0,1500,500\n",
+				params)
+
+			pods := podCreates(events)
+			if len(pods) != 1 {
+				t.Fatalf("pod count = %d, want 1", len(pods))
+			}
+			job := pods[0].Object().(*appsv1.ReplicaSet)
+			got := job.Spec.Template.Annotations[definition.ExecutionDurationAnnotationKey(consts.UserID)]
+			if got != tc.want {
+				t.Errorf("execution duration = %q, want %q (trace duration 1000s x %v)", got, tc.want, tc.scale)
+			}
+		})
 	}
 }
