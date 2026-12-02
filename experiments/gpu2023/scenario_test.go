@@ -101,7 +101,6 @@ func podIntervals(t *testing.T, events []definition.Event) []time.Duration {
 	return intervals
 }
 
-// 最初の Pod は待たず、以降の Pod は前の Pod との作成の時刻の差だけ待つ。
 func TestGPU2023Events_SubmitsPodsAtTheirTraceCreationTimes(t *testing.T) {
 	pods := gpu2023PodsHeader +
 		"openb-pod-0,1000,1024,0,0,,LS,Running,0,100,0\n" +
@@ -120,7 +119,6 @@ func TestGPU2023Events_SubmitsPodsAtTheirTraceCreationTimes(t *testing.T) {
 	}
 }
 
-// 前の Pod と作成の時刻が同じ Pod は、待たずに投入する。
 func TestGPU2023Events_SubmitsPodsCreatedAtTheSameTimeWithoutWaiting(t *testing.T) {
 	pods := gpu2023PodsHeader +
 		"openb-pod-0,1000,1024,0,0,,LS,Running,5,100,5\n" +

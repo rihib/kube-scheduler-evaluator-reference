@@ -46,10 +46,6 @@ func buildNode(name string, cpuMilli, memoryMiB, gpuCount int64, model string) *
 	return node
 }
 
-// podEvents reads the openb pod CSV and builds a Create event for every row. Each
-// event's interval is the gap between its pod's creation time and the previous pod's
-// (0 for the first), so the pods arrive in the order and at the pace the trace recorded
-// them.
 func podEvents(podList io.Reader, schedulerName string) ([]definition.Event, error) {
 	pods, err := clusterdata.ReadPods(podList)
 	if err != nil {
