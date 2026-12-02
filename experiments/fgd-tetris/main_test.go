@@ -665,3 +665,26 @@ func TestRun_BothSchedulersRecordsTellEachGPUOfANodeAndTheGPUsAPodAsksFor(t *tes
 		}
 	}
 }
+
+func TestRun_ExternalFlagRefusesASchedulerExternalModeCannotRunBeforeRunningAnything(t *testing.T) {
+	store := &fakeRecordStore{}
+
+	var stderr bytes.Buffer
+	code := run([]string{
+		"--nodes=" + writeTempCSV(t, "nodes.csv", runTestNodesCSV),
+		"--pods=" + writeTempCSV(t, runTestPodsFile, runTestPodsCSV),
+		"--shrink=1.0",
+		"--rho=0.02",
+		"--external", "--schedulers=tetris",
+	}, &stderr, store.factory, func() (string, error) { return "fake-reference-commit", nil })
+
+	if code == 0 {
+		t.Errorf("exit code = 0, want nonzero")
+	}
+	if !strings.Contains(stderr.String(), "cannot run these schedulers") || !strings.Contains(stderr.String(), ": tetris") {
+		t.Errorf("stderr = %q, want a refusal that names tetris", stderr.String())
+	}
+	if len(store.runs) != 0 {
+		t.Errorf("run count = %d, want 0", len(store.runs))
+	}
+}

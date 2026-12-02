@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -122,5 +123,22 @@ func TestRun_RefusesAnUnknownScenario(t *testing.T) {
 		if !strings.Contains(stderr.String(), known) {
 			t.Errorf("stderr = %q, want it to name %q", stderr.String(), known)
 		}
+	}
+}
+
+func TestRun_ExternalFlagRefusesASchedulerThisExperimentAddsBeforeRunningAnything(t *testing.T) {
+	outDir := t.TempDir()
+
+	var stderr bytes.Buffer
+	code := run([]string{"--scenario=constraint", "--external", "--schedulers=zone-aware", "--out=" + outDir}, &stderr)
+
+	if code == 0 {
+		t.Errorf("exit code = 0, want nonzero")
+	}
+	if !strings.Contains(stderr.String(), "zone-aware") {
+		t.Errorf("stderr = %q, want it to name zone-aware", stderr.String())
+	}
+	if entries, _ := os.ReadDir(outDir); len(entries) != 0 {
+		t.Errorf("records written = %d, want 0", len(entries))
 	}
 }

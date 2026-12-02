@@ -247,3 +247,24 @@ func TestRun_NoPodIsLeftPendingOrRunningAtTheEndOfEitherRecord(t *testing.T) {
 		}
 	}
 }
+
+func TestRun_ExternalFlagRefusesASchedulerExternalModeCannotRunBeforeRunningAnything(t *testing.T) {
+	store := &fakeRecordStore{}
+
+	var stderr bytes.Buffer
+	code := run([]string{
+		"--nodes=" + writeTempCSV(t, "nodes.csv", runTestNodesCSV),
+		"--pods=" + writeTempCSV(t, runTestPodsFile, runTestPodsCSV),
+		"--external", "--schedulers=tetris",
+	}, &stderr, store.factory, fakeCommit)
+
+	if code == 0 {
+		t.Errorf("exit code = 0, want nonzero")
+	}
+	if !strings.Contains(stderr.String(), "cannot run these schedulers") || !strings.Contains(stderr.String(), ": tetris") {
+		t.Errorf("stderr = %q, want a refusal that names tetris", stderr.String())
+	}
+	if len(store.runs) != 0 {
+		t.Errorf("run count = %d, want 0", len(store.runs))
+	}
+}
