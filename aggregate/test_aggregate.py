@@ -1504,6 +1504,50 @@ def test_run_puts_the_metrics_at_the_point_of_the_percent_the_report_text_names_
     assert _table_row(report, "投入量 100% の時点までに完了したタスクの数")[2:] == ["0.0000", "0.0000"]
 
 
+def test_run_gives_the_difference_of_the_metrics_at_the_point_between_the_schedulers(tmp_path: Path) -> None:
+    report_text = _write_point_report_text(tmp_path / "report.json")
+
+    report = _report_of(_point_run_texts(), "--report-text", str(report_text))
+
+    differences = report.split("## スケジューラの間の差")[1]
+    row = next(line for line in differences.splitlines() if line.startswith("| 投入量 100% の時点の割り当てられないGPUの割合 |"))
+    assert row == "| 投入量 100% の時点の割り当てられないGPUの割合 | -0.5000 |"
+
+
+def test_run_says_the_direction_of_a_prediction_on_a_metric_at_the_point(tmp_path: Path) -> None:
+    report_text = _write_point_report_text(
+        tmp_path / "report.json",
+        predictions={"items": [_prediction(metric="point_unallocatable_gpu_fraction", claim="割り当てられないGPUの割合はFGDの方が小さい")]},
+    )
+
+    report = _report_of(_point_run_texts(), "--report-text", str(report_text))
+
+    assert "- P1: 割り当てられないGPUの割合はFGDの方が小さい — 差 -0.5000（FGDの方が小さい）" in report
+
+
+def test_run_leaves_the_metrics_at_the_point_out_of_a_report_whose_text_names_no_percent(tmp_path: Path) -> None:
+    report_text = _write_point_report_text(tmp_path / "report.json")
+    text = json.loads(report_text.read_text(encoding="utf-8"))
+    del text["submission_point_percent"]
+    report_text.write_text(json.dumps(text, ensure_ascii=False), encoding="utf-8")
+
+    report = _report_of(_point_run_texts(), "--report-text", str(report_text))
+
+    assert "投入量" not in report
+
+
+def test_run_says_a_prediction_on_a_metric_at_the_point_is_not_available_when_the_report_text_names_no_percent(tmp_path: Path) -> None:
+    path = tmp_path / "report.json"
+    path.write_text(
+        json.dumps({"title": "t", "predictions": {"items": [_prediction(metric="point_used_node_count")]}}),
+        encoding="utf-8",
+    )
+
+    report = _report_of(_point_run_texts(), "--report-text", str(path))
+
+    assert "- P1: c — n/a（報告の文章に submission_point_percent が無いので、この指標は求めていない）" in report
+
+
 # --- run: the fragmentation series of each record ---
 
 
