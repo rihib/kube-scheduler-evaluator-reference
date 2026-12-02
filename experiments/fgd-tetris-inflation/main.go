@@ -20,6 +20,8 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 )
 
+const traceName = "openb"
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stderr, nil, nil))
 }
@@ -70,6 +72,12 @@ func run(
 		return 1
 	}
 
+	inputID := clusterdata.InputID(*podsPath)
+	if !strings.HasPrefix(inputID, traceName) {
+		fmt.Fprintf(stderr, "run: --pods file name %q does not start with the %s trace name; this command only supports the %s trace\n", inputID, traceName, traceName)
+		return 2
+	}
+
 	params := scenario.Params{Seed: *seed, Inflation: *inflation, Interval: *interval, DurationScale: *durationScale}
 	events, err := scenario.Build(strings.NewReader(string(nodesCSV)), strings.NewReader(string(podsCSV)), params)
 	if errors.Is(err, scenario.ErrSubmissionNotBeforeShortestPodFinishes) {
@@ -86,7 +94,7 @@ func run(
 		Schedulers:          runner.ParseSchedulers(*schedulers),
 		Iterations:          *iterations,
 		OutDir:              *outDir,
-		Identity:            scenario.Identity(clusterdata.InputID(*podsPath), params),
+		Identity:            scenario.Identity(inputID, params),
 		Adapters:            []adapter.Adapter{alibaba.Adapter{}},
 		MetricsURL:          *metricsURL,
 		RecordWriterFactory: recordWriterFactory,
