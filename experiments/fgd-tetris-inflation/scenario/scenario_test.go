@@ -280,3 +280,20 @@ func TestBuild_AcceptsALastSubmissionJustBeforeTheShortestExecutionDuration(t *t
 		t.Errorf("Build() error = %v, want none (last submission 8s < shortest duration 10s)", err)
 	}
 }
+
+func TestBuild_RefusesWhenNoPodAsksForAGPUBecauseNothingCouldInflateTheRequests(t *testing.T) {
+	cases := map[string]string{
+		"Pod が 1 つも無い":        "",
+		"Pending の Pod しか無い":  "openb-pod-pending,1000,1024,1,1000,,LS,Pending,0,0,\n",
+		"どの Pod も GPU を要求しない": "openb-pod-cpu,1000,1024,0,0,,LS,Running,0,1000,0\n",
+	}
+	for name, pods := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := build(t, "openb-node-a,8000,65536,2,V100M16\n", pods, defaultParams())
+
+			if err == nil || !strings.Contains(err.Error(), "GPU") {
+				t.Errorf("Build() error = %v, want an error that says no pod asks for a GPU", err)
+			}
+		})
+	}
+}
