@@ -462,8 +462,6 @@ func TestRun_LosesTheFreeGPUToARequestOfAnotherModel(t *testing.T) {
 	wantRows(t, rows, row(0, 500, 1000, 1000))
 }
 
-// A Pod constrained to a list of models ("|"-separated) can use a node of any one of them.
-// Both Pods name a list that holds the node's model, so none of the free GPU is lost.
 func TestRun_KeepsTheFreeGPUForARequestThatListsTheModelOfTheNode(t *testing.T) {
 	record := newRecord().
 		registerNode(0, "n0", `{"cpu":"10","gpu#0":"1000"}`).

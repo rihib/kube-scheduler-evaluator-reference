@@ -333,10 +333,6 @@ func TestBuild_ExecutionDurationIsDeletionMinusScheduled(t *testing.T) {
 	}
 }
 
-// ===== GPU の型（FGD と fragrate が読むキー） =====
-
-// ノードの GPU の型は、nodeAffinity が見るラベルとは別に、FGD と fragrate が読む
-// alibaba.ModelKey のラベルにも書かれる。
 func TestBuild_NodeModelIsAlsoWrittenUnderModelKey(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,V100M16\n")
 	podsCSV := strings.NewReader(podsCSVHeader + "openb-pod-0000,1000,1024,1,1000,,LS,Running,0,100,10\n" +
@@ -356,7 +352,6 @@ func TestBuild_NodeModelIsAlsoWrittenUnderModelKey(t *testing.T) {
 	}
 }
 
-// 型の無いノードには、alibaba.ModelKey のラベルを書かない。
 func TestBuild_NodeWithoutModelHasNoModelKey(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader + "openb-pod-0000,1000,1024,1,1000,,LS,Running,0,100,10\n" +
@@ -376,7 +371,6 @@ func TestBuild_NodeWithoutModelHasNoModelKey(t *testing.T) {
 	}
 }
 
-// Pod の型は、gpu_spec の「|」で並べたままの形で、alibaba.ModelKey の注釈に書かれる。
 func TestBuild_PodModelIsWrittenUnderModelKeyAsListed(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,V100M16\n")
 	podsCSV := strings.NewReader(podsCSVHeader + "openb-pod-0000,1000,1024,1,1000,V100M16|V100M32,LS,Running,0,100,10\n" +
@@ -396,7 +390,6 @@ func TestBuild_PodModelIsWrittenUnderModelKeyAsListed(t *testing.T) {
 	}
 }
 
-// 型を指定しない Pod には、alibaba.ModelKey の注釈を書かない（どのノードにも合う）。
 func TestBuild_PodWithoutModelHasNoModelKey(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,V100M16\n")
 	podsCSV := strings.NewReader(podsCSVHeader + "openb-pod-0000,1000,1024,1,1000,,LS,Running,0,100,10\n" +

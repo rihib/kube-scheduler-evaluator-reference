@@ -82,8 +82,6 @@ func TestFragmentationAmount_GPUTypeMismatchCountsWholeGPUFree(t *testing.T) {
 	}
 }
 
-// 「|」で並べた型のどれか 1 つがノードの型と同じなら、型は合う。型が合うので、
-// 要求を満たす GPU が空いていれば断片化は 0 になる。
 func TestFragmentationAmount_AListedGPUTypeMatchesWhenAnyOfThemIsTheNodesType(t *testing.T) {
 	node := NodeState{
 		MilliCPUFree: 100000,
@@ -100,8 +98,6 @@ func TestFragmentationAmount_AListedGPUTypeMatchesWhenAnyOfThemIsTheNodesType(t 
 	}
 }
 
-// 並べた型のどれもノードの型と同じでなければ、型は合わない。型の一部が同じ
-// だけ（V100 と V100M16）では同じとみなさない。
 func TestFragmentationAmount_AListedGPUTypeMismatchesWhenNoneOfThemIsTheNodesType(t *testing.T) {
 	node := NodeState{
 		MilliCPUFree: 100000,

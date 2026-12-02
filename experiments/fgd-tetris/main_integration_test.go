@@ -208,11 +208,6 @@ func TestRun_FourRecordsAreMeasuredFromTheRecordsAloneAndAggregated(t *testing.T
 	}
 }
 
-// 型を指定した Pod を含む入力で流した記録から断片化の系列を書くと、型の合わない GPU の
-// 空きが断片として数えられる。T4 のノードと V100 のノードが GPU を 1 枚ずつ持ち、Pod は
-// V100 を指定して GPU を 1 枚求める。Pod は V100 のノードに 1 つずつしか置けないので、後の
-// Pod が待っている間は、T4 の空いた GPU 1 枚分（1000 milli）が断片化の量になる。
-// V100 のノードを置くのは、置ける先が無い Pod があると、評価が最後まで終わらないため。
 func TestRun_CountsTheFreeGPUOfAnotherModelAsFragmentationInTheSeries(t *testing.T) {
 	gitrepo.Init(t)
 	nodesPath := writeTempCSV(t, "nodes.csv", "sn,cpu_milli,memory_mib,gpu,model\n"+
@@ -258,15 +253,20 @@ func TestRun_CountsTheFreeGPUOfAnotherModelAsFragmentationInTheSeries(t *testing
 		t.Fatalf("failed to read the series fragrate wrote: %v", err)
 	}
 
+	lines := strings.Split(strings.TrimRight(string(series), "\n"), "\n")
+	column := map[string]int{}
+	for i, name := range strings.Split(lines[0], ",") {
+		column[name] = i
+	}
 	waiting := 0
-	for _, line := range strings.Split(strings.TrimRight(string(series), "\n"), "\n")[1:] {
+	for _, line := range lines[1:] {
 		fields := strings.Split(line, ",")
-		if fields[3] == "0" {
+		if fields[column["pending_gpu_request_milli"]] == "0" {
 			continue
 		}
 		waiting++
-		if fields[1] != "1000" {
-			t.Errorf("row %q: fragmentation = %s while a Pod waits for the V100 node, want 1000 (the free T4 GPU)", line, fields[1])
+		if got := fields[column["fragmentation_amount_milli"]]; got != "1000" {
+			t.Errorf("row %q: fragmentation = %s while a Pod waits for the V100 node, want 1000 (the free T4 GPU)", line, got)
 		}
 	}
 	if waiting == 0 {
