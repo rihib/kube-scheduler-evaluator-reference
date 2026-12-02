@@ -1,9 +1,20 @@
 package main
 
 import (
+	"context"
+	"flag"
+	"fmt"
 	"io"
 	"os"
+	"strconv"
+	"strings"
+	"time"
 
+	"github.com/pfnet/kube-scheduler-evaluator-reference/experiments/fgd-tetris-inflation/scenario"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/runner"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 )
 
@@ -16,5 +27,58 @@ func run(
 	recordWriterFactory evaluator.RecordWriterFactory,
 	referenceCommitProvider func() (string, error),
 ) int {
-	return 0
+	fs := flag.NewFlagSet("fgd-tetris-inflation", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	nodesPath := fs.String("nodes", ".cache/clusterdata/openb_node_list_all_node.csv", "openb node list CSV")
+	podsPath := fs.String("pods", ".cache/clusterdata/openb_pod_list_default.csv", "openb pod list CSV")
+	seed := fs.Int64("seed", 42, "seed for shuffling the pods and choosing the pods to copy")
+	inflation := fs.Float64("inflation", 1.3, "how many times the cluster's GPU capacity the pods' GPU requests are added up to")
+	interval := fs.Duration("interval", 100*time.Microsecond, "wait between two pod submissions")
+	durationScale := fs.Float64("duration-scale", 1, "multiplier of every pod's execution duration")
+	iterations := fs.Int("iterations", 1, "number of times to repeat the run")
+	schedulers := fs.String("schedulers", "fgd,tetris", "comma-separated names of the schedulers to run, in order")
+	outDir := fs.String("out", "records", "directory each run's transition record is written to")
+	metricsURL := fs.String("metrics-url", "", "where to send metrics (empty: none are sent)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	nodesCSV, err := os.ReadFile(*nodesPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "run: %v\n", err)
+		return 1
+	}
+	podsCSV, err := os.ReadFile(*podsPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "run: %v\n", err)
+		return 1
+	}
+
+	params := scenario.Params{Seed: *seed, Inflation: *inflation, Interval: *interval, DurationScale: *durationScale}
+	events, err := scenario.Build(strings.NewReader(string(nodesCSV)), strings.NewReader(string(podsCSV)), params)
+	if err != nil {
+		fmt.Fprintf(stderr, "run: %v\n", err)
+		return 1
+	}
+
+	return runner.Run(context.Background(), runner.Params{
+		Scenario:            runner.Scenario{Name: scenarioName(*inflation), Events: events},
+		Schedulers:          runner.ParseSchedulers(*schedulers),
+		Iterations:          *iterations,
+		OutDir:              *outDir,
+		Identity:            scenario.Identity(clusterdata.InputID(*podsPath), params),
+		Adapters:            []adapter.Adapter{alibaba.Adapter{}},
+		MetricsURL:          *metricsURL,
+		RecordWriterFactory: recordWriterFactory,
+		ReferenceCommit:     referenceCommitProvider,
+		Stderr:              stderr,
+	})
+}
+
+func scenarioName(inflation float64) string {
+	label := strconv.FormatFloat(inflation, 'f', -1, 64)
+	label = strings.ReplaceAll(label, "-", "neg")
+	label = strings.ReplaceAll(label, ".", "p")
+	return "fgd-tetris-inflation-" + label
 }
