@@ -1455,6 +1455,55 @@ def test_run_fails_when_the_report_text_does_not_exist(tmp_path: Path) -> None:
     assert code == 1
 
 
+# --- run: the metrics at the time the requested GPUs reach X% of the capacity ---
+
+
+def _point_run_text(profile: str, *, second_task_placed: bool) -> tuple[Path, str]:
+    b = _two_gpu_cluster()
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+    b.create_task(5, "task-2", "instance-2", gpu_shares=["1000"])
+    if second_task_placed:
+        b.bind(5, "task-2", "instance-2", "node-2", {"gpu#0": "1000"})
+    return Path(f"{profile}-0.jsonl"), _run_record_text(profile, 1.0, b)
+
+
+def _point_run_texts() -> list[tuple[Path, str]]:
+    return [_point_run_text("FGD", second_task_placed=True), _point_run_text("Tetris", second_task_placed=False)]
+
+
+def _write_point_report_text(path: Path, **overrides) -> Path:
+    text = {
+        "title": "時点の試験",
+        "metric_origins": {"point_unallocatable_gpu_fraction": "試験の論文", "wait_time_mean": "共通"},
+        "submission_point_percent": 100,
+    }
+    text.update(overrides)
+    path.write_text(json.dumps(text, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def _table_row(report: str, label: str) -> list[str]:
+    line = next(line for line in report.split("## スケジューラの間の差")[0].splitlines() if line.startswith(f"| {label} |"))
+    return [c.strip() for c in line.strip("|").split("|")]
+
+
+def test_run_puts_the_metrics_at_the_point_of_the_percent_the_report_text_names_in_the_table(tmp_path: Path) -> None:
+    report_text = _write_point_report_text(tmp_path / "report.json")
+
+    report = _report_of(_point_run_texts(), "--report-text", str(report_text))
+
+    assert _table_row(report, "投入量 100% の時点の割り当てられないGPUの割合") == [
+        "投入量 100% の時点の割り当てられないGPUの割合",
+        "試験の論文",
+        "0.0000",
+        "0.5000",
+    ]
+    assert _table_row(report, "投入量 100% の時点の使われたノードの数")[2:] == ["2.0000", "1.0000"]
+    assert _table_row(report, "投入量 100% の時点の待っているタスクの数")[2:] == ["0.0000", "1.0000"]
+    assert _table_row(report, "投入量 100% の時点までに完了したタスクの数")[2:] == ["0.0000", "0.0000"]
+
+
 # --- run: the fragmentation series of each record ---
 
 

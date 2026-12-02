@@ -1050,6 +1050,8 @@ class ReportText:
     predictions: tuple[Prediction, ...]
     predictions_note: str
     limitations: tuple[str, ...]
+    submission_point_percent: float | None = None
+    metrics: tuple[str, ...] | None = None
 
     @classmethod
     def neutral(cls) -> ReportText:
