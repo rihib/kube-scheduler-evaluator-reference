@@ -1548,6 +1548,79 @@ def test_run_says_a_prediction_on_a_metric_at_the_point_is_not_available_when_th
     assert "- P1: c — n/a（報告の文章に submission_point_percent が無いので、この指標は求めていない）" in report
 
 
+def test_run_puts_only_the_metrics_the_report_text_lists_in_the_table_and_the_differences(tmp_path: Path) -> None:
+    report_text = _write_point_report_text(tmp_path / "report.json", metrics=["point_used_node_count", "wait_time_mean"])
+
+    report = _report_of(_point_run_texts(), "--report-text", str(report_text))
+
+    shown = [line.split("|")[1].strip() for line in report.splitlines() if line.startswith("| ") and not line.startswith(("| 指標", "| ---"))]
+    assert shown == [
+        "投入量 100% の時点の使われたノードの数",
+        "待機時間(秒)",
+        "投入量 100% の時点の使われたノードの数",
+        "待機時間(秒)",
+    ]
+
+
+def test_run_puts_every_resource_of_unplaceable_free_in_the_report_when_the_list_names_it(tmp_path: Path) -> None:
+    report_text = _write_point_report_text(tmp_path / "report.json", metrics=["unplaceable_free"])
+
+    report = _report_of(_point_run_texts(), "--report-text", str(report_text))
+
+    assert "| 置けない空き資源の量:cpu(資源の量×秒) |" in report
+    assert "| 待機時間(秒) |" not in report
+
+
+def test_run_still_gives_the_difference_of_a_prediction_on_a_metric_the_list_leaves_out(tmp_path: Path) -> None:
+    report_text = _write_point_report_text(
+        tmp_path / "report.json",
+        metrics=["point_used_node_count"],
+        predictions={"items": [_prediction(metric="point_waiting_task_count", claim="待つタスクはFGDの方が少ない")]},
+    )
+
+    report = _report_of(_point_run_texts(), "--report-text", str(report_text))
+
+    assert "- P1: 待つタスクはFGDの方が少ない — 差 -1.0000（FGDの方が小さい）" in report
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"metrics": ["point_used_node_count", "wait_time"]},
+        {"metrics": "point_used_node_count"},
+        {"metrics": [3]},
+        {"submission_point_percent": "100"},
+        {"submission_point_percent": True},
+        {"submission_point_percent": 0},
+        {"submission_point_percent": -50},
+        {"submission_point_percent": float("inf")},
+    ],
+    ids=[
+        "a metric the report does not have",
+        "metrics is not a list",
+        "metrics has a number",
+        "the percent is a string",
+        "the percent is a boolean",
+        "the percent is zero",
+        "the percent is negative",
+        "the percent is infinite",
+    ],
+)
+def test_run_fails_when_the_report_text_has_a_list_of_metrics_or_a_percent_the_report_cannot_use(
+    tmp_path: Path, overrides: dict, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _write_point_report_text(tmp_path / "report.json", **overrides)
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--report-text", str(path)],
+        read_record_texts=lambda _: _point_run_texts(),
+        writer_factory=lambda _: FakeReportWriter(),
+    )
+
+    assert code == 1
+    assert str(path) in capsys.readouterr().err
+
+
 # --- run: the fragmentation series of each record ---
 
 
