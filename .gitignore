@@ -6,3 +6,9 @@ log/
 # to decide that and an untracked records/ shows up there.
 records/
 __pycache__/
+/fragrate
+/example
+/smoke
+/gpu2023
+/fgd-tetris
+/buildinput
