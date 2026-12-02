@@ -146,3 +146,39 @@ func TestRun_ScenarioIDDiffersByInflationAndHasNoDot(t *testing.T) {
 		}
 	}
 }
+
+func TestRun_RefusesWithoutRunningWhenAFlagValueCannotMakeAnInflatedInput(t *testing.T) {
+	cases := []struct {
+		name string
+		flag string
+	}{
+		{"inflation が 0", "--inflation=0"},
+		{"inflation が負", "--inflation=-1"},
+		{"inflation が NaN", "--inflation=NaN"},
+		{"inflation が +Inf", "--inflation=+Inf"},
+		{"inflation が -Inf", "--inflation=-Inf"},
+		{"duration-scale が 0", "--duration-scale=0"},
+		{"duration-scale が負", "--duration-scale=-1"},
+		{"duration-scale が NaN", "--duration-scale=NaN"},
+		{"duration-scale が +Inf", "--duration-scale=+Inf"},
+		{"interval が 0", "--interval=0s"},
+		{"interval が負", "--interval=-1ms"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			nodesPath := writeTempCSV(t, "nodes.csv", runTestNodesCSV)
+			podsPath := writeTempCSV(t, runTestPodsFile, runTestPodsCSV)
+			store := &fakeRecordStore{}
+
+			var stderr bytes.Buffer
+			code := run([]string{"--nodes=" + nodesPath, "--pods=" + podsPath, tc.flag}, &stderr, store.factory, fakeCommit)
+
+			if code != 2 {
+				t.Errorf("exit code = %d, want 2 (stderr: %s)", code, stderr.String())
+			}
+			if len(store.runs) != 0 {
+				t.Errorf("run count = %d, want 0", len(store.runs))
+			}
+		})
+	}
+}
