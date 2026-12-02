@@ -714,10 +714,10 @@ def test_compute_experiment_metrics_averages_unallocatable_gpu_fraction_over_sub
     # t=10からt=20(投入期間の終わり)まで半分使用(不可割当=0.5)。
     # 時間平均 = (1.0*10 + 0.5*10) / 20 = 0.75。
     b = RecordBuilder()
-    b.register_node(0, "node-1", {"gpu-0": "1"})
+    b.register_node(0, "node-1", {"gpu#0": "1"})
     b.create_task(0, "task-1", "instance-1", gpu="500m")
     b.create_task(20, "task-2", "instance-2")  # 投入期間の終わりを示す
-    b.bind(10, "task-1", "instance-1", "node-1", {"gpu-0": "500m"})
+    b.bind(10, "task-1", "instance-1", "node-1", {"gpu#0": "500m"})
 
     metrics = aggregate.compute_experiment_metrics(b.transitions, [])
 
@@ -908,17 +908,17 @@ def test_compute_experiment_metrics_never_puts_a_gpu_resource_in_unplaceable_fre
     # round1レビュー、correctness Must: 待機中のPodの要求(task_immutable.
     # resource_request)にはGPUの要求が決して乗らない(Pod templateの
     # annotationにしか無い)。cpuだけの要求で断片化(置けない空き資源)が起きた
-    # 時点でも、ノードがgpu-0を持っていても、unplaceable_freeにgpu-0の行が
+    # 時点でも、ノードがgpu#0を持っていても、unplaceable_freeにgpu#0の行が
     # 出てはならない(GPU以外の判定でGPUの行が埋まる食い違いを防ぐ)。
     b = RecordBuilder()
-    b.register_node(0, "node-1", {"cpu": "5", "gpu-0": "1000"})
-    b.register_node(0, "node-2", {"cpu": "5", "gpu-0": "1000"})
+    b.register_node(0, "node-1", {"cpu": "5", "gpu#0": "1000"})
+    b.register_node(0, "node-2", {"cpu": "5", "gpu#0": "1000"})
     b.create_task(0, "task-1", "instance-1", cpu="8")  # どちらのノード単体にも足りない
     b.create_task(10, "task-2", "instance-2", cpu="0")  # 投入期間の終わり
 
     metrics = aggregate.compute_experiment_metrics(b.transitions, [])
 
-    assert "gpu-0" not in metrics.unplaceable_free
+    assert "gpu#0" not in metrics.unplaceable_free
     assert metrics.unplaceable_free.get("cpu", 0.0) > 0.0
 
 
@@ -930,10 +930,10 @@ def test_compute_experiment_metrics_used_node_count_drops_when_a_used_node_is_de
     # 投入期間は[0,20]。t=0にnode-1が使われ(1台)、t=10でnode-1が登録解除
     # される(0台) -> 時間平均 = (1*10 + 0*10) / 20 = 0.5。減らさなければ1.0。
     b = RecordBuilder()
-    b.register_node(0, "node-1", {"cpu": "10", "gpu-0": "1000"})
-    b.register_node(0, "node-2", {"cpu": "10", "gpu-0": "1000"})
+    b.register_node(0, "node-1", {"cpu": "10", "gpu#0": "1000"})
+    b.register_node(0, "node-2", {"cpu": "10", "gpu#0": "1000"})
     b.create_task(0, "task-1", "instance-1", cpu="1")
-    b.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1", "gpu-0": "500"})
+    b.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1", "gpu#0": "500"})
     b.deregister_node(10, "node-1")
     b.create_task(20, "task-2", "instance-2", cpu="0")  # 投入期間の終わり
 
@@ -951,10 +951,10 @@ def test_compute_experiment_metrics_unallocatable_gpu_fraction_drops_a_deregiste
     # 時間平均 = (0.75*10 + 1.0*10) / 20 = 0.875。割り当てを引き忘れると
     # t=10以降が(1 - 500/1000)=0.5になり、時間平均は0.625になる。
     b = RecordBuilder()
-    b.register_node(0, "node-1", {"cpu": "10", "gpu-0": "1000"})
-    b.register_node(0, "node-2", {"cpu": "10", "gpu-0": "1000"})
+    b.register_node(0, "node-1", {"cpu": "10", "gpu#0": "1000"})
+    b.register_node(0, "node-2", {"cpu": "10", "gpu#0": "1000"})
     b.create_task(0, "task-1", "instance-1", cpu="1")
-    b.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1", "gpu-0": "500"})
+    b.bind(0, "task-1", "instance-1", "node-1", {"cpu": "1", "gpu#0": "500"})
     b.deregister_node(10, "node-1")
     b.create_task(20, "task-2", "instance-2", cpu="0")  # 投入期間の終わり
 

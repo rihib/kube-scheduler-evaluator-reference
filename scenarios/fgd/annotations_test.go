@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -29,7 +30,7 @@ func TestRequestFromAnnotations_RejectsMilliGPUOutOfRange(t *testing.T) {
 	for _, milli := range []string{"0", "1001", "-1"} {
 		t.Run(milli, func(t *testing.T) {
 			_, err := RequestFromAnnotations(containersWithCPU(1000), map[string]string{
-				MilliAnnotationKey: milli,
+				alibaba.MilliKey: milli,
 			})
 			if err == nil {
 				t.Errorf("RequestFromAnnotations(gpu-milli=%q) = nil error, want an error (MilliGPU must be 1-1000)", milli)
@@ -42,7 +43,7 @@ func TestRequestFromAnnotations_RejectsMilliGPUOutOfRange(t *testing.T) {
 func TestRequestFromAnnotations_AcceptsMilliGPUInRange(t *testing.T) {
 	for _, milli := range []int64{1, 500, 1000} {
 		req, err := RequestFromAnnotations(containersWithCPU(1000), map[string]string{
-			MilliAnnotationKey: strconv.FormatInt(milli, 10),
+			alibaba.MilliKey: strconv.FormatInt(milli, 10),
 		})
 		if err != nil {
 			t.Fatalf("RequestFromAnnotations(gpu-milli=%d) error = %v, want nil", milli, err)
@@ -56,8 +57,8 @@ func TestRequestFromAnnotations_AcceptsMilliGPUInRange(t *testing.T) {
 // Pod に GPU の型の annotation があれば Request.GPUType になり、無ければ空になる。
 func TestRequestFromAnnotations_ReadsGPUTypeWhenThePodHasOne(t *testing.T) {
 	typed, err := RequestFromAnnotations(containersWithCPU(1000), map[string]string{
-		MilliAnnotationKey: "500",
-		ModelAnnotationKey: "V100M32",
+		alibaba.MilliKey: "500",
+		alibaba.ModelKey: "V100M32",
 	})
 	if err != nil {
 		t.Fatalf("RequestFromAnnotations error = %v, want nil", err)
@@ -67,7 +68,7 @@ func TestRequestFromAnnotations_ReadsGPUTypeWhenThePodHasOne(t *testing.T) {
 	}
 
 	untyped, err := RequestFromAnnotations(containersWithCPU(1000), map[string]string{
-		MilliAnnotationKey: "500",
+		alibaba.MilliKey: "500",
 	})
 	if err != nil {
 		t.Fatalf("RequestFromAnnotations error = %v, want nil", err)
@@ -81,7 +82,7 @@ func TestRequestFromAnnotations_ReadsGPUTypeWhenThePodHasOne(t *testing.T) {
 // 弾かれる。範囲外の値が ParseInt のエラーと混同されないことを確かめる。
 func TestRequestFromAnnotations_RejectsMalformedMilliGPU(t *testing.T) {
 	_, err := RequestFromAnnotations(containersWithCPU(1000), map[string]string{
-		MilliAnnotationKey: "not-a-number",
+		alibaba.MilliKey: "not-a-number",
 	})
 	if err == nil {
 		t.Errorf("RequestFromAnnotations(gpu-milli=%q) = nil error, want an error", "not-a-number")
@@ -89,17 +90,14 @@ func TestRequestFromAnnotations_RejectsMalformedMilliGPU(t *testing.T) {
 }
 
 // gpuNodeInfo builds the framework.NodeInfo a GPU node of gpuCount GPUs holding pods
-// looks like to a plugin: the GPU count as the Allocatable scalar resource
-// pendingGPUAllocations.nodeState reads (the input's node builder
-// sets it the same way), plus enough CPU that the CPU side never decides a test's
-// outcome.
+// looks like to a plugin: the GPU count as the node annotation the Alibaba adapter reads,
+// plus enough CPU that the CPU side never decides a test's outcome.
 func gpuNodeInfo(nodeName string, gpuCount int64, pods ...*v1.Pod) *framework.NodeInfo {
 	nodeInfo := framework.NewNodeInfo(pods...)
 	nodeInfo.SetNode(&v1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: nodeName},
+		ObjectMeta: metav1.ObjectMeta{Name: nodeName, Annotations: map[string]string{alibaba.CountKey: strconv.FormatInt(gpuCount, 10)}},
 		Status: v1.NodeStatus{Allocatable: v1.ResourceList{
-			v1.ResourceCPU:                      *resource.NewMilliQuantity(100000, resource.DecimalSI),
-			v1.ResourceName(CountAnnotationKey): *resource.NewQuantity(gpuCount, resource.DecimalSI),
+			v1.ResourceCPU: *resource.NewMilliQuantity(100000, resource.DecimalSI),
 		}},
 	})
 	return nodeInfo
@@ -123,7 +121,7 @@ func gpuFree(t *testing.T, node NodeState) []int64 {
 // kube-scheduler が assume しただけの Pod（まだ Bind が走っておらず、GPU の番号が
 // 自分の annotation に見えない）の GPU の割り当ては、Reserve が記録した pending の
 // 表から空きに引かれる。これが引かれないと、次の Pod が同じ空きを二重に割り当て
-// られる（round1 レビューの correctness Must）。
+// られる。
 func TestNodeState_CountsAPendingAllocationAgainstTheNodesFreeGPU(t *testing.T) {
 	pod := gpuPod("assumed", "uid-assumed", nil)
 	pending := newPendingGPUAllocations()
@@ -139,16 +137,15 @@ func TestNodeState_CountsAPendingAllocationAgainstTheNodesFreeGPU(t *testing.T) 
 }
 
 // 同じ GPU 1 枚に複数の Pod が乗ったら（FGD の "GPU share"）、その GPU の空きは
-// 乗っている分の合計だけ減る（round3 レビューの test Must: 合算が単体で一度も
-// 確かめられていなかった）。
+// 乗っている分の合計だけ減る。
 func TestNodeState_SumsTheAllocationsOfTwoPodsSharingOneGPU(t *testing.T) {
 	small := gpuPod("small", "uid-small", map[string]string{
-		IndexAnnotationKey: "0",
-		MilliAnnotationKey: "300",
+		alibaba.IndexKey: "0",
+		alibaba.MilliKey: "300",
 	})
 	large := gpuPod("large", "uid-large", map[string]string{
-		IndexAnnotationKey: "0",
-		MilliAnnotationKey: "600",
+		alibaba.IndexKey: "0",
+		alibaba.MilliKey: "600",
 	})
 	pending := newPendingGPUAllocations()
 
@@ -166,8 +163,8 @@ func TestNodeState_SumsTheAllocationsOfTwoPodsSharingOneGPU(t *testing.T) {
 // 乗ろうとした 2 つ目はまだ assume だけで pending の表から読まれる。
 func TestNodeState_SumsABoundAndAnAssumedPodSharingOneGPU(t *testing.T) {
 	bound := gpuPod("bound", "uid-bound", map[string]string{
-		IndexAnnotationKey: "0",
-		MilliAnnotationKey: "300",
+		alibaba.IndexKey: "0",
+		alibaba.MilliKey: "300",
 	})
 	assumed := gpuPod("assumed", "uid-assumed", nil)
 	pending := newPendingGPUAllocations()
@@ -185,7 +182,7 @@ func TestNodeState_SumsABoundAndAnAssumedPodSharingOneGPU(t *testing.T) {
 // その割り当ては、掃除をする側（Score・Reserve が使う settledNodeState）から何度
 // 見ても引かれたままである。annotation に見える前に落とすと、その Pod の GPU の
 // 割り当てが annotation にも表にも無い状態になり、次の Pod が同じ GPU を二重に
-// 割り当てられる（round2 レビューの correctness Must の窓そのもの）。
+// 割り当てられる。
 func TestSettledNodeState_KeepsCountingAnAllocationThatIsNotYetOnThePodsAnnotation(t *testing.T) {
 	pod := gpuPod("assumed", "uid-assumed", nil)
 	pending := newPendingGPUAllocations()
@@ -204,13 +201,12 @@ func TestSettledNodeState_KeepsCountingAnAllocationThatIsNotYetOnThePodsAnnotati
 }
 
 // Bind が書いた GPU の番号が Pod の annotation に見えたら、空きはその annotation
-// から引かれ、代役だった pending の項目は二重には引かれない（round2 レビューの
-// test Must: GPU 共有の読み戻しの経路）。表に古い番号（別の GPU）が残っていても、
-// annotation が正である。
+// から引かれ、代役だった pending の項目は二重には引かれない。表に古い番号（別の
+// GPU）が残っていても、annotation が正である。
 func TestSettledNodeState_CountsABoundPodsAllocationOnceOffItsAnnotation(t *testing.T) {
 	pod := gpuPod("bound", "uid-bound", map[string]string{
-		IndexAnnotationKey: "1",
-		MilliAnnotationKey: "400",
+		alibaba.IndexKey: "1",
+		alibaba.MilliKey: "400",
 	})
 	pending := newPendingGPUAllocations()
 	pending.set("node-0", pod.UID, []int{0}, 400)
@@ -247,7 +243,7 @@ func TestSettledNodeState_LeavesAnotherNodesAllocationsAlone(t *testing.T) {
 // 型の付いた Pod が、型の付いたノードでは配置できないと見なされないために要る。
 func TestNodeState_ReadsGPUTypeFromTheNodesLabel(t *testing.T) {
 	typed := gpuNodeInfo("node-0", 2)
-	typed.Node().Labels = map[string]string{ModelAnnotationKey: "V100M32"}
+	typed.Node().Labels = map[string]string{alibaba.ModelKey: "V100M32"}
 	untyped := gpuNodeInfo("node-1", 2)
 
 	typedState, err := newPendingGPUAllocations().nodeState(typed)

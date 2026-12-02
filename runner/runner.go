@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/consts"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
@@ -38,8 +39,8 @@ type Params struct {
 	Identity definition.RunIdentity
 	// Adapters are the adapters every run of the experiment is given: zero or more, one
 	// for each kind of thing the experiment's nodes and Pods carry beyond what
-	// Kubernetes counts.
-	Adapters []definition.Adapter
+	// Kubernetes counts. A scheduler that chooses devices itself gets them too.
+	Adapters []adapter.Adapter
 
 	// MetricsURL is where metrics are sent. Empty means no metrics are sent.
 	MetricsURL string
@@ -120,7 +121,7 @@ func Run(ctx context.Context, p Params) int {
 		identity.CallerCommit = commit
 		identity.SchedulerProfile = sel.assembly.Description
 		events := withSchedulerName(p.Scenario.Events, sel.assembly.SchedulerName)
-		scenario := sel.assembly.newScenario(p.Scenario.Name+"-"+sel.name, p.Iterations, generatorOf(events), identity, definition.WithAdapters(p.Adapters...))
+		scenario := sel.assembly.newScenario(p.Scenario.Name+"-"+sel.name, p.Iterations, generatorOf(events), identity, definition.WithAdapters(adapter.ForEvaluator(p.Adapters)...))
 
 		start := time.Now()
 		code, err := runOne(ctx, scenario, cfgOpts, metricStores)
@@ -154,7 +155,7 @@ func (p Params) selectSchedulers() (selected []selectedScheduler, code int, err 
 		if err != nil {
 			return nil, 2, err
 		}
-		assembly, err := build(p.Scenario.Events)
+		assembly, err := build(p.Scenario.Events, p.Adapters)
 		if err != nil {
 			return nil, 1, err
 		}

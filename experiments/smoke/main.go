@@ -1,6 +1,8 @@
 // Command smoke runs small scenarios for checking the evaluator's features by hand: a
-// service that the scenario deletes, a service that is never deleted, and a job of two
-// tasks. --scenario chooses which one runs.
+// service that the scenario deletes, a service that is never deleted, a job of two
+// tasks, and Pods that ask for two kinds of devices at once. --scenario chooses which
+// one runs. The devices scenario needs a scheduler that chooses devices (--schedulers
+// tetris).
 package main
 
 import (
@@ -13,14 +15,23 @@ import (
 	"strings"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/runner"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 )
 
-// scenarios maps the name --scenario takes to the events it runs.
-var scenarios = map[string]func() []definition.Event{
-	"service":            serviceEvents,
-	"unfinished-service": unfinishedServiceEvents,
-	"job":                jobEvents,
+// smokeScenario is what one --scenario name runs: its events and the adapters its nodes
+// and Pods need.
+type smokeScenario struct {
+	events   func() []definition.Event
+	adapters []adapter.Adapter
+}
+
+// scenarios maps the name --scenario takes to what it runs.
+var scenarios = map[string]smokeScenario{
+	"service":            {events: serviceEvents},
+	"unfinished-service": {events: unfinishedServiceEvents},
+	"job":                {events: jobEvents},
+	"devices":            {events: deviceEvents, adapters: []adapter.Adapter{gpuAdapter, fpgaAdapter}},
 }
 
 func main() {
@@ -41,15 +52,16 @@ func run(args []string, stderr io.Writer) int {
 		return 2
 	}
 
-	events, ok := scenarios[*scenario]
+	chosen, ok := scenarios[*scenario]
 	if !ok {
 		fmt.Fprintf(stderr, "smoke: unknown scenario %q (known: %s)\n", *scenario, strings.Join(scenarioNames(), ", "))
 		return 2
 	}
 
 	return runner.Run(context.Background(), runner.Params{
-		Scenario:   runner.Scenario{Name: name + "-" + *scenario, Events: events()},
+		Scenario:   runner.Scenario{Name: name + "-" + *scenario, Events: chosen.events()},
 		Schedulers: runner.ParseSchedulers(*schedulers),
+		Adapters:   chosen.adapters,
 		Iterations: *iterations,
 		OutDir:     *outDir,
 		Identity:   definition.RunIdentity{InputID: *scenario},

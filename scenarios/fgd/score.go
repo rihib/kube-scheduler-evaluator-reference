@@ -28,16 +28,16 @@ const fragmentationSigmoidDivisor = 1000
 // req.GPUCount must be greater than 0: FGD's public implementation scores a Pod
 // asking for no GPU at framework.MaxNodeScore unconditionally, without consulting
 // fragmentation at all, so callers handle that case themselves before calling this
-// (units/U05.md's plugin.go) rather than this pure function returning a placeholder
-// GPU-less score.
+// (gpuSharePlugin and fgdScorePlugin) rather than this pure function returning a
+// placeholder GPU-less score.
 //
-// A request with GPUCount == 1 and MilliGPU < 1000 shares a GPU (decisions.md "1 枚に
-// 満たない要求"): every GPU with enough free share is tried in ascending index order,
+// A request with GPUCount == 1 and MilliGPU < 1000 shares a GPU:
+// every GPU with enough free share is tried in ascending index order,
 // and the one whose tentative placement leaves node with the smallest fragmentation
 // (equivalently, the largest fragmentation decrease, and so the highest score) is
 // chosen; ties keep the first (lowest-index) GPU tried, because a later equal score
 // does not beat the incumbent. Any other request (GPUCount > 1, or MilliGPU == 1000)
-// takes whole GPUs (decisions.md "1 枚以上の要求"): the GPUCount lowest-indexed fully
+// takes whole GPUs: the GPUCount lowest-indexed fully
 // idle GPUs (free == 1000) are chosen without comparing alternatives, and the score is
 // the fragmentation decrease from placing on exactly those GPUs.
 func ScoreAndGPUIndexes(node NodeState, req Request, dist Distribution) (score int64, gpuIndexes []int, err error) {

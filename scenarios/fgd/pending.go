@@ -27,7 +27,7 @@ import (
 // Entries are removed once they stop being "pending": Unreserve, if Reserve's choice
 // is abandoned before Bind, and otherwise keepOnly, called by settledNodeState with
 // exactly the Pods a node still needs an entry for. An entry must not be dropped
-// any earlier than that (round2 レビューの correctness Must): writing the annotation
+// any earlier than that: writing the annotation
 // in Bind does not make it visible to the plugins, which read Pods out of
 // kube-scheduler's cache, and the cache only picks the written annotation up when the
 // informer delivers the updated Pod — several goroutine hand-offs after Bind returns.

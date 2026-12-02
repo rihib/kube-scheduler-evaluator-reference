@@ -8,8 +8,8 @@ import (
 // Unreserve が呼ばれるのは、Reserve が選んだ GPU の割り当てが捨てられるとき
 // （後続の Reserve の失敗、binding cycle の失敗、置き直し）である。その Pod は
 // もうそのノードの GPU を押さえていないので、次に組み立てるノードの状態では、
-// その分が空きに戻っていなければならない（round3 レビューの test Must）。戻らな
-// ければ、捨てられた割り当てがそのノードの GPU を永久に食いつぶす。
+// その分が空きに戻っていなければならない。戻らなければ、捨てられた割り当てがそのノードの
+// GPU を永久に食いつぶす。
 func TestUnreserve_StopsCountingTheAbandonedAllocation(t *testing.T) {
 	pod := gpuPod("abandoned", "uid-abandoned", nil)
 	pending := newPendingGPUAllocations()

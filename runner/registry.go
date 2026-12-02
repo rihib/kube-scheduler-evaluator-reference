@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tetris"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
@@ -27,8 +28,9 @@ type Assembly struct {
 
 // Builder assembles a scheduler for a scenario. It receives the scenario's events
 // because a scheduler may be configured from the input it will face (FGD's
-// distribution of arriving tasks).
-type Builder func(events []definition.Event) (Assembly, error)
+// distribution of arriving tasks), and the adapters the run is given because a
+// scheduler may choose devices with them.
+type Builder func(events []definition.Event, adapters []adapter.Adapter) (Assembly, error)
 
 // Registry maps a scheduler's name to how it is assembled.
 type Registry map[string]Builder
@@ -37,7 +39,7 @@ type Registry map[string]Builder
 // "tetris", and "default" (kube-scheduler's own default profile).
 func DefaultRegistry() Registry {
 	return Registry{
-		"fgd": func(events []definition.Event) (Assembly, error) {
+		"fgd": func(events []definition.Event, _ []adapter.Adapter) (Assembly, error) {
 			requests, err := fgd.RequestsFromEvents(events)
 			if err != nil {
 				return Assembly{}, err
@@ -49,10 +51,10 @@ func DefaultRegistry() Registry {
 			}
 			return KubeScheduler("FGD", name, registry, opts...), nil
 		},
-		"tetris": func([]definition.Event) (Assembly, error) {
-			return Custom("Tetris", "tetris", tetris.New), nil
+		"tetris": func(_ []definition.Event, adapters []adapter.Adapter) (Assembly, error) {
+			return Custom("Tetris", "tetris", tetris.New(adapters...)), nil
 		},
-		"default": func([]definition.Event) (Assembly, error) {
+		"default": func([]definition.Event, []adapter.Adapter) (Assembly, error) {
 			return KubeScheduler("kube-scheduler default profile", "default-scheduler", nil), nil
 		},
 	}

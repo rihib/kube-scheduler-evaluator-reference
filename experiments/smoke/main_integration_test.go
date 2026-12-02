@@ -19,12 +19,19 @@ import (
 // header. No metrics destination is given.
 func runScenario(t *testing.T, scenario string) []map[string]any {
 	t.Helper()
+	return runScenarioWith(t, scenario, "default")
+}
+
+// runScenarioWith is runScenario with the scheduler named by schedulers.
+func runScenarioWith(t *testing.T, scenario, schedulers string) []map[string]any {
+	t.Helper()
 	gitrepo.Init(t)
 	outDir := t.TempDir()
 
 	var stderr bytes.Buffer
 	code := run([]string{
 		"--scenario=" + scenario,
+		"--schedulers=" + schedulers,
 		"--iterations=1",
 		"--out=" + outDir,
 	}, &stderr)
@@ -122,5 +129,50 @@ func TestRun_JobTasksShareTheJobID(t *testing.T) {
 	}
 	if taskIDs[0] == taskIDs[1] {
 		t.Errorf("task_ids = %v, want different ones", taskIDs)
+	}
+}
+
+// 2 種類のデバイスのシナリオを、Alibaba の形と違う 2 つのアダプターを渡して Tetris で
+// 流すと、run が最後まで進み、記録のノードの容量と Pod の割当に gpu#… と fpga#… の
+// 両方のキーが、タスクの作成の行の request_detail に 2 種類の要求が出る。Tetris も
+// evaluator も、デバイスの書き方を知らない。
+func TestRun_DevicesRecordsTheKeysAndTheRequestsOfBothKinds(t *testing.T) {
+	lines := runScenarioWith(t, "devices", "tetris")
+
+	var capacity, allocated map[string]any
+	for _, l := range lines {
+		after, _ := l["after"].(map[string]any)
+		switch {
+		case l["operation"] == "register_node" && l["state"] == "resource_capacity":
+			capacity = after
+		case l["operation"] == "assign_node" && l["state"] == "allocated_resource" && allocated == nil:
+			allocated = after
+		}
+	}
+	for _, key := range []string{"gpu#0", "gpu#1", "fpga#0", "fpga#1"} {
+		if capacity[key] != "1" {
+			t.Errorf("node capacity = %v, want %s: 1", capacity, key)
+		}
+	}
+	if allocated["gpu#0"] != "1" || allocated["fpga#0"] != "1" {
+		t.Errorf("the first Pod's allocation = %v, want gpu#0 and fpga#0 of 1 each", allocated)
+	}
+	var tasks int
+	for _, l := range transitions(lines, "create_task") {
+		imm, ok := l["task_immutable"].(map[string]any)
+		if !ok {
+			continue
+		}
+		tasks++
+		detail, _ := imm["request_detail"].(map[string]any)
+		if detail["gpu"] != float64(1) || detail["fpga"] != float64(1) {
+			t.Errorf("request_detail = %v, want one gpu and one fpga", detail)
+		}
+	}
+	if tasks != 3 {
+		t.Errorf("tasks created = %d, want 3", tasks)
+	}
+	if got := transitions(lines, "complete"); len(got) != tasks {
+		t.Errorf("complete records = %d, want one for each of the %d tasks", len(got), tasks)
 	}
 }

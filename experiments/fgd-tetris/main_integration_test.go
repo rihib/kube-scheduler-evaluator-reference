@@ -28,8 +28,7 @@ var repoRoot = func() string {
 	return root
 }()
 
-// recordHeader is the subset of the transition record's header line
-// (units/U01.md) this test needs.
+// recordHeader is the subset of the transition record's header line this test needs.
 type recordHeader struct {
 	Input struct {
 		Params map[string]string `json:"params"`
@@ -54,8 +53,8 @@ func readHeader(t *testing.T, path string) recordHeader {
 }
 
 // 本物の記録の出力先（一時フォルダ）に向けて動かすと、記録のファイルが2つ
-// できる（units/U06.md のシナリオ2: FGD と Tetris の2本を1つのコマンドで流
-// すと、同じ形の記録が2つ残る）。どちらの1行目も input.params.rho が指定した値を
+// できる（FGD と Tetris の2本を1つのコマンドで流すと、同じ形の記録が2つ残る）。
+// どちらの1行目も input.params.rho が指定した値を
 // 持ち、scheduler.profile でどちらのスケジューラで動かしたかが区別できる。
 func TestRun_WritesOneRecordFilePerSchedulerToRealOutputDir(t *testing.T) {
 	gitrepo.Init(t)
@@ -106,8 +105,8 @@ func TestRun_WritesOneRecordFilePerSchedulerToRealOutputDir(t *testing.T) {
 // 項目の名前（aggregate.py の parse_record が必須で読む input.*・execution.*・
 // scheduler.profile）が食い違っても、どちらかのテストだけでは落ちない。報告の
 // 予測の節ができることまで確かめ、ヘッダの scheduler.profile（FGD/Tetris）が
-// 読み側に届いていることを見る（units/U07.md: run() は scheduler.profile が
-// ちょうど FGD と Tetris のとき報告を書く）。
+// 読み側に届いていることを見る（集計は scheduler.profile がちょうど FGD と Tetris
+// のとき報告を書く）。
 func TestRun_WritesRecordAggregateCanTurnIntoReport(t *testing.T) {
 	gitrepo.Init(t)
 	nodesPath := writeTempCSV(t, "nodes.csv", runTestNodesCSV)
@@ -152,7 +151,7 @@ func TestRun_WritesRecordAggregateCanTurnIntoReport(t *testing.T) {
 // そのまま読んで系列にできる。fragrate は、記録のヘッダと、記録が
 // register_node で登録する GPU ノード（名前・GPUの枚数・CPUの容量）を、
 // 自分の --nodes/--pods/--seed/--rho/--shrink から組み立て直した入力の版と
-// 照合する（round1・round2 レビューの correctness Must）。照合する側の
+// 照合する。照合する側の
 // 組み立て方が本物の記録の書き方と食い違っていても、手書きの記録を使う
 // cmd/fragrate のテストだけでは落ちないので、ここで本物の記録に通す。
 func TestRun_WritesRecordFragrateCanTurnIntoAFragmentationSeries(t *testing.T) {

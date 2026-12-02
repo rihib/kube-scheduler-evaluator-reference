@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 )
 
@@ -285,7 +287,7 @@ func fgdNodeState(node *nodeState) (fgd.NodeState, bool) {
 	}
 	free := make([]int64, maxIndex+1)
 	for i := range free {
-		key := fmt.Sprintf("gpu-%d", i)
+		key := adapter.Key(alibaba.Kind, i)
 		free[i] = node.capacity[key] - node.allocated[key]
 	}
 	return fgd.NodeState{

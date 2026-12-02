@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 	corev1 "k8s.io/api/core/v1"
@@ -54,10 +55,10 @@ type expectedNode struct {
 }
 
 // expectedNodesFromEvents reads the GPU nodes of the input version events
-// describe: every created Node carrying fgd.CountAnnotationKey (scenarios/
+// describe: every created Node carrying alibaba.CountKey (scenarios/
 // experiments/fgd-tetris/scenario's buildNode puts the GPU count there, and
 // evaluator's cluster.capacityOf turns that same annotation into the
-// record's gpu-0..gpu-N resource_capacity keys).
+// record's gpu#0..gpu#N resource_capacity keys).
 func expectedNodesFromEvents(events []definition.Event) (map[string]expectedNode, error) {
 	nodes := map[string]expectedNode{}
 	for _, e := range events {
@@ -68,13 +69,13 @@ func expectedNodesFromEvents(events []definition.Event) (map[string]expectedNode
 		if !ok {
 			continue
 		}
-		raw, ok := node.GetAnnotations()[fgd.CountAnnotationKey]
+		raw, ok := node.GetAnnotations()[alibaba.CountKey]
 		if !ok {
 			continue
 		}
 		count, err := strconv.Atoi(raw)
 		if err != nil {
-			return nil, fmt.Errorf("node %s: invalid %s annotation %q: %w", node.Name, fgd.CountAnnotationKey, raw, err)
+			return nil, fmt.Errorf("node %s: invalid %s annotation %q: %w", node.Name, alibaba.CountKey, raw, err)
 		}
 		cpu := node.Status.Allocatable[corev1.ResourceCPU]
 		nodes[node.Name] = expectedNode{gpuCount: count, cpuMilli: cpu.MilliValue()}
