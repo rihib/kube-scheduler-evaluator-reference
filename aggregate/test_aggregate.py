@@ -862,6 +862,22 @@ def test_compute_experiment_metrics_unplaceable_free_integrates_over_time_instea
     assert metrics.unplaceable_free["cpu"] == pytest.approx(200.0)
 
 
+def test_compute_experiment_metrics_counts_an_extended_resource_by_its_name_as_unplaceable_free() -> None:
+    # 拡張の資源(nvidia.com/gpu)は、ノードの容量にも待機中のPodの要求にも同じ名前の
+    # 整数で出る。投入期間は[0,20]。nvidia.com/gpuが1ずつのノード2台に対し、2を要求する
+    # task-1が投入期間を通じて待機し続ける(合計2>=2だがどちらの単体にも足りない)ので、
+    # 全区間で置けない空き資源=2が続く。積分 = 2 × 20秒 = 40。
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"cpu": "10", "nvidia.com/gpu": "1"})
+    b.register_node(0, "node-2", {"cpu": "10", "nvidia.com/gpu": "1"})
+    b.create_task(0, "task-1", "instance-1", cpu="1", gpu="2")
+    b.create_task(20, "task-2", "instance-2", cpu="0")  # 投入期間の終わり
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.unplaceable_free["nvidia.com/gpu"] == pytest.approx(40.0)
+
+
 def test_compute_experiment_metrics_unplaceable_free_falls_back_to_zero_once_nothing_is_pending() -> None:
     # 置けない空き資源の量は、待機中のPodが
     # 無くなった時点で0に戻らなければならない。_time_weighted_averageは最後の
