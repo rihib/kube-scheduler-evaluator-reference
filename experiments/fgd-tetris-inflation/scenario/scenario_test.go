@@ -297,3 +297,17 @@ func TestBuild_RefusesWhenNoPodAsksForAGPUBecauseNothingCouldInflateTheRequests(
 		})
 	}
 }
+
+func TestBuild_CountsAPodsGPURequestAsGPUMilliTimesNumGPU(t *testing.T) {
+	params := defaultParams()
+	params.Inflation = 1.5
+	events := mustBuild(t,
+		"openb-node-a,64000,524288,4,V100M16\n",
+		"openb-pod-0,1000,1024,2,500,,LS,Running,0,1000,0\n",
+		params)
+
+	names := podNames(events)
+	if len(names) != 6 {
+		t.Errorf("pod count = %d (%v), want 6: each pod asks for 2 x 500 = 1000 milli, and 4 GPUs x 1000 x 1.5 = 6000", len(names), names)
+	}
+}
