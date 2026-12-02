@@ -203,3 +203,18 @@ func TestRun_RefusesWithoutRunningAndSaysHowToFixItWhenTheLastPodIsSubmittedNoEa
 		}
 	}
 }
+func TestRun_RefusesWhenPodsFileDoesNotStartWithTraceName(t *testing.T) {
+	nodesPath := writeTempCSV(t, "nodes.csv", runTestNodesCSV)
+	podsPath := writeTempCSV(t, "pods.csv", runTestPodsCSV)
+	store := &fakeRecordStore{}
+
+	var stderr bytes.Buffer
+	code := run([]string{"--nodes=" + nodesPath, "--pods=" + podsPath}, &stderr, store.factory, fakeCommit)
+
+	if code != 2 {
+		t.Errorf("exit code = %d, want 2 (stderr: %s)", code, stderr.String())
+	}
+	if len(store.runs) != 0 {
+		t.Errorf("run count = %d, want 0", len(store.runs))
+	}
+}
