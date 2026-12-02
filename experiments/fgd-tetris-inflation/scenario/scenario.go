@@ -32,6 +32,7 @@ func Build(nodesCSV, podsCSV io.Reader, p Params) ([]definition.Event, Summary, 
 	}
 	rng := rand.New(rand.NewSource(p.Seed))
 	pods = withoutPending(pods)
+	rng.Shuffle(len(pods), func(i, j int) { pods[i], pods[j] = pods[j], pods[i] })
 
 	var events []definition.Event
 	var capacityMilli int64
