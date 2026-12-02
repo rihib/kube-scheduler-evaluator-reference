@@ -218,3 +218,60 @@ func TestRun_DevicesRecordCanBeAggregated(t *testing.T) {
 		t.Errorf("the report has no column for the run:\n%s", report)
 	}
 }
+
+// 配置の制約のシナリオを、制約を見るスケジューラで流すと、run が最後まで進み、
+// 記録では Pod が zone=a のノードに置かれて完了する。
+func TestRun_ConstraintPlacedOnTheMatchingNodeByTheSchedulerThatReadsIt(t *testing.T) {
+	lines := runScenarioWith(t, "constraint", "zone-aware")
+
+	var assigned []map[string]any
+	for _, l := range lines {
+		if l["operation"] == "assign_node" && l["state"] == "assigned_node" {
+			assigned = append(assigned, l)
+		}
+	}
+	if len(assigned) != 1 || assigned[0]["after"] != "smoke-node-a" {
+		t.Errorf("assign_node records = %v, want one Pod assigned to smoke-node-a", assigned)
+	}
+	if got := transitions(lines, "complete"); len(got) != 1 {
+		t.Errorf("complete records = %d, want 1", len(got))
+	}
+}
+
+// 制約を無視して zone=b に置くスケジューラは、その決定を適用せずに run が失敗する
+// （どの Pod のどの制約を破ったかは evaluator のログに出る。Apply の文面は単体テストで確かめる）。
+// 制約を破る配置は記録に入らない。
+func TestRun_ConstraintViolatedByTheSchedulerThatIgnoresItFailsTheRun(t *testing.T) {
+	gitrepo.Init(t)
+	outDir := t.TempDir()
+	var stderr bytes.Buffer
+
+	code := run([]string{"--scenario=constraint", "--schedulers=zone-blind", "--iterations=1", "--out=" + outDir}, &stderr)
+
+	if code == 0 {
+		t.Fatalf("exit code = 0, want a failure (stderr: %s)", stderr.String())
+	}
+	// The run must have started and been stopped by the refused decision, not by an
+	// unknown scheduler or scenario (those exit with 2 before any record exists).
+	if code == 2 || !strings.Contains(stderr.String(), "Zone-blind") {
+		t.Errorf("exit code = %d, stderr = %q, want the Zone-blind run to have started and failed", code, stderr.String())
+	}
+	entries, err := os.ReadDir(outDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("want exactly one record file in %s, got %v (err: %v)", outDir, entries, err)
+	}
+	for _, e := range entries {
+		data, err := os.ReadFile(filepath.Join(outDir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), `"operation":"create_task"`) {
+			t.Errorf("the record %s has no Pod created, so the refusal was not tested:\n%s", e.Name(), data)
+		}
+		for _, op := range []string{`"operation":"assign_node"`, `"operation":"start"`} {
+			if strings.Contains(string(data), op) {
+				t.Errorf("the record %s has %s although the decision was refused:\n%s", e.Name(), op, data)
+			}
+		}
+	}
+}
