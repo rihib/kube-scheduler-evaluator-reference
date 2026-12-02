@@ -78,8 +78,9 @@ func ParseSchedulers(list string) []string {
 }
 
 // Run runs p.Scenario once per scheduler in p.Schedulers, in the order named, and
-// returns the process exit code. Nothing runs if any scheduler is unknown, p.Iterations
-// is below 1, p.MetricsURL is not an absolute URL, or the reference commit cannot be
+// returns the process exit code. Nothing runs if any scheduler is unknown, p.External is
+// set and a scheduler is not a kube-scheduler without added plugins, p.Iterations is
+// below 1, p.MetricsURL is not an absolute URL, or the reference commit cannot be
 // found.
 //
 // Each run gets its own evaluator, so its elapsed time is printed on p.Stderr, and its
@@ -132,7 +133,7 @@ func Run(ctx context.Context, p Params) int {
 		scenario := sel.assembly.newScenario(p.Scenario.Name+"-"+sel.name, p.Iterations, generatorOf(events), identity, definition.WithAdapters(adapter.ForEvaluator(p.Adapters)...))
 
 		start := time.Now()
-		code, err := runOne(ctx, scenario, cfgOpts, metricStores)
+		code, err := runOne(ctx, scenario, p.External, cfgOpts, metricStores)
 		if err != nil {
 			return fail(1, "%v", err)
 		}
@@ -174,6 +175,17 @@ func (p Params) selectSchedulers() (selected []selectedScheduler, code int, err 
 		}
 		selected = append(selected, selectedScheduler{name: name, assembly: assembly})
 	}
+	if p.External {
+		var refused []string
+		for _, sel := range selected {
+			if !sel.assembly.runsExternally {
+				refused = append(refused, sel.name)
+			}
+		}
+		if len(refused) > 0 {
+			return nil, 2, fmt.Errorf("external mode cannot run these schedulers, which are not a kube-scheduler without added plugins: %s", strings.Join(refused, ", "))
+		}
+	}
 	return selected, 0, nil
 }
 
@@ -189,8 +201,7 @@ func metricStoresFor(rawURL string) ([]definition.MetricStore, error) {
 	return []definition.MetricStore{definition.NewMetricStore(definition.VictoriaMetrics, rawURL)}, nil
 }
 
-func runOne(ctx context.Context, scenario definition.Scenario, cfgOpts []evaluator.ConfigOption, metricStores []definition.MetricStore) (int, error) {
-	const externalMode = false
+func runOne(ctx context.Context, scenario definition.Scenario, externalMode bool, cfgOpts []evaluator.ConfigOption, metricStores []definition.MetricStore) (int, error) {
 	eval, err := evaluator.New(
 		evaluator.WithConfig(
 			consts.UserID, consts.KubeconfigPath, consts.EtcdPrefix, consts.EtcdURL,

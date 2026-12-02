@@ -24,6 +24,8 @@ type Assembly struct {
 	// name.
 	SchedulerName string
 
+	runsExternally bool
+
 	newScenario func(id string, iterations int, generator func(chan<- definition.Event), identity definition.RunIdentity, opts ...definition.ScenarioOption) definition.Scenario
 }
 
@@ -65,8 +67,9 @@ func DefaultRegistry() Registry {
 // out-of-tree plugins and opts.
 func KubeScheduler(description, schedulerName string, registry frameworkruntime.Registry, opts ...scheduler.Option) Assembly {
 	return Assembly{
-		Description:   description,
-		SchedulerName: schedulerName,
+		Description:    description,
+		SchedulerName:  schedulerName,
+		runsExternally: len(registry) == 0,
 		newScenario: func(id string, iterations int, generator func(chan<- definition.Event), identity definition.RunIdentity, scenarioOpts ...definition.ScenarioOption) definition.Scenario {
 			spec := definition.KubeSchedulerSpec{Registry: registry, Options: opts}
 			return evaluator.WithScenario(id, iterations, generator, identity, spec, scenarioOpts...)
