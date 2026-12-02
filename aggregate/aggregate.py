@@ -799,10 +799,15 @@ def _rate_at(samples: Sequence[tuple[float, float]], time: float) -> float | Non
 
 
 def _requested_gpu_milli(tr: Transition) -> float:
-    """The GPU a create_task transition asks for, in milli-GPU: the sum of the shares of the
-    request detail of the Alibaba-shaped GPU adapter. 0 when the task carries none."""
     detail = (tr.task_immutable or {}).get("request_detail") or {}
-    shares = (detail.get("gpu") or {}).get("shares") or []
+    if "gpu" not in detail:
+        return 0.0
+    gpu = detail["gpu"]
+    shares = gpu.get("shares") if isinstance(gpu, dict) else None
+    if not isinstance(shares, list):
+        raise ValueError(  # noqa: TRY004
+            f"task {tr.task_id}: its gpu request detail {gpu!r} has no list of shares, so the GPUs it asks for cannot be added up"
+        )
     return sum(parse_quantity(share) for share in shares)
 
 
@@ -906,7 +911,8 @@ def compute_experiment_metrics(
             tr = ordered[j]
             if tr.operation == OpCreateTask and tr.state == StateInstanceStatus and tr.task_id not in task_submitted:
                 task_submitted[tr.task_id] = t_val
-                requested_gpu_milli += _requested_gpu_milli(tr)
+                if submission_point_percent is not None:
+                    requested_gpu_milli += _requested_gpu_milli(tr)
                 capacity_milli = world.gpu_totals()[0]
                 if (
                     submission_point_percent is not None
