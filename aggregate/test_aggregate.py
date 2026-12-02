@@ -1643,6 +1643,41 @@ def test_run_fails_when_the_report_text_has_a_list_of_metrics_or_a_percent_the_r
     assert str(path) in capsys.readouterr().err
 
 
+def test_run_warns_that_the_fragmentation_rate_at_the_point_is_not_available_without_a_series_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    report_text = _write_point_report_text(tmp_path / "report.json")
+
+    _report_of(_point_run_texts(), "--report-text", str(report_text))
+
+    assert "point_fragmentation_rate" in capsys.readouterr().err
+
+
+def test_compute_experiment_metrics_counts_only_the_capacity_of_the_nodes_registered_by_the_time_of_the_point() -> None:
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"gpu#0": "1000"})
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+    b.register_node(5, "node-2", {"gpu#0": "1000"})
+    b.create_task(10, "task-2", "instance-2", gpu_shares=["1000"])
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point_unallocatable_gpu_fraction == pytest.approx(0.0)
+
+
+def test_compute_experiment_metrics_does_not_move_the_point_for_a_task_that_asks_for_no_gpu() -> None:
+    b = _two_gpu_cluster()
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
+    b.create_task(3, "task-2", "instance-2")
+    b.create_task(4, "task-3", "instance-3", request_detail={})
+    b.create_task(10, "task-4", "instance-4", gpu_shares=["1000"])
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point_waiting_task_count == 4
+
+
 # --- run: the fragmentation series of each record ---
 
 

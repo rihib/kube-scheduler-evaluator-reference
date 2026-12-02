@@ -99,6 +99,22 @@ func TestRun_WritesOneRecordPerSchedulerThatFragrateAndAggregateTurnIntoAReport(
 			t.Errorf("the report has no row %q:\n%s", row, report)
 		}
 	}
+	for _, id := range []string{"P1", "P2", "P3"} {
+		line, found := "", false
+		for _, l := range strings.Split(string(report), "\n") {
+			if strings.HasPrefix(l, "- "+id+":") {
+				line, found = l, true
+			}
+		}
+		if !found {
+			t.Errorf("the report has no prediction %s:\n%s", id, report)
+		} else if strings.Contains(line, "n/a") {
+			t.Errorf("the prediction %s is not available: %s", id, line)
+		}
+	}
+	if !strings.Contains(string(report), "| 投入量 100% の時点までに完了したタスクの数 | 今回の確かめ | 0.0000 | 0.0000 |") {
+		t.Errorf("the report does not show 0 tasks completed at the point for both schedulers:\n%s", report)
+	}
 	for _, row := range []string{"割り当てられないGPUの割合", "使われたノードの数", "断片化率", "置けない空き資源の量:cpu"} {
 		if strings.Contains(string(report), "| "+row) {
 			t.Errorf("the report has the row %q of the submission period, which the report text leaves out:\n%s", row, report)
