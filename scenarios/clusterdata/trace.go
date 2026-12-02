@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -234,4 +235,10 @@ func MixPods(pods []PodRecord, rng *rand.Rand) []PodRecord {
 		return ordered[i].CreationTime < ordered[j].CreationTime
 	})
 	return ordered
+}
+
+// InputID is the identifier of the input a run is given: the name of the pod list's
+// CSV file, without its extension.
+func InputID(podsPath string) string {
+	return strings.TrimSuffix(filepath.Base(podsPath), ".csv")
 }
