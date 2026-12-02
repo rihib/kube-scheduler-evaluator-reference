@@ -119,3 +119,22 @@ func TestGPU2023Events_SubmitsPodsAtTheirTraceCreationTimes(t *testing.T) {
 		t.Errorf("pod intervals = %v, want %v", got, want)
 	}
 }
+
+// 前の Pod と作成の時刻が同じ Pod は、待たずに投入する。
+func TestGPU2023Events_SubmitsPodsCreatedAtTheSameTimeWithoutWaiting(t *testing.T) {
+	pods := gpu2023PodsHeader +
+		"openb-pod-0,1000,1024,0,0,,LS,Running,5,100,5\n" +
+		"openb-pod-1,1000,1024,0,0,,LS,Running,5,110,5\n" +
+		"openb-pod-2,1000,1024,0,0,,LS,Running,12,130,12\n"
+
+	events, err := gpu2023Events(strings.NewReader(gpu2023NodesCSV), strings.NewReader(pods))
+
+	if err != nil {
+		t.Fatalf("gpu2023Events failed: %v", err)
+	}
+	got := podIntervals(t, events)
+	want := []time.Duration{0, 0, 7 * time.Second}
+	if !slices.Equal(got, want) {
+		t.Errorf("pod intervals = %v, want %v", got, want)
+	}
+}
