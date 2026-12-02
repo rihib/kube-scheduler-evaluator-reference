@@ -333,6 +333,89 @@ func TestBuild_ExecutionDurationIsDeletionMinusScheduled(t *testing.T) {
 	}
 }
 
+// ===== GPU の型（FGD と fragrate が読むキー） =====
+
+// ノードの GPU の型は、nodeAffinity が見るラベルとは別に、FGD と fragrate が読む
+// alibaba.ModelKey のラベルにも書かれる。
+func TestBuild_NodeModelIsAlsoWrittenUnderModelKey(t *testing.T) {
+	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,V100M16\n")
+	podsCSV := strings.NewReader(podsCSVHeader + "openb-pod-0000,1000,1024,1,1000,,LS,Running,0,100,10\n" +
+		"openb-pod-0001,1000,1024,0,0,,LS,Running,50,150,60\n")
+
+	events, _, err := Build(nodesCSV, podsCSV, 1, 0.0001, 1.0)
+	if err != nil {
+		t.Fatalf("Build returned error: %v", err)
+	}
+
+	node := nodeCreateByName(events, "openb-node-0000")
+	if node == nil {
+		t.Fatalf("no create event for openb-node-0000")
+	}
+	if got := node.Labels[alibaba.ModelKey]; got != "V100M16" {
+		t.Errorf("node label %s = %q, want %q", alibaba.ModelKey, got, "V100M16")
+	}
+}
+
+// 型の無いノードには、alibaba.ModelKey のラベルを書かない。
+func TestBuild_NodeWithoutModelHasNoModelKey(t *testing.T) {
+	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
+	podsCSV := strings.NewReader(podsCSVHeader + "openb-pod-0000,1000,1024,1,1000,,LS,Running,0,100,10\n" +
+		"openb-pod-0001,1000,1024,0,0,,LS,Running,50,150,60\n")
+
+	events, _, err := Build(nodesCSV, podsCSV, 1, 0.0001, 1.0)
+	if err != nil {
+		t.Fatalf("Build returned error: %v", err)
+	}
+
+	node := nodeCreateByName(events, "openb-node-0000")
+	if node == nil {
+		t.Fatalf("no create event for openb-node-0000")
+	}
+	if got, ok := node.Labels[alibaba.ModelKey]; ok {
+		t.Errorf("node label %s = %q, want none", alibaba.ModelKey, got)
+	}
+}
+
+// Pod の型は、gpu_spec の「|」で並べたままの形で、alibaba.ModelKey の注釈に書かれる。
+func TestBuild_PodModelIsWrittenUnderModelKeyAsListed(t *testing.T) {
+	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,V100M16\n")
+	podsCSV := strings.NewReader(podsCSVHeader + "openb-pod-0000,1000,1024,1,1000,V100M16|V100M32,LS,Running,0,100,10\n" +
+		"openb-pod-0001,1000,1024,0,0,,LS,Running,50,150,60\n")
+
+	events, _, err := Build(nodesCSV, podsCSV, 1, 0.0001, 1.0)
+	if err != nil {
+		t.Fatalf("Build returned error: %v", err)
+	}
+
+	job := jobCreateByName(events, "openb-pod-0000")
+	if job == nil {
+		t.Fatalf("no create event for openb-pod-0000")
+	}
+	if got := job.Spec.Template.Annotations[alibaba.ModelKey]; got != "V100M16|V100M32" {
+		t.Errorf("pod annotation %s = %q, want %q", alibaba.ModelKey, got, "V100M16|V100M32")
+	}
+}
+
+// 型を指定しない Pod には、alibaba.ModelKey の注釈を書かない（どのノードにも合う）。
+func TestBuild_PodWithoutModelHasNoModelKey(t *testing.T) {
+	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,V100M16\n")
+	podsCSV := strings.NewReader(podsCSVHeader + "openb-pod-0000,1000,1024,1,1000,,LS,Running,0,100,10\n" +
+		"openb-pod-0001,1000,1024,0,0,,LS,Running,50,150,60\n")
+
+	events, _, err := Build(nodesCSV, podsCSV, 1, 0.0001, 1.0)
+	if err != nil {
+		t.Fatalf("Build returned error: %v", err)
+	}
+
+	job := jobCreateByName(events, "openb-pod-0000")
+	if job == nil {
+		t.Fatalf("no create event for openb-pod-0000")
+	}
+	if got, ok := job.Spec.Template.Annotations[alibaba.ModelKey]; ok {
+		t.Errorf("pod annotation %s = %q, want none", alibaba.ModelKey, got)
+	}
+}
+
 // ===== GPU の annotation =====
 
 // Pod の GPU 要求は、CSV の num_gpu と gpu_milli の値どおりに
@@ -1073,9 +1156,9 @@ func TestBuild_ProducesTheWholeEventSequenceOfASmallTrace(t *testing.T) {
 	}
 }
 
-const wantSmallTraceEvents = `Create 1s {"kind":"Node","apiVersion":"v1","metadata":{"name":"node-a","creationTimestamp":null,"labels":{"example.com/model":"V100M16"},"annotations":{"alibabacloud.com/gpu-count":"2"}},"spec":{},"status":{"capacity":{"cpu":"32","memory":"256Gi","pods":"110"},"allocatable":{"cpu":"32","memory":"256Gi","pods":"110"},"daemonEndpoints":{"kubeletEndpoint":{"Port":0}},"nodeInfo":{"machineID":"","systemUUID":"","bootID":"","kernelVersion":"","osImage":"","containerRuntimeVersion":"","kubeletVersion":"","kubeProxyVersion":"","operatingSystem":"","architecture":""}}}
-Create 0s {"kind":"ReplicaSet","apiVersion":"apps/v1","metadata":{"name":"pod-share","namespace":"default","creationTimestamp":null},"spec":{"replicas":1,"selector":{"matchLabels":{"app":"example-app"}},"template":{"metadata":{"creationTimestamp":null,"labels":{"app":"example-app"},"annotations":{"alibabacloud.com/gpu-count":"1","alibabacloud.com/gpu-milli":"500","example.com/execution-duration":"16m40s","example.com/gpu-spec":"V100M16|V100M32","example.com/qos":"LS"}},"spec":{"containers":[{"name":"example-job","image":"registry.example.com/example-job:1.0","resources":{"limits":{"cpu":"4","memory":"8Gi"},"requests":{"cpu":"4","memory":"8Gi"}}}],"affinity":{"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[{"matchExpressions":[{"key":"example.com/model","operator":"In","values":["V100M16","V100M32"]}]}]}}},"schedulerName":"default-scheduler"}}},"status":{"replicas":0}}
+const wantSmallTraceEvents = `Create 1s {"kind":"Node","apiVersion":"v1","metadata":{"name":"node-a","creationTimestamp":null,"labels":{"alibabacloud.com/gpu-card-model":"V100M16","example.com/model":"V100M16"},"annotations":{"alibabacloud.com/gpu-count":"2"}},"spec":{},"status":{"capacity":{"cpu":"32","memory":"256Gi","pods":"110"},"allocatable":{"cpu":"32","memory":"256Gi","pods":"110"},"daemonEndpoints":{"kubeletEndpoint":{"Port":0}},"nodeInfo":{"machineID":"","systemUUID":"","bootID":"","kernelVersion":"","osImage":"","containerRuntimeVersion":"","kubeletVersion":"","kubeProxyVersion":"","operatingSystem":"","architecture":""}}}
+Create 0s {"kind":"ReplicaSet","apiVersion":"apps/v1","metadata":{"name":"pod-share","namespace":"default","creationTimestamp":null},"spec":{"replicas":1,"selector":{"matchLabels":{"app":"example-app"}},"template":{"metadata":{"creationTimestamp":null,"labels":{"app":"example-app"},"annotations":{"alibabacloud.com/gpu-card-model":"V100M16|V100M32","alibabacloud.com/gpu-count":"1","alibabacloud.com/gpu-milli":"500","example.com/execution-duration":"16m40s","example.com/gpu-spec":"V100M16|V100M32","example.com/qos":"LS"}},"spec":{"containers":[{"name":"example-job","image":"registry.example.com/example-job:1.0","resources":{"limits":{"cpu":"4","memory":"8Gi"},"requests":{"cpu":"4","memory":"8Gi"}}}],"affinity":{"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[{"matchExpressions":[{"key":"example.com/model","operator":"In","values":["V100M16","V100M32"]}]}]}}},"schedulerName":"default-scheduler"}}},"status":{"replicas":0}}
 Create 20m49.999999999s {"kind":"ReplicaSet","apiVersion":"apps/v1","metadata":{"name":"pod-whole","namespace":"default","creationTimestamp":null},"spec":{"replicas":1,"selector":{"matchLabels":{"app":"example-app"}},"template":{"metadata":{"creationTimestamp":null,"labels":{"app":"example-app"},"annotations":{"alibabacloud.com/gpu-count":"2","alibabacloud.com/gpu-milli":"1000","example.com/execution-duration":"16m40s","example.com/gpu-spec":"","example.com/qos":"BE"}},"spec":{"containers":[{"name":"example-job","image":"registry.example.com/example-job:1.0","resources":{"limits":{"cpu":"2","memory":"4Gi"},"requests":{"cpu":"2","memory":"4Gi"}}}],"schedulerName":"default-scheduler"}}},"status":{"replicas":0}}
 Create 20m49.999999999s {"kind":"ReplicaSet","apiVersion":"apps/v1","metadata":{"name":"pod-cpu","namespace":"default","creationTimestamp":null},"spec":{"replicas":1,"selector":{"matchLabels":{"app":"example-app"}},"template":{"metadata":{"creationTimestamp":null,"labels":{"app":"example-app"},"annotations":{"example.com/execution-duration":"16m40s","example.com/gpu-spec":"","example.com/qos":"LS"}},"spec":{"containers":[{"name":"example-job","image":"registry.example.com/example-job:1.0","resources":{"limits":{"cpu":"1","memory":"1Gi"},"requests":{"cpu":"1","memory":"1Gi"}}}],"schedulerName":"default-scheduler"}}},"status":{"replicas":0}}
-Delete 876000h0m0s {"kind":"Node","apiVersion":"v1","metadata":{"name":"node-a","creationTimestamp":null,"labels":{"example.com/model":"V100M16"},"annotations":{"alibabacloud.com/gpu-count":"2"}},"spec":{},"status":{"capacity":{"cpu":"32","memory":"256Gi","pods":"110"},"allocatable":{"cpu":"32","memory":"256Gi","pods":"110"},"daemonEndpoints":{"kubeletEndpoint":{"Port":0}},"nodeInfo":{"machineID":"","systemUUID":"","bootID":"","kernelVersion":"","osImage":"","containerRuntimeVersion":"","kubeletVersion":"","kubeProxyVersion":"","operatingSystem":"","architecture":""}}}
+Delete 876000h0m0s {"kind":"Node","apiVersion":"v1","metadata":{"name":"node-a","creationTimestamp":null,"labels":{"alibabacloud.com/gpu-card-model":"V100M16","example.com/model":"V100M16"},"annotations":{"alibabacloud.com/gpu-count":"2"}},"spec":{},"status":{"capacity":{"cpu":"32","memory":"256Gi","pods":"110"},"allocatable":{"cpu":"32","memory":"256Gi","pods":"110"},"daemonEndpoints":{"kubeletEndpoint":{"Port":0}},"nodeInfo":{"machineID":"","systemUUID":"","bootID":"","kernelVersion":"","osImage":"","containerRuntimeVersion":"","kubeletVersion":"","kubeProxyVersion":"","operatingSystem":"","architecture":""}}}
 `
