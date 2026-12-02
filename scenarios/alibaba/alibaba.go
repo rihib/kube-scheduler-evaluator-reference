@@ -40,8 +40,6 @@ var _ adapter.Adapter = Adapter{}
 
 func (Adapter) Kind() string { return Kind }
 
-func (Adapter) OwnedResources() []string { return nil }
-
 // NodeKeys lists one key for each of the GPUs the node's CountKey annotation names, each
 // with the capacity of a whole GPU.
 func (Adapter) NodeKeys(n *corev1.Node) (definition.Resources, error) {

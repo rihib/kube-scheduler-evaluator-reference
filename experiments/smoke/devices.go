@@ -41,8 +41,6 @@ var (
 
 func (a deviceAdapter) Kind() string { return a.kind }
 
-func (deviceAdapter) OwnedResources() []string { return nil }
-
 func (a deviceAdapter) NodeKeys(n *corev1.Node) (definition.Resources, error) {
 	raw, ok := n.Annotations[a.nodeKey]
 	if !ok {
