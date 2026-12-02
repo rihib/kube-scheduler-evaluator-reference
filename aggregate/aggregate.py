@@ -831,17 +831,17 @@ def compute_experiment_metrics(
     *fraction* metric would be; that would mix in a partial, in-progress wait
     and distort this metric's actual-duration average).
 
-    unplaceable_free never gets a GPU entry: a pending task's resource_request
-    (task_immutable.resource_request, read off a Pod's container resources)
-    never carries a GPU share; the share is in the task's request_detail, which
-    this metric does not read. A GPU resource's "blocked" state taken from
-    resource_request would really be CPU/memory's blocked state relabeled with
-    a GPU's name.
-    Restricting the resources checked here to the ones that appear in some
-    task's own request (tracked_resources below: always cpu/memory, never
-    gpu#N) keeps that mislabeling from happening, and also keeps this loop
-    from rescanning every GPU-indexed resource on every node for a check that
-    resource could never fail (see the "結果の限界" this report writes).
+    unplaceable_free counts the resources that appear in some task's own
+    request (task_immutable.resource_request, read off a Pod's container
+    resources): cpu and memory, plus any extended resource such as
+    nvidia.com/gpu. It never gets a "gpu#<number>" entry, the per-device key
+    of the Alibaba-shaped GPU adapter: the share of such a GPU is in the
+    task's request_detail, which this metric does not read, so a "blocked"
+    state taken from resource_request under that key would really be another
+    resource's blocked state relabeled with a GPU's name. Leaving the
+    gpu#<number> keys out also keeps this loop from rescanning every such
+    resource on every node for a check that resource could never fail (see
+    the "結果の限界" this report writes).
     """
     window = submission_period(transitions)
     ordered = sorted(transitions, key=lambda t: (parse_time(t.time), t.seq))
@@ -855,11 +855,12 @@ def compute_experiment_metrics(
     # blockage means — and a run whose Pods are never observed waiting would
     # produce no rows for this metric at all.
     #
-    # Taken off every task's own request (task_immutable.resource_request,
-    # always cpu/memory, never a gpu#N key), with any gpu#N key filtered out
-    # explicitly to keep this function's "unplaceable_free never gets a GPU
-    # entry" promise (see its docstring) true of the code and not just of the
-    # data.
+    # Taken off every task's own request (task_immutable.resource_request:
+    # cpu, memory and any extended resource such as nvidia.com/gpu), with any
+    # gpu#<number> key (the Alibaba-shaped per-device key) filtered out
+    # explicitly to keep this function's "unplaceable_free never gets a
+    # gpu#<number> entry" promise (see its docstring) true of the code and not
+    # just of the data.
     tracked_resources = {
         r
         for tr in ordered
@@ -898,9 +899,9 @@ def compute_experiment_metrics(
         used_node_samples.append((t_val, float(world.used_node_count())))
 
         # Only tracked_resources are checked for "blocked": both correctness (a
-        # GPU resource must never appear in unplaceable_free) and performance
+        # gpu#<number> key must never appear in unplaceable_free) and performance
         # (this is a much smaller set than world.resource_names(), which
-        # includes every GPU-indexed capacity entry every node carries). Every
+        # includes every gpu#<number> capacity entry every node carries). Every
         # time point samples every one of them, 0 when nothing is blocked right
         # now, so that the average is of the whole window and not of the
         # moments that happened to have a pending Pod (see tracked_resources).
