@@ -46,6 +46,10 @@ type Params struct {
 	// capitals, is refused.
 	ExtraSchedulers Registry
 
+	// External runs against a real cluster's kube-scheduler (external execution mode)
+	// instead of one inside the evaluator.
+	External bool
+
 	// MetricsURL is where metrics are sent. Empty means no metrics are sent.
 	MetricsURL string
 

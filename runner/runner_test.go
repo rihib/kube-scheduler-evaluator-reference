@@ -444,3 +444,83 @@ func TestRun_SchedulerNamesIgnoreCaseAndSurroundingBlanks(t *testing.T) {
 		t.Errorf("scenarioIDs = %q, %q, want the lower-case registered names", store.runs[0].scenarioID, store.runs[1].scenarioID)
 	}
 }
+
+func TestRun_ExternalModeRefusesWithoutRunningASchedulerThatIsNotKubeScheduler(t *testing.T) {
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+	p := baseParams(store, &stderr, "tetris")
+	p.External = true
+
+	code := Run(context.Background(), p)
+
+	if code == 0 {
+		t.Fatalf("exit code = 0, want nonzero")
+	}
+	if len(store.runs) != 0 {
+		t.Errorf("run count = %d, want 0 (nothing runs when a scheduler cannot run externally)", len(store.runs))
+	}
+	if !strings.Contains(stderr.String(), "tetris") {
+		t.Errorf("stderr = %q, want it to name tetris", stderr.String())
+	}
+}
+
+func TestRun_ExternalModeRefusesWithoutRunningAKubeSchedulerThatAddsPlugins(t *testing.T) {
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+	p := baseParams(store, &stderr, "fgd")
+	p.External = true
+
+	code := Run(context.Background(), p)
+
+	if code == 0 {
+		t.Fatalf("exit code = 0, want nonzero")
+	}
+	if len(store.runs) != 0 {
+		t.Errorf("run count = %d, want 0", len(store.runs))
+	}
+	if !strings.Contains(stderr.String(), "fgd") {
+		t.Errorf("stderr = %q, want it to name fgd", stderr.String())
+	}
+}
+
+func TestRun_ExternalModeNamesEveryRefusedSchedulerAndNotTheOnesThatCanRun(t *testing.T) {
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+	p := baseParams(store, &stderr, "default", "tetris", "fgd")
+	p.External = true
+
+	Run(context.Background(), p)
+
+	if len(store.runs) != 0 {
+		t.Errorf("run count = %d, want 0 (the refusal comes before the first run)", len(store.runs))
+	}
+	for _, refused := range []string{"tetris", "fgd"} {
+		if !strings.Contains(stderr.String(), refused) {
+			t.Errorf("stderr = %q, want it to name %s", stderr.String(), refused)
+		}
+	}
+	if strings.Contains(stderr.String(), "default") {
+		t.Errorf("stderr = %q, must not name default, which can run externally", stderr.String())
+	}
+}
+
+func TestRun_ExternalModeRefusesASchedulerAnExperimentAdds(t *testing.T) {
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+	p := baseParams(store, &stderr, "added")
+	p.External = true
+	p.ExtraSchedulers = Registry{
+		"added": func([]definition.Event, []adapter.Adapter) (Assembly, error) {
+			return Custom("Added", "added", func() (definition.Scheduler, error) { return nil, nil }), nil
+		},
+	}
+
+	code := Run(context.Background(), p)
+
+	if code == 0 || len(store.runs) != 0 {
+		t.Errorf("exit code = %d, runs = %d, want nonzero and 0", code, len(store.runs))
+	}
+	if !strings.Contains(stderr.String(), "added") {
+		t.Errorf("stderr = %q, want it to name added", stderr.String())
+	}
+}
