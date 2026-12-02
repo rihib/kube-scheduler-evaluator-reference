@@ -1222,6 +1222,13 @@ def _diff_direction(diff: DiffResult, left: str, right: str) -> str:
     return "差が無い"
 
 
+def _missing_row_reason(metric: str) -> str:
+    resource = _unplaceable_free_resource(metric)
+    if resource is None:
+        return "報告の文章に submission_point_percent が無いので、この指標は求めていない"
+    return f"{resource} がどの記録にも無い"
+
+
 def _render_predictions(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], text: ReportText, *, seed: int) -> list[str]:
     by_scheduler = _by_scheduler(runs)
     row_by_key = {row.key: row for row in rows}
@@ -1235,9 +1242,7 @@ def _render_predictions(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], t
             lines.append(f"- {prediction.id}: {prediction.claim} — n/a（{', '.join(missing)} の記録が無い）")
             continue
         if row is None:
-            # The key passed parse_report_text, so it is one resource of unplaceable_free
-            # that no record has (every scalar metric has a row).
-            lines.append(f"- {prediction.id}: {prediction.claim} — n/a（{_unplaceable_free_resource(prediction.metric)} がどの記録にも無い）")
+            lines.append(f"- {prediction.id}: {prediction.claim} — n/a（{_missing_row_reason(prediction.metric)}）")
             continue
         diff = _difference(row, by_scheduler[prediction.left], by_scheduler[prediction.right], seed=seed)
         if diff is None:
