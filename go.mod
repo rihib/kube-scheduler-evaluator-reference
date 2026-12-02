@@ -122,4 +122,4 @@ replace (
 	k8s.io/kube-scheduler => k8s.io/kube-scheduler v0.32.7
 )
 
-replace github.com/pfnet/kube-scheduler-evaluator => github.com/rihib/kube-scheduler-evaluator v0.0.0-20261201171625-b1680aea0d99
+replace github.com/pfnet/kube-scheduler-evaluator => github.com/rihib/kube-scheduler-evaluator v0.0.0-20261201183318-3b3b31a85e0a

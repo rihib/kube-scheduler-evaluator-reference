@@ -338,17 +338,48 @@ func TestRun_FailsWhenReferenceCommitCannotBeObtained(t *testing.T) {
 	}
 }
 
-// アダプターを渡しても、今は使われないだけで流れる。
-func TestRun_AcceptsAdapter(t *testing.T) {
-	store := &fakeRecordStore{}
-	var stderr bytes.Buffer
-	p := baseParams(store, &stderr, "tetris")
-	p.Adapter = struct{}{}
+// probeAdapter reads one key of capacity 5 from every node and nothing from Pods, so that
+// a record shows whether the adapter was given to the evaluator.
+type probeAdapter struct{}
 
-	code := Run(context.Background(), p)
+func (probeAdapter) Kind() string             { return "probe" }
+func (probeAdapter) OwnedResources() []string { return nil }
+func (probeAdapter) NodeKeys(*corev1.Node) (definition.Resources, error) {
+	return definition.NewResources(map[string]int64{"probe-0": 5}), nil
+}
+func (probeAdapter) RequestDetail(*corev1.Pod) (definition.RequestDetail, error) {
+	return definition.RequestDetail{}, nil
+}
+func (probeAdapter) Allocation(*corev1.Pod) (definition.Resources, error) {
+	return definition.Resources{}, nil
+}
+func (probeAdapter) Satisfies(definition.RequestDetail, definition.Resources) error { return nil }
+func (probeAdapter) WriteAllocation(*corev1.Binding, definition.Resources) error    { return nil }
 
-	if code != 0 || len(store.runs) != 1 {
-		t.Errorf("exit code = %d, runs = %d, want 0 and one run (stderr: %s)", code, len(store.runs), stderr.String())
+// 渡したアダプターが、evaluator に届き、ノードの容量の記録に出る。
+func TestRun_GivesTheAdaptersToTheEvaluator(t *testing.T) {
+	for _, scheduler := range []string{"tetris", "default"} {
+		t.Run(scheduler, func(t *testing.T) {
+			store := &fakeRecordStore{}
+			var stderr bytes.Buffer
+			p := baseParams(store, &stderr, scheduler)
+			p.Adapters = []definition.Adapter{probeAdapter{}}
+
+			code := Run(context.Background(), p)
+
+			if code != 0 || len(store.runs) != 1 {
+				t.Fatalf("exit code = %d, runs = %d, want 0 and one run (stderr: %s)", code, len(store.runs), stderr.String())
+			}
+			var capacity map[string]any
+			for _, tr := range store.runs[0].transitions {
+				if tr["operation"] == "register_node" && tr["state"] == "resource_capacity" {
+					capacity, _ = tr["after"].(map[string]any)
+				}
+			}
+			if capacity["probe-0"] != "5" {
+				t.Errorf("resource_capacity = %v, want the adapter's probe-0 key of 5", capacity)
+			}
+		})
 	}
 }
 
