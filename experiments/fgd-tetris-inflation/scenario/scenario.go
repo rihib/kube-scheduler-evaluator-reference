@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand"
+	"strconv"
 	"strings"
 	"time"
 
@@ -50,7 +52,11 @@ func Build(nodesCSV, podsCSV io.Reader, p Params) ([]definition.Event, Summary, 
 		}
 	}
 
-	for i, pod := range inflate(pods, capacityMilli, p.Inflation, rng) {
+	inflated := inflate(pods, capacityMilli, p.Inflation, rng)
+	if err := checkSubmissionEndsBeforeShortestPodFinishes(inflated, p); err != nil {
+		return nil, Summary{}, err
+	}
+	for i, pod := range inflated {
 		interval := p.Interval
 		if i == 0 {
 			interval = 0
@@ -59,6 +65,28 @@ func Build(nodesCSV, podsCSV io.Reader, p Params) ([]definition.Event, Summary, 
 	}
 	events = append(events, clusterdata.NodeDeleteEvents(nodes)...)
 	return events, Summary{}, nil
+}
+
+func checkSubmissionEndsBeforeShortestPodFinishes(pods []clusterdata.PodRecord, p Params) error {
+	shortestTraceSeconds := math.Inf(1)
+	for _, pod := range pods {
+		shortestTraceSeconds = math.Min(shortestTraceSeconds, float64(pod.DeletionTime-pod.ScheduledTime))
+	}
+	gaps := float64(len(pods) - 1)
+	lastSubmission := gaps * p.Interval.Seconds()
+	shortest := shortestTraceSeconds * p.DurationScale
+	if lastSubmission < shortest {
+		return nil
+	}
+	return fmt.Errorf(
+		"%w: %d pods, shortest execution duration %v, last pod is submitted at %v; use --interval below %v or --duration-scale above %v",
+		ErrSubmissionNotBeforeShortestPodFinishes, len(pods), seconds(shortest), seconds(lastSubmission),
+		seconds(shortest/gaps), strconv.FormatFloat(lastSubmission/shortestTraceSeconds, 'g', -1, 64),
+	)
+}
+
+func seconds(s float64) time.Duration {
+	return time.Duration(s * float64(time.Second))
 }
 
 func withoutPending(pods []clusterdata.PodRecord) []clusterdata.PodRecord {
