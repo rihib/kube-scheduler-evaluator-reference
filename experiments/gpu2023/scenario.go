@@ -71,7 +71,7 @@ func podEvents(podList io.Reader, schedulerName string) ([]definition.Event, err
 		if i > 0 {
 			intervalSeconds := p.CreationTime - pods[i-1].CreationTime
 			if intervalSeconds < 0 {
-				return nil, fmt.Errorf("clusterdata: negative interval between pod creations: %d - %d", p.CreationTime, pods[i-1].CreationTime)
+				return nil, fmt.Errorf("clusterdata: negative interval between pod creations: %s (%d) created before %s (%d)", p.Name, p.CreationTime, pods[i-1].Name, pods[i-1].CreationTime)
 			}
 			interval = time.Duration(intervalSeconds) * time.Second
 		}
