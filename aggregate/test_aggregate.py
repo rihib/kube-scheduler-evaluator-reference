@@ -1042,7 +1042,7 @@ def test_compute_experiment_metrics_takes_the_point_from_the_percent_of_the_capa
     b.create_task(0, "task-1", "instance-1", gpu_shares=["500"])
     b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "500"})
     b.create_task(5, "task-2", "instance-2", gpu_shares=["500"])
-    b.bind(5, "task-2", "instance-2", "node-2", {"gpu#0": "500"})
+    b.bind(7, "task-2", "instance-2", "node-2", {"gpu#0": "500"})
     b.create_task(10, "task-3", "instance-3", gpu_shares=["1000"])
 
     metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=50)

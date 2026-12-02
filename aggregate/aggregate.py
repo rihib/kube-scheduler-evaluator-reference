@@ -781,6 +781,14 @@ def _time_weighted_average(samples: Sequence[tuple[float, float]], window: tuple
     return total / (end - start)
 
 
+def _requested_gpu_milli(tr: Transition) -> float:
+    """The GPU a create_task transition asks for, in milli-GPU: the sum of the shares of the
+    request detail of the Alibaba-shaped GPU adapter. 0 when the task carries none."""
+    detail = (tr.task_immutable or {}).get("request_detail") or {}
+    shares = (detail.get("gpu") or {}).get("shares") or []
+    return sum(parse_quantity(share) for share in shares)
+
+
 @dataclass(frozen=True)
 class ExperimentMetrics:
     """One run's metrics: the load metrics of the FGD paper
@@ -860,14 +868,27 @@ def compute_experiment_metrics(
     def on_wait(wait: float) -> None:
         wait_values.append(wait)
 
+    requested_gpu_milli = 0.0
+    point_reached = False
+    point_unallocatable_gpu_fraction: float | None = None
+
     i, n = 0, len(ordered)
     while i < n:
         t_val = parse_time(ordered[i].time)
         j = i
+        point_reached_here = False
         while j < n and ordered[j].time == ordered[i].time:
             tr = ordered[j]
             if tr.operation == OpCreateTask and tr.state == StateInstanceStatus and tr.task_id not in task_submitted:
                 task_submitted[tr.task_id] = t_val
+                requested_gpu_milli += _requested_gpu_milli(tr)
+                capacity_milli = world.gpu_totals()[0]
+                if (
+                    submission_point_percent is not None
+                    and not point_reached
+                    and requested_gpu_milli >= capacity_milli * submission_point_percent / 100
+                ):
+                    point_reached = point_reached_here = True
             if tr.operation == OpComplete:
                 task_completed[tr.task_id] = t_val
             world.apply(tr, t_val, on_wait=on_wait)
@@ -876,6 +897,8 @@ def compute_experiment_metrics(
         capacity, allocated = world.gpu_totals()
         if capacity > 0:
             gpu_fraction_samples.append((t_val, 1.0 - allocated / capacity))
+            if point_reached_here:
+                point_unallocatable_gpu_fraction = 1.0 - allocated / capacity
         used_node_samples.append((t_val, float(world.used_node_count())))
 
         pending_requests = world.pending_task_requests()
@@ -928,6 +951,7 @@ def compute_experiment_metrics(
         jct_median=jct_median,
         makespan=makespan,
         unplaceable_free=unplaceable_free,
+        point_unallocatable_gpu_fraction=point_unallocatable_gpu_fraction,
     )
 
 
