@@ -330,3 +330,24 @@ func TestBuild_TakesTheShortestExecutionDurationFromAllPods(t *testing.T) {
 		t.Errorf("Build() error = %v, want ErrSubmissionNotBeforeShortestPodFinishes: the last pod is submitted at 22s, after the 10s pod finishes", err)
 	}
 }
+
+func TestBuild_SameSeedGivesSameOrderAndAnotherSeedGivesAnother(t *testing.T) {
+	var pods strings.Builder
+	for i := 0; i < 12; i++ {
+		fmt.Fprintf(&pods, "openb-pod-%02d,1000,1024,1,1000,,LS,Running,%d,%d,%d\n", i, i*10, i*10+500, i*10)
+	}
+	orderFor := func(seed int64) []string {
+		params := defaultParams()
+		params.Seed = seed
+		return podNames(mustBuild(t, "openb-node-a,64000,524288,12,V100M16\n", pods.String(), params))
+	}
+
+	first, again, other := orderFor(1), orderFor(1), orderFor(2)
+
+	if !slices.Equal(first, again) {
+		t.Errorf("seed 1 gave %v and then %v, want the same order", first, again)
+	}
+	if slices.Equal(first, other) {
+		t.Errorf("seeds 1 and 2 both gave %v, want different orders", first)
+	}
+}
