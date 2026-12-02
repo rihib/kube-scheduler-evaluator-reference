@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -58,9 +60,9 @@ func TestRun_ScenarioIDDiffersByRhoAndHasNoDot(t *testing.T) {
 const runTestNodesCSV = "sn,cpu_milli,memory_mib,gpu,model\n" +
 	"openb-node-0000,32000,262144,8,V100M16\n"
 
-// pods CSV のファイル名（".csv" を除く）が definition.RunIdentity.TraceVersion
-// (main.go の traceVersion) になり、traceName ("openb") で始まる必要がある
-// ため、pods.csv ではなく openb_pod_list_test.csv という名前にする。
+// pods CSV のファイル名（".csv" を除く）が記録の入力の識別子になり、traceName
+// ("openb") で始まる必要があるため、pods.csv ではなく openb_pod_list_test.csv と
+// いう名前にする。
 const runTestPodsFile = "openb_pod_list_test.csv"
 
 const runTestPodsCSV = "name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu_spec,qos,pod_phase,creation_time,deletion_time,scheduled_time\n" +
@@ -126,6 +128,13 @@ func (w *fakeRecordWriter) WriteLine(v any) error {
 
 func (w *fakeRecordWriter) Close() error { return nil }
 
+// schedulerProfile is the scheduler.profile of r's header.
+func schedulerProfile(r *fakeRun) string {
+	sched, _ := r.header["scheduler"].(map[string]any)
+	profile, _ := sched["profile"].(string)
+	return profile
+}
+
 // runsByProfile groups store's runs by their header's scheduler.profile, failing the
 // test if any run's header carries no scheduler.profile at all.
 func runsByProfile(t *testing.T, runs []*fakeRun) map[string][]*fakeRun {
@@ -145,11 +154,10 @@ func runsByProfile(t *testing.T, runs []*fakeRun) map[string][]*fakeRun {
 	return byProfile
 }
 
-// run(--iterations=3) は、スケジューラ（units/U06.md: FGD と Tetris の2本）ごとに
-// 反復の回数だけ記録の実行ができ、どの実行の1行目にも input.trace_name・
-// input.trace_version・input.input_seed・input.rho・input.reference_commit と、動かし
-// たスケジューラを指す scheduler.profile が正しく入り、どの実行も遷移を1件以上記録す
-// る。scheduler.profile は、集計（aggregate/aggregate.py の _diffs_for_group と
+// run(--iterations=3) は、スケジューラ（FGD と Tetris の2本）ごとに反復の回数だけ
+// 記録の実行ができ、どの実行の1行目にも、動かしたスケジューラを指す
+// scheduler.profile が正しく入り、どの実行も遷移を1件以上記録する。
+// scheduler.profile は、集計（aggregate/aggregate.py の _diffs_for_group と
 // build_rho_sections）がスケジューラを区別する鍵なので、書き違えると落ちずに誤った集
 // 計になる。
 func TestRun_WritesOneRunPerIterationPerScheduler(t *testing.T) {
@@ -180,30 +188,69 @@ func TestRun_WritesOneRunPerIterationPerScheduler(t *testing.T) {
 		}
 	}
 
-	wantTraceVersion := strings.TrimSuffix(runTestPodsFile, ".csv")
 	for _, r := range store.runs {
-		input, _ := r.header["input"].(map[string]any)
-		if input == nil {
-			t.Fatalf("header is missing input: %v", r.header)
-		}
-		if got, _ := input["reference_commit"].(string); got != "fake-reference-commit" {
-			t.Errorf("input.reference_commit = %q, want %q", got, "fake-reference-commit")
-		}
-		if got, _ := input["trace_name"].(string); got != traceName {
-			t.Errorf("input.trace_name = %q, want %q", got, traceName)
-		}
-		if got, _ := input["trace_version"].(string); got != wantTraceVersion {
-			t.Errorf("input.trace_version = %q, want %q", got, wantTraceVersion)
-		}
-		if got, _ := input["input_seed"].(string); got != "1" {
-			t.Errorf("input.input_seed = %q, want %q", got, "1")
-		}
-		if got, _ := input["rho"].(float64); got != 0.03 {
-			t.Errorf("input.rho = %v, want 0.03", got)
-		}
 		if r.transitionLines == 0 {
 			t.Errorf("run with header %v recorded no transitions", r.header)
 		}
+	}
+}
+
+// 記録の1行目は、実験が決めた key-value（ρ・縮める割合）、入力の識別子、乱数シード、
+// reference の commit、evaluator の版を持ち、トレースの名前や ρ のような固定の項目は
+// 持たない。FGD と Tetris の2本は、スケジューラの説明のほかは同じ入力・同じ設定・同じ
+// 環境の値を持つので、実験者は違いがスケジューラだけだと記録から確かめられる。
+func TestRun_HeaderTellsInputSettingsAndEnvironmentAndOnlyTheSchedulerDiffers(t *testing.T) {
+	nodesPath := writeTempCSV(t, "nodes.csv", runTestNodesCSV)
+	podsPath := writeTempCSV(t, runTestPodsFile, runTestPodsCSV)
+	store := &fakeRecordStore{}
+
+	var stderr bytes.Buffer
+	code := run([]string{
+		"--nodes=" + nodesPath,
+		"--pods=" + podsPath,
+		"--seed=1",
+		"--shrink=1.0",
+		"--rho=0.03",
+	}, &stderr, store.factory, func() (string, error) { return "fake-reference-commit", nil })
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+
+	if len(store.runs) != 2 {
+		t.Fatalf("run count = %d, want 2", len(store.runs))
+	}
+	wantInput := map[string]any{
+		"id":     strings.TrimSuffix(runTestPodsFile, ".csv"),
+		"seed":   "1",
+		"params": map[string]any{"rho": "0.03", "shrink": "1"},
+	}
+	first := store.runs[0].header
+	if !reflect.DeepEqual(first["input"], wantInput) {
+		t.Errorf("header input = %v, want %v", first["input"], wantInput)
+	}
+	execution, _ := first["execution"].(map[string]any)
+	if got := execution["caller_commit"]; got != "fake-reference-commit" {
+		t.Errorf("execution.caller_commit = %v, want fake-reference-commit", got)
+	}
+	if got, _ := execution["evaluator_version"].(string); !regexp.MustCompile(`^([0-9a-f]{12}|v[0-9]+\.[0-9]+\.[0-9]+\S*)$`).MatchString(got) {
+		t.Errorf("execution.evaluator_version = %q, want the 12-character commit or the tag name the evaluator is pinned at", got)
+	}
+	if got, _ := execution["hardware"].(string); got == "" {
+		t.Errorf("execution.hardware is empty, want the machine's description")
+	}
+	for _, key := range []string{"trace_name", "trace_version", "input_seed", "rho", "reference_commit"} {
+		if _, ok := first["input"].(map[string]any)[key]; ok {
+			t.Errorf("input.%s is in the header, but no field of the input is fixed", key)
+		}
+	}
+	second := store.runs[1].header
+	for _, section := range []string{"input", "execution"} {
+		if !reflect.DeepEqual(first[section], second[section]) {
+			t.Errorf("header %s differs between the two schedulers' records: %v and %v", section, first[section], second[section])
+		}
+	}
+	if schedulerProfile(store.runs[0]) == schedulerProfile(store.runs[1]) {
+		t.Errorf("both records name the scheduler %q, want FGD and Tetris", schedulerProfile(store.runs[0]))
 	}
 }
 

@@ -201,7 +201,7 @@ func (s *replayState) handleRelease(tr transitionLine) error {
 // of this same replay.
 //
 // expected names the input version the record must have come from: the
-// input_seed/rho/trace_version its header must carry (round1 review,
+// input identifier, seed and key-values its header must carry (round1 review,
 // correctness Must) and the GPU nodes it must register (round2 review,
 // correctness Must). Without those checks, a --seed/--rho/--pods/--nodes that
 // does not match the run --record came from silently builds a different input

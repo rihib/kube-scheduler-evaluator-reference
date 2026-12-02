@@ -41,18 +41,16 @@ def sample_header(**overrides) -> dict:
         "scenario_id": "scenario-1",
         "iteration": 0,
         "input": {
-            "trace_name": "openb",
-            "trace_version": "v1",
-            "reference_commit": "abc123",
-            "input_seed": "seed-1",
-            "rho": 0.5,
+            "id": "input-v1",
+            "seed": "seed-1",
+            "params": {"rho": "0.5", "shrink": "0.05"},
         },
         "execution": {
-            "evaluator_commit": "def456",
-            "reference_commit": "abc123",
+            "evaluator_version": "def456",
+            "caller_commit": "abc123",
             "hardware": "test-machine",
         },
-        "scheduler": {"profile": "LeastAllocated"},
+        "scheduler": {"kind": "kube-scheduler", "profile": "LeastAllocated"},
     }
     header.update(overrides)
     return header
@@ -98,10 +96,11 @@ def test_parse_record_returns_header_fields() -> None:
 
     record = aggregate.parse_record(text)
 
-    assert record.header.trace_name == "openb"
-    assert record.header.trace_version == "v1"
-    assert record.header.input_seed == "seed-1"
-    assert record.header.rho == 0.5
+    assert record.header.input_id == "input-v1"
+    assert record.header.seed == "seed-1"
+    assert record.header.params == {"rho": "0.5", "shrink": "0.05"}
+    assert record.header.evaluator_version == "def456"
+    assert record.header.caller_commit == "abc123"
     assert record.header.scheduler_profile == "LeastAllocated"
     assert record.header.iteration == 0
     assert record.truncated is False
@@ -415,7 +414,7 @@ class FakeReportWriter:
 
 
 def _run_record_text(scheduler_profile: str, rho: float, builder: RecordBuilder) -> str:
-    header = sample_header(scheduler={"profile": scheduler_profile}, input={**sample_header()["input"], "rho": rho})
+    header = sample_header(scheduler={"profile": scheduler_profile}, input={**sample_header()["input"], "params": {"rho": str(rho)}})
     return record_text(
         header,
         [

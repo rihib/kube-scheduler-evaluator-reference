@@ -11,18 +11,16 @@ import (
 	"io"
 	"math"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/experiments/fgd-tetris/scenario"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/runner"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
-	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 )
 
-// traceName identifies the input trace in the transition record's header. This
-// command only runs against the openb trace.
+// traceName is the prefix every --pods file name must start with. It is only used to
+// refuse a pod list of another trace at the entry point; it is not written to the record.
 const traceName = "openb"
 
 func main() {
@@ -76,13 +74,13 @@ func run(
 		return 1
 	}
 
-	// The pods CSV's file name (minus extension) is treated as the trace's
-	// version (e.g. "openb_pod_list_default"), so it must name the openb
-	// trace this command only supports; a CSV from another trace would
-	// otherwise make the record's header lie about which trace it ran.
-	traceVersion := strings.TrimSuffix(filepath.Base(*podsPath), ".csv")
-	if !strings.HasPrefix(traceVersion, traceName) {
-		fmt.Fprintf(stderr, "run: --pods file name %q does not start with the %s trace name; this command only supports the %s trace\n", traceVersion, traceName, traceName)
+	// The pods CSV's file name (minus extension, e.g. "openb_pod_list_default") is
+	// the input's identifier in the record. This command only supports the openb
+	// trace, so a file name that does not start with traceName is refused instead of
+	// being recorded as the identifier of an input of another trace.
+	inputID := scenario.InputID(*podsPath)
+	if !strings.HasPrefix(inputID, traceName) {
+		fmt.Fprintf(stderr, "run: --pods file name %q does not start with the %s trace name; this command only supports the %s trace\n", inputID, traceName, traceName)
 		return 2
 	}
 
@@ -95,16 +93,11 @@ func run(
 	}
 
 	return runner.Run(context.Background(), runner.Params{
-		Scenario:   runner.Scenario{Name: scenarioName(*targetRho), Events: events},
-		Schedulers: runner.ParseSchedulers(*schedulers),
-		Iterations: *iterations,
-		OutDir:     *outDir,
-		Identity: definition.RunIdentity{
-			TraceName:    traceName,
-			TraceVersion: traceVersion,
-			InputSeed:    strconv.FormatInt(*seed, 10),
-			Rho:          *targetRho,
-		},
+		Scenario:            runner.Scenario{Name: scenarioName(*targetRho), Events: events},
+		Schedulers:          runner.ParseSchedulers(*schedulers),
+		Iterations:          *iterations,
+		OutDir:              *outDir,
+		Identity:            scenario.Identity(inputID, *seed, *targetRho, *nodeShrinkRatio),
 		MetricsURL:          *metricsURL,
 		RecordWriterFactory: recordWriterFactory,
 		ReferenceCommit:     referenceCommitProvider,

@@ -5,3 +5,4 @@ log/
 # record name a "-dirty" commit, since experiments/fgd-tetris reads "git status --porcelain"
 # to decide that and an untracked records/ shows up there.
 records/
+__pycache__/

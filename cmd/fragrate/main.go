@@ -62,15 +62,9 @@ func run(args []string, stderr io.Writer) int {
 		return 1
 	}
 
-	// traceVersion is derived from --pods the same way experiments/fgd-tetris derives it for
-	// the record's own header (experiments/fgd-tetris/main.go), so the two sides compare
-	// the same string.
-	traceVersion := strings.TrimSuffix(filepath.Base(fs.podsPath), ".csv")
 	expected := expectedInput{
-		InputSeed:    strconv.FormatInt(fs.seed, 10),
-		Rho:          fs.rho,
-		TraceVersion: traceVersion,
-		Nodes:        expectedNodes,
+		Identity: scenario.Identity(scenario.InputID(fs.podsPath), fs.seed, fs.rho, fs.shrink),
+		Nodes:    expectedNodes,
 	}
 
 	rows, err := buildFragmentationSeries(string(recordText), requests, expected)

@@ -28,22 +28,21 @@ import (
 // own doc comment) and the arrival distribution, and still exits 0.
 type recordHeader struct {
 	Input struct {
-		InputSeed    string  `json:"input_seed"`
-		Rho          float64 `json:"rho"`
-		TraceVersion string  `json:"trace_version"`
+		ID     string            `json:"id"`
+		Seed   string            `json:"seed"`
+		Params map[string]string `json:"params"`
 	} `json:"input"`
 }
 
 // expectedInput is the input version the caller's --nodes/--pods/--seed/--rho/
 // --shrink flags actually built, to confirm against the record the caller
-// paired them with: input_seed/rho/trace_version against its header
-// (experiments/fgd-tetris/main.go does the same comparison when it builds a run's header in
-// the first place), and Nodes against the GPU nodes it registers.
+// paired them with: the input's identifier, seed and key-values against its
+// header (experiments/fgd-tetris/scenario.Identity gives the same values when
+// the record's first line is written), and Nodes against the GPU nodes it
+// registers.
 type expectedInput struct {
-	InputSeed    string
-	Rho          float64
-	TraceVersion string
-	Nodes        map[string]expectedNode
+	Identity definition.RunIdentity
+	Nodes    map[string]expectedNode
 }
 
 // expectedNode is one GPU node of the input version, in the two figures
@@ -88,14 +87,17 @@ func expectedNodesFromEvents(events []definition.Event) (map[string]expectedNode
 // letting a mismatched run quietly produce a fragmentation series for the
 // wrong input.
 func (e expectedInput) validate(header recordHeader, lines []transitionLine) error {
-	if header.Input.InputSeed != e.InputSeed {
-		return fmt.Errorf("record's input_seed %q does not match --seed %q", header.Input.InputSeed, e.InputSeed)
+	if header.Input.Seed != e.Identity.Seed {
+		return fmt.Errorf("record's input.seed %q does not match --seed %q", header.Input.Seed, e.Identity.Seed)
 	}
-	if header.Input.Rho != e.Rho {
-		return fmt.Errorf("record's rho %v does not match --rho %v", header.Input.Rho, e.Rho)
+	if header.Input.ID != e.Identity.InputID {
+		return fmt.Errorf("record's input.id %q does not match --pods's input id %q", header.Input.ID, e.Identity.InputID)
 	}
-	if header.Input.TraceVersion != e.TraceVersion {
-		return fmt.Errorf("record's trace_version %q does not match --pods's trace version %q", header.Input.TraceVersion, e.TraceVersion)
+	for _, key := range slices.Sorted(maps.Keys(e.Identity.Params)) {
+		got, ok := header.Input.Params[key]
+		if !ok || got != e.Identity.Params[key] {
+			return fmt.Errorf("record's input.params.%s %q does not match --%s %q", key, got, key, e.Identity.Params[key])
+		}
 	}
 	return e.validateNodes(lines)
 }
@@ -171,7 +173,7 @@ func registeredGPUNodes(lines []transitionLine) (map[string]expectedNode, error)
 // by the one figure both sides carry: its CPU request (round3 review,
 // correctness Must).
 //
-// The record's header names --pods only by its file name (trace_version), so
+// The record's header names --pods only by its file name (input.id), so
 // without this check a Pod CSV whose *contents* were rewritten under the same
 // name — the normal way an experiment varies its conditions — passes every
 // other check while building a different input version: a different

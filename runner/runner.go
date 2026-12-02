@@ -32,12 +32,12 @@ type Params struct {
 	Iterations int
 	OutDir     string
 
-	// Identity carries the input's part of each record's header (trace, seed, rho);
-	// Run fills in the reference commit and the scheduler's description.
+	// Identity carries the experiment's part of each record's header (the input's
+	// identifier, the seed and the key-values); Run fills in the reference commit and
+	// the scheduler's description.
 	Identity definition.RunIdentity
-	// Header and Adapter are accepted for the evaluator to receive once it can use
-	// them; Run does not pass them on yet.
-	Header  map[string]string
+	// Adapter is accepted for the evaluator to receive once it can use it; Run does
+	// not pass it on yet.
 	Adapter any
 
 	// MetricsURL is where metrics are sent. Empty means no metrics are sent.
@@ -47,10 +47,10 @@ type Params struct {
 	// how the reference repository's commit is found; nil selects the real ones.
 	RecordWriterFactory evaluator.RecordWriterFactory
 	ReferenceCommit     func() (string, error)
-	// EvaluatorCommit replaces how the evaluator finds its own commit; nil selects the
-	// real one. A test binary of this package carries no module information to find
-	// it from.
-	EvaluatorCommit func() (string, error)
+	// EvaluatorVersion replaces how the evaluator finds its own version (a commit or a
+	// tag's name); nil selects the real one. A test binary of this package carries no
+	// module information to find it from.
+	EvaluatorVersion func() (string, error)
 
 	Stderr io.Writer
 }
@@ -110,13 +110,13 @@ func Run(ctx context.Context, p Params) int {
 	if p.RecordWriterFactory != nil {
 		cfgOpts = append(cfgOpts, evaluator.WithRecordWriterFactory(p.RecordWriterFactory))
 	}
-	if p.EvaluatorCommit != nil {
-		cfgOpts = append(cfgOpts, evaluator.WithCommitProvider(p.EvaluatorCommit))
+	if p.EvaluatorVersion != nil {
+		cfgOpts = append(cfgOpts, evaluator.WithVersionProvider(p.EvaluatorVersion))
 	}
 
 	for _, sel := range selected {
 		identity := p.Identity
-		identity.ReferenceCommit = commit
+		identity.CallerCommit = commit
 		identity.SchedulerProfile = sel.assembly.Description
 		events := withSchedulerName(p.Scenario.Events, sel.assembly.SchedulerName)
 		scenario := sel.assembly.newScenario(p.Scenario.Name+"-"+sel.name, p.Iterations, generatorOf(events), identity)
