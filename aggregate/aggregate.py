@@ -904,6 +904,7 @@ def compute_experiment_metrics(
                 if (
                     submission_point_percent is not None
                     and not point_reached
+                    and capacity_milli > 0
                     and requested_gpu_milli >= capacity_milli * submission_point_percent / 100
                 ):
                     point_reached = point_reached_here = True
