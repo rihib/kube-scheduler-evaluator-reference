@@ -781,6 +781,16 @@ def _time_weighted_average(samples: Sequence[tuple[float, float]], window: tuple
     return total / (end - start)
 
 
+def _fragmentation_rate(row: FragmentationRow) -> float:
+    return row.fragmentation_amount_milli / row.gpu_free_milli if row.gpu_free_milli > 0 else 0.0
+
+
+def _rate_at(samples: Sequence[tuple[float, float]], time: float) -> float | None:
+    """The value of the latest sample at or before time; None when no sample is that early."""
+    earlier = [sample for sample in samples if sample[0] <= time]
+    return max(earlier, key=lambda sample: sample[0])[1] if earlier else None
+
+
 def _requested_gpu_milli(tr: Transition) -> float:
     """The GPU a create_task transition asks for, in milli-GPU: the sum of the shares of the
     request detail of the Alibaba-shaped GPU adapter. 0 when the task carries none."""
@@ -878,6 +888,7 @@ def compute_experiment_metrics(
     point_used_node_count: float | None = None
     point_waiting_task_count: float | None = None
     point_completed_task_count: float | None = None
+    point_time: float | None = None
 
     i, n = 0, len(ordered)
     while i < n:
@@ -907,6 +918,7 @@ def compute_experiment_metrics(
             if point_reached_here:
                 point_unallocatable_gpu_fraction = 1.0 - allocated / capacity
         if point_reached_here:
+            point_time = t_val
             point_used_node_count = float(world.used_node_count())
             point_waiting_task_count = float(len(world.pending_instances))
             point_completed_task_count = float(len(task_completed))
@@ -934,14 +946,9 @@ def compute_experiment_metrics(
     # fragmentation_amount_milli is 0 there too), and dropping the row would instead
     # leave the previous rate standing for that whole stretch of the window (see
     # _time_weighted_average's step function), inflating 断片化率.
-    fragmentation_samples = [
-        (
-            parse_time(row.time),
-            row.fragmentation_amount_milli / row.gpu_free_milli if row.gpu_free_milli > 0 else 0.0,
-        )
-        for row in fragmentation_rows
-    ]
+    fragmentation_samples = [(parse_time(row.time), _fragmentation_rate(row)) for row in fragmentation_rows]
     fragmentation_rate = _time_weighted_average(fragmentation_samples, window) if window and fragmentation_samples else None
+    point_fragmentation_rate = _rate_at(fragmentation_samples, point_time) if point_time is not None else None
     pending_samples = [(parse_time(row.time), row.pending_gpu_request_milli) for row in fragmentation_rows]
     pending_gpu_request_milli = _time_weighted_average(pending_samples, window) if window and pending_samples else None
 
@@ -966,6 +973,7 @@ def compute_experiment_metrics(
         point_used_node_count=point_used_node_count,
         point_waiting_task_count=point_waiting_task_count,
         point_completed_task_count=point_completed_task_count,
+        point_fragmentation_rate=point_fragmentation_rate,
     )
 
 
