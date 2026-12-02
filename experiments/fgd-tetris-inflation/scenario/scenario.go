@@ -10,6 +10,7 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
+	corev1 "k8s.io/api/core/v1"
 )
 
 type Params struct {
@@ -35,11 +36,14 @@ func Build(nodesCSV, podsCSV io.Reader, p Params) ([]definition.Event, Summary, 
 	rng.Shuffle(len(pods), func(i, j int) { pods[i], pods[j] = pods[j], pods[i] })
 
 	var events []definition.Event
+	var nodes []*corev1.Node
 	var capacityMilli int64
 	for _, n := range records {
 		if n.GPUCount > 0 {
 			capacityMilli += n.GPUCount * 1000
-			events = append(events, definition.NewEvent(definition.EventTypeCreate, alibaba.NewNode(n), 0))
+			node := alibaba.NewNode(n)
+			nodes = append(nodes, node)
+			events = append(events, definition.NewEvent(definition.EventTypeCreate, node, 0))
 		}
 	}
 
@@ -50,6 +54,7 @@ func Build(nodesCSV, podsCSV io.Reader, p Params) ([]definition.Event, Summary, 
 		}
 		events = append(events, definition.NewEvent(definition.EventTypeCreate, alibaba.NewReplicaSet(pod, 1), interval))
 	}
+	events = append(events, clusterdata.NodeDeleteEvents(nodes)...)
 	return events, Summary{}, nil
 }
 
