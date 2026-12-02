@@ -466,8 +466,7 @@ func TestSchedule_KeepsAPodsNodeSelector(t *testing.T) {
 // adapters' judgment out of its own.
 type refusingAdapter struct{}
 
-func (refusingAdapter) Kind() string             { return "gpu" }
-func (refusingAdapter) OwnedResources() []string { return nil }
+func (refusingAdapter) Kind() string { return "gpu" }
 func (refusingAdapter) NodeKeys(*corev1.Node) (definition.Resources, error) {
 	return definition.Resources{}, nil
 }
@@ -504,8 +503,7 @@ type slotAdapter struct {
 	kind string
 }
 
-func (a slotAdapter) Kind() string           { return a.kind }
-func (slotAdapter) OwnedResources() []string { return nil }
+func (a slotAdapter) Kind() string { return a.kind }
 func (slotAdapter) NodeKeys(*corev1.Node) (definition.Resources, error) {
 	return definition.Resources{}, nil
 }

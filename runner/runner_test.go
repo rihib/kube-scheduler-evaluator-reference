@@ -397,8 +397,7 @@ func TestRun_FailsWhenReferenceCommitCannotBeObtained(t *testing.T) {
 // a record shows whether the adapter was given to the evaluator.
 type probeAdapter struct{}
 
-func (probeAdapter) Kind() string             { return "probe" }
-func (probeAdapter) OwnedResources() []string { return nil }
+func (probeAdapter) Kind() string { return "probe" }
 func (probeAdapter) NodeKeys(*corev1.Node) (definition.Resources, error) {
 	return definition.NewResources(map[string]int64{"probe-0": 5}), nil
 }
