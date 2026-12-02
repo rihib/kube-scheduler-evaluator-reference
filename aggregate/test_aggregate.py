@@ -1093,6 +1093,37 @@ def test_compute_experiment_metrics_counts_the_tasks_completed_up_to_and_includi
     assert metrics.point_completed_task_count == 2
 
 
+def _point_at_five_seconds() -> RecordBuilder:
+    b = _two_gpu_cluster()
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
+    b.create_task(5, "task-2", "instance-2", gpu_shares=["1000"])
+    return b
+
+
+def test_compute_experiment_metrics_reads_the_fragmentation_rate_from_the_row_of_the_time_of_the_point() -> None:
+    rows = [_frag_row(0, 500, 1000, 0), _frag_row(5, 100, 400, 0), _frag_row(9, 300, 300, 0)]
+
+    metrics = aggregate.compute_experiment_metrics(_point_at_five_seconds().transitions, rows, submission_point_percent=100)
+
+    assert metrics.point_fragmentation_rate == pytest.approx(0.25)
+
+
+def test_compute_experiment_metrics_reads_the_fragmentation_rate_from_the_nearest_row_before_the_point_when_the_time_has_none() -> None:
+    rows = [_frag_row(0, 500, 1000, 0), _frag_row(3, 200, 800, 0), _frag_row(9, 300, 300, 0)]
+
+    metrics = aggregate.compute_experiment_metrics(_point_at_five_seconds().transitions, rows, submission_point_percent=100)
+
+    assert metrics.point_fragmentation_rate == pytest.approx(0.25)
+
+
+def test_compute_experiment_metrics_counts_the_fragmentation_rate_at_the_point_as_zero_when_no_gpu_is_free() -> None:
+    rows = [_frag_row(0, 500, 1000, 0), _frag_row(5, 0, 0, 0)]
+
+    metrics = aggregate.compute_experiment_metrics(_point_at_five_seconds().transitions, rows, submission_point_percent=100)
+
+    assert metrics.point_fragmentation_rate == 0.0
+
+
 # --- run: schedulers and iterations of any number, the report ---
 
 

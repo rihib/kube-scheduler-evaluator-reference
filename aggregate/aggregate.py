@@ -820,6 +820,7 @@ class ExperimentMetrics:
     point_used_node_count: float | None = None
     point_waiting_task_count: float | None = None
     point_completed_task_count: float | None = None
+    point_fragmentation_rate: float | None = None
 
 
 def compute_experiment_metrics(
