@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -71,6 +72,10 @@ func run(
 
 	params := scenario.Params{Seed: *seed, Inflation: *inflation, Interval: *interval, DurationScale: *durationScale}
 	events, err := scenario.Build(strings.NewReader(string(nodesCSV)), strings.NewReader(string(podsCSV)), params)
+	if errors.Is(err, scenario.ErrSubmissionNotBeforeShortestPodFinishes) {
+		fmt.Fprintf(stderr, "run: %v\n", err)
+		return 2
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "run: %v\n", err)
 		return 1
