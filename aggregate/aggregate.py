@@ -561,7 +561,10 @@ def run(
         # Without the series, fragmentation_rate and pending_gpu_request_milli are
         # n/a in the report. Warn the way a skipped record does, so a forgotten flag does
         # not look like a clean run.
-        print("warning: --fragmentation-dir not given; fragmentation_rate and pending_gpu_request_milli will be n/a", file=sys.stderr)
+        unavailable = "fragmentation_rate and pending_gpu_request_milli"
+        if report_text.submission_point_percent is not None:
+            unavailable += " and point_fragmentation_rate"
+        print(f"warning: --fragmentation-dir not given; {unavailable} will be n/a", file=sys.stderr)
 
     runs = _run_metrics(records, args.fragmentation_dir, report_text.submission_point_percent)
     if runs is None:
