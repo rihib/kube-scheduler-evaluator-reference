@@ -1,0 +1,86 @@
+//go:build integration
+
+package main
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/pfnet/kube-scheduler-evaluator-reference/internal/gitrepo"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/internal/recordheader"
+)
+
+var repoRoot = func() string {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		panic(err)
+	}
+	return root
+}()
+
+func TestRun_WritesOneRecordPerSchedulerThatFragrateAndAggregateTurnIntoAReport(t *testing.T) {
+	gitrepo.Init(t)
+	nodesPath := writeTempCSV(t, "nodes.csv", runTestNodesCSV)
+	podsPath := writeTempCSV(t, runTestPodsFile, runTestPodsCSV)
+	recordsDir := t.TempDir()
+	seriesDir := t.TempDir()
+	reportDir := t.TempDir()
+
+	var stderr bytes.Buffer
+	code := run([]string{"--nodes=" + nodesPath, "--pods=" + podsPath, "--out=" + recordsDir}, &stderr, nil, nil)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	entries, err := os.ReadDir(recordsDir)
+	if err != nil {
+		t.Fatalf("failed to read output dir: %v", err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("record file count = %d, want 2 (one per scheduler): %v", len(entries), entries)
+	}
+
+	profiles := map[string]bool{}
+	fragrate := filepath.Join(t.TempDir(), "fragrate")
+	build := exec.Command("go", "build", "-o", fragrate, "./cmd/fragrate")
+	build.Dir = repoRoot
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("failed to build fragrate: %v (output: %s)", err, out)
+	}
+	for _, e := range entries {
+		recordPath := filepath.Join(recordsDir, e.Name())
+		h := recordheader.Read(t, recordPath)
+		profiles[h.Scheduler.Profile] = true
+		if got := h.Input.Params["inflation"]; got != "1.3" {
+			t.Errorf("%s: input.params.inflation = %q, want 1.3", e.Name(), got)
+		}
+
+		outputPath := filepath.Join(seriesDir, strings.TrimSuffix(e.Name(), ".jsonl")+".csv")
+		cmd := exec.Command(fragrate, "--record="+recordPath, "--output="+outputPath)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("fragrate could not read the record %s: %v (output: %s)", e.Name(), err, out)
+		}
+	}
+	if !profiles["FGD"] || !profiles["Tetris"] {
+		t.Errorf("record schedulers = %v, want FGD and Tetris", profiles)
+	}
+
+	aggregate := filepath.Join(repoRoot, "aggregate", "aggregate.py")
+	cmd := exec.Command("uv", "run", aggregate,
+		"--records-dir="+recordsDir, "--fragmentation-dir="+seriesDir, "--output-dir="+reportDir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("aggregate.py could not aggregate the two records and their series: %v (output: %s)", err, out)
+	}
+	report, err := os.ReadFile(filepath.Join(reportDir, "report.md"))
+	if err != nil {
+		t.Fatalf("failed to read the report aggregate.py wrote: %v", err)
+	}
+	for _, column := range []string{"FGD #0", "Tetris #0"} {
+		if !strings.Contains(string(report), column) {
+			t.Errorf("the report has no column %q:\n%s", column, report)
+		}
+	}
+}
