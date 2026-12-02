@@ -43,8 +43,12 @@ func Build(nodesCSV, podsCSV io.Reader, p Params) ([]definition.Event, Summary, 
 		}
 	}
 
-	for _, pod := range inflate(pods, capacityMilli, p.Inflation, rng) {
-		events = append(events, definition.NewEvent(definition.EventTypeCreate, alibaba.NewReplicaSet(pod, 1), 0))
+	for i, pod := range inflate(pods, capacityMilli, p.Inflation, rng) {
+		interval := p.Interval
+		if i == 0 {
+			interval = 0
+		}
+		events = append(events, definition.NewEvent(definition.EventTypeCreate, alibaba.NewReplicaSet(pod, 1), interval))
 	}
 	return events, Summary{}, nil
 }
