@@ -1124,6 +1124,53 @@ def test_compute_experiment_metrics_counts_the_fragmentation_rate_at_the_point_a
     assert metrics.point_fragmentation_rate == 0.0
 
 
+def test_compute_experiment_metrics_has_no_point_metric_when_the_requested_gpus_never_reach_the_percent() -> None:
+    b = _two_gpu_cluster()
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [_frag_row(0, 0, 1000, 0)], submission_point_percent=100)
+
+    assert (
+        metrics.point_unallocatable_gpu_fraction,
+        metrics.point_used_node_count,
+        metrics.point_waiting_task_count,
+        metrics.point_completed_task_count,
+        metrics.point_fragmentation_rate,
+    ) == (None, None, None, None, None)
+
+
+def test_compute_experiment_metrics_has_no_point_metric_without_a_percent() -> None:
+    metrics = aggregate.compute_experiment_metrics(_point_at_five_seconds().transitions, [_frag_row(5, 0, 1000, 0)])
+
+    assert (
+        metrics.point_unallocatable_gpu_fraction,
+        metrics.point_used_node_count,
+        metrics.point_waiting_task_count,
+        metrics.point_completed_task_count,
+        metrics.point_fragmentation_rate,
+    ) == (None, None, None, None, None)
+
+
+def test_compute_experiment_metrics_has_no_point_fragmentation_rate_without_a_row_at_or_before_the_point() -> None:
+    metrics = aggregate.compute_experiment_metrics(
+        _point_at_five_seconds().transitions, [_frag_row(9, 300, 300, 0)], submission_point_percent=100
+    )
+
+    assert metrics.point_fragmentation_rate is None
+    assert metrics.point_used_node_count == 0
+
+
+def test_compute_experiment_metrics_has_no_point_metric_when_no_node_has_a_gpu() -> None:
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"cpu": "10"})
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["500"])
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point_waiting_task_count is None
+
+
 # --- run: schedulers and iterations of any number, the report ---
 
 
