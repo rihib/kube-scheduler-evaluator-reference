@@ -208,6 +208,72 @@ func TestRun_FourRecordsAreMeasuredFromTheRecordsAloneAndAggregated(t *testing.T
 	}
 }
 
+// 型を指定した Pod を含む入力で流した記録から断片化の系列を書くと、型の合わない GPU の
+// 空きが断片として数えられる。T4 のノードと V100 のノードが GPU を 1 枚ずつ持ち、Pod は
+// V100 を指定して GPU を 1 枚求める。Pod は V100 のノードに 1 つずつしか置けないので、後の
+// Pod が待っている間は、T4 の空いた GPU 1 枚分（1000 milli）が断片化の量になる。
+// V100 のノードを置くのは、置ける先が無い Pod があると、評価が最後まで終わらないため。
+func TestRun_CountsTheFreeGPUOfAnotherModelAsFragmentationInTheSeries(t *testing.T) {
+	gitrepo.Init(t)
+	nodesPath := writeTempCSV(t, "nodes.csv", "sn,cpu_milli,memory_mib,gpu,model\n"+
+		"openb-node-0000,32000,262144,1,T4\n"+
+		"openb-node-0001,32000,262144,1,V100M16\n")
+	podsPath := writeTempCSV(t, runTestPodsFile, "name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu_spec,qos,pod_phase,creation_time,deletion_time,scheduled_time\n"+
+		"openb-pod-0000,1000,1024,1,1000,V100M16,LS,Running,0,100,0\n"+
+		"openb-pod-0001,1000,1024,1,1000,V100M16,LS,Running,50,150,50\n")
+	recordsDir := t.TempDir()
+
+	var stderr bytes.Buffer
+	code := run([]string{
+		"--nodes=" + nodesPath,
+		"--pods=" + podsPath,
+		"--seed=1",
+		"--shrink=1.0",
+		"--rho=0.5",
+		"--iterations=1",
+		"--schedulers=fgd",
+		"--out=" + recordsDir,
+	}, &stderr, nil, nil)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	entries, err := os.ReadDir(recordsDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("record files = %v (err %v), want exactly 1", entries, err)
+	}
+
+	fragrate := filepath.Join(t.TempDir(), "fragrate")
+	build := exec.Command("go", "build", "-o", fragrate, "./cmd/fragrate")
+	build.Dir = repoRoot
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("failed to build fragrate: %v (output: %s)", err, out)
+	}
+	seriesPath := filepath.Join(t.TempDir(), "series.csv")
+	cmd := exec.Command(fragrate, "--record="+filepath.Join(recordsDir, entries[0].Name()), "--output="+seriesPath)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("fragrate could not read the record: %v (output: %s)", err, out)
+	}
+	series, err := os.ReadFile(seriesPath)
+	if err != nil {
+		t.Fatalf("failed to read the series fragrate wrote: %v", err)
+	}
+
+	waiting := 0
+	for _, line := range strings.Split(strings.TrimRight(string(series), "\n"), "\n")[1:] {
+		fields := strings.Split(line, ",")
+		if fields[3] == "0" {
+			continue
+		}
+		waiting++
+		if fields[1] != "1000" {
+			t.Errorf("row %q: fragmentation = %s while a Pod waits for the V100 node, want 1000 (the free T4 GPU)", line, fields[1])
+		}
+	}
+	if waiting == 0 {
+		t.Errorf("no row of the series has a waiting Pod:\n%s", series)
+	}
+}
+
 // Pod の CSV のパスが存在しないときは、終了コードが0でなく、記録のファイルは
 // 1つもできない。
 func TestRun_FailsWhenPodsPathDoesNotExist(t *testing.T) {
