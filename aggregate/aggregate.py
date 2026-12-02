@@ -496,7 +496,9 @@ def _read_report_text(path: str | None) -> ReportText | None:
         return None
 
 
-def _run_metrics(records: list[tuple[Path, RunRecord]], fragmentation_dir: str | None) -> list[RunMetrics] | None:
+def _run_metrics(
+    records: list[tuple[Path, RunRecord]], fragmentation_dir: str | None, submission_point_percent: float | None
+) -> list[RunMetrics] | None:
     """The metrics of every record, each with the series named after its file; None if a series cannot be read."""
     runs = []
     for path, r in records:
@@ -506,7 +508,11 @@ def _run_metrics(records: list[tuple[Path, RunRecord]], fragmentation_dir: str |
             if read is None:
                 return None
             rows = read
-        runs.append(RunMetrics(r.header.scheduler_profile, r.header.iteration, compute_experiment_metrics(r.transitions, rows)))
+        runs.append(
+            RunMetrics(
+                r.header.scheduler_profile, r.header.iteration, compute_experiment_metrics(r.transitions, rows, submission_point_percent)
+            )
+        )
     return runs
 
 
@@ -556,7 +562,7 @@ def run(
         # not look like a clean run.
         print("warning: --fragmentation-dir not given; fragmentation_rate and pending_gpu_request_milli will be n/a", file=sys.stderr)
 
-    runs = _run_metrics(records, args.fragmentation_dir)
+    runs = _run_metrics(records, args.fragmentation_dir, report_text.submission_point_percent)
     if runs is None:
         return 1
 
@@ -1004,6 +1010,16 @@ _SCALAR_METRICS: list[tuple[str, str, Callable[[ExperimentMetrics], float | None
     ("wait_time_mean", "待機時間(秒)", lambda m: m.wait_time_mean),
 ]
 
+# The metrics at the time the requested GPUs reach X% of the capacity: (key, label with the
+# percent in {percent}, the getter). They have rows only for a report text that names X.
+_POINT_METRICS: list[tuple[str, str, Callable[[ExperimentMetrics], float | None]]] = [
+    ("point_unallocatable_gpu_fraction", "投入量 {percent}% の時点の割り当てられないGPUの割合", lambda m: m.point_unallocatable_gpu_fraction),
+    ("point_used_node_count", "投入量 {percent}% の時点の使われたノードの数", lambda m: m.point_used_node_count),
+    ("point_waiting_task_count", "投入量 {percent}% の時点の待っているタスクの数", lambda m: m.point_waiting_task_count),
+    ("point_fragmentation_rate", "投入量 {percent}% の時点の断片化率", lambda m: m.point_fragmentation_rate),
+    ("point_completed_task_count", "投入量 {percent}% の時点までに完了したタスクの数", lambda m: m.point_completed_task_count),
+]
+
 _UNPLACEABLE_FREE = "unplaceable_free"
 
 
@@ -1018,8 +1034,11 @@ class MetricRow:
         return self.key.split(":")[0]
 
 
-def _metric_rows(runs: Sequence[RunMetrics]) -> list[MetricRow]:
-    rows = [MetricRow(key, label, getter) for key, label, getter in _SCALAR_METRICS]
+def _metric_rows(runs: Sequence[RunMetrics], submission_point_percent: float | None) -> list[MetricRow]:
+    rows = []
+    if submission_point_percent is not None:
+        rows += [MetricRow(key, label.format(percent=f"{submission_point_percent:g}"), getter) for key, label, getter in _POINT_METRICS]
+    rows += [MetricRow(key, label, getter) for key, label, getter in _SCALAR_METRICS]
     resources = sorted({r for run in runs for r in run.metrics.unplaceable_free})
     rows += [
         MetricRow(f"{_UNPLACEABLE_FREE}:{r}", f"置けない空き資源の量:{r}(資源の量×秒)", lambda m, r=r: m.unplaceable_free.get(r))
@@ -1059,7 +1078,7 @@ class ReportText:
 
 
 def _is_scalar_metric_key(key: str) -> bool:
-    return any(key == k for k, _, _ in _SCALAR_METRICS)
+    return any(key == k for k, _, _ in [*_SCALAR_METRICS, *_POINT_METRICS])
 
 
 def _is_origin_key(key: str) -> bool:
@@ -1126,6 +1145,7 @@ def parse_report_text(text: str) -> ReportText:
         predictions=predictions,
         predictions_note=predictions_doc.get("note", ""),
         limitations=tuple(limitations),
+        submission_point_percent=doc.get("submission_point_percent"),
     )
 
 
@@ -1236,7 +1256,7 @@ def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int) ->
     metrics, the difference between each pair of schedulers, and the predictions and
     limitations the experiment wrote."""
     ordered = sorted(runs, key=lambda run: (run.scheduler, run.iteration))
-    rows = _metric_rows(ordered)
+    rows = _metric_rows(ordered, text.submission_point_percent)
     lines = [f"# {text.title}", ""]
     lines += _render_metrics_table(ordered, rows, text)
     lines += _render_differences(ordered, rows, seed=seed)
