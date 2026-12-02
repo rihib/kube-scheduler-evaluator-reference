@@ -1,8 +1,10 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
@@ -85,5 +87,35 @@ func TestGPU2023Events_ReturnsAnErrorForAMalformedPodList(t *testing.T) {
 				t.Errorf("gpu2023Events returned %d events and no error, want an error", len(events))
 			}
 		})
+	}
+}
+
+func podIntervals(t *testing.T, events []definition.Event) []time.Duration {
+	t.Helper()
+	var intervals []time.Duration
+	for _, e := range events {
+		if _, ok := e.Object().(*appsv1.ReplicaSet); ok {
+			intervals = append(intervals, e.Interval())
+		}
+	}
+	return intervals
+}
+
+// 最初の Pod は待たず、以降の Pod は前の Pod との作成の時刻の差だけ待つ。
+func TestGPU2023Events_SubmitsPodsAtTheirTraceCreationTimes(t *testing.T) {
+	pods := gpu2023PodsHeader +
+		"openb-pod-0,1000,1024,0,0,,LS,Running,0,100,0\n" +
+		"openb-pod-1,1000,1024,0,0,,LS,Running,10,110,10\n" +
+		"openb-pod-2,1000,1024,0,0,,LS,Running,30,130,30\n"
+
+	events, err := gpu2023Events(strings.NewReader(gpu2023NodesCSV), strings.NewReader(pods))
+
+	if err != nil {
+		t.Fatalf("gpu2023Events failed: %v", err)
+	}
+	got := podIntervals(t, events)
+	want := []time.Duration{0, 10 * time.Second, 20 * time.Second}
+	if !slices.Equal(got, want) {
+		t.Errorf("pod intervals = %v, want %v", got, want)
 	}
 }
