@@ -101,3 +101,23 @@ func TestBuild_AddsCopiesUntilTheNextOneWouldExceedTheInflatedCapacity(t *testin
 		t.Errorf("pod names = %v, want the original openb-pod-0 among them", names)
 	}
 }
+
+func TestBuild_LeavesPendingPodsOutAndNeverCopiesThem(t *testing.T) {
+	params := defaultParams()
+	params.Inflation = 1.5
+	events, _ := mustBuild(t,
+		"openb-node-a,8000,65536,2,V100M16\n",
+		"openb-pod-pending,1000,1024,1,1000,,LS,Pending,0,0,\n"+
+			"openb-pod-running,1000,1024,1,1000,,LS,Running,10,1010,10\n",
+		params)
+
+	names := podNames(events)
+	if len(names) != 3 {
+		t.Fatalf("pod names = %v, want 3 pods of the running pod only", names)
+	}
+	for _, name := range names {
+		if !strings.HasPrefix(name, "openb-pod-running") {
+			t.Errorf("pod name %q, want only the running pod and its copies", name)
+		}
+	}
+}
