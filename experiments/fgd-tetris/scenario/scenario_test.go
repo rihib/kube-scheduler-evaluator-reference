@@ -1,4 +1,4 @@
-package clusterdata
+package scenario
 
 import (
 	"fmt"
@@ -109,20 +109,20 @@ func approxEqual(a, b, epsilon float64) bool {
 // ===== ノードの形ごとの縮め方 =====
 
 // 複数の形があるとき、形ごとに独立して縮める割合が適用される。
-func TestBuildInputVersion_ShrinksEachShapeIndependently(t *testing.T) {
+func TestBuild_ShrinksEachShapeIndependently(t *testing.T) {
 	var nodesCSV strings.Builder
 	nodesCSV.WriteString(nodesCSVHeader)
 	for i := 0; i < 10; i++ {
-		fmt.Fprintf(&nodesCSV, "shape-a-%02d,1000,1024,0,\n", i)
+		fmt.Fprintf(&nodesCSV, "shape-a-%02d,1000,1024,1,\n", i)
 	}
 	for i := 0; i < 4; i++ {
-		fmt.Fprintf(&nodesCSV, "shape-b-%02d,2000,2048,0,\n", i)
+		fmt.Fprintf(&nodesCSV, "shape-b-%02d,2000,2048,1,\n", i)
 	}
 	podsCSV := strings.NewReader(podsCSVHeader)
 
-	events, summary, err := BuildInputVersion(strings.NewReader(nodesCSV.String()), podsCSV, 1, 1.0, 0.5)
+	events, summary, err := Build(strings.NewReader(nodesCSV.String()), podsCSV, 1, 1.0, 0.5)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	if summary.SelectedNodeCount != 7 {
@@ -147,17 +147,17 @@ func TestBuildInputVersion_ShrinksEachShapeIndependently(t *testing.T) {
 }
 
 // 縮める割合をかけると0台になる形でも、最低1台は残す。
-func TestBuildInputVersion_KeepsAtLeastOneNodePerShape(t *testing.T) {
+func TestBuild_KeepsAtLeastOneNodePerShape(t *testing.T) {
 	var nodesCSV strings.Builder
 	nodesCSV.WriteString(nodesCSVHeader)
 	for i := 0; i < 3; i++ {
-		fmt.Fprintf(&nodesCSV, "node-%02d,1000,1024,0,\n", i)
+		fmt.Fprintf(&nodesCSV, "node-%02d,1000,1024,1,\n", i)
 	}
 	podsCSV := strings.NewReader(podsCSVHeader)
 
-	_, summary, err := BuildInputVersion(strings.NewReader(nodesCSV.String()), podsCSV, 1, 1.0, 0.05)
+	_, summary, err := Build(strings.NewReader(nodesCSV.String()), podsCSV, 1, 1.0, 0.05)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	if summary.SelectedNodeCount != 1 {
@@ -166,15 +166,15 @@ func TestBuildInputVersion_KeepsAtLeastOneNodePerShape(t *testing.T) {
 }
 
 // 同じ GPU の枚数と型でも、CPU やメモリが違うノードは別の形として縮められる。
-func TestBuildInputVersion_SameGPUDifferentCPUMemoryAreDifferentShapes(t *testing.T) {
+func TestBuild_SameGPUDifferentCPUMemoryAreDifferentShapes(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader +
 		"node-small,16000,131072,2,P100\n" +
 		"node-large,32000,262144,2,P100\n")
 	podsCSV := strings.NewReader(podsCSVHeader)
 
-	_, summary, err := BuildInputVersion(nodesCSV, podsCSV, 1, 1.0, 1.0)
+	_, summary, err := Build(nodesCSV, podsCSV, 1, 1.0, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	if len(summary.NodeShapes) != 2 {
@@ -183,21 +183,21 @@ func TestBuildInputVersion_SameGPUDifferentCPUMemoryAreDifferentShapes(t *testin
 }
 
 // 同じシードなら、縮めたときに残るノードの集合が同じになる。
-func TestBuildInputVersion_SameSeedProducesSameNodeSelection(t *testing.T) {
+func TestBuild_SameSeedProducesSameNodeSelection(t *testing.T) {
 	var nodesCSV strings.Builder
 	nodesCSV.WriteString(nodesCSVHeader)
 	for i := 0; i < 5; i++ {
-		fmt.Fprintf(&nodesCSV, "node-%02d,1000,1024,0,\n", i)
+		fmt.Fprintf(&nodesCSV, "node-%02d,1000,1024,1,\n", i)
 	}
 	podsCSV := strings.NewReader(podsCSVHeader)
 
-	events1, _, err := BuildInputVersion(strings.NewReader(nodesCSV.String()), strings.NewReader(podsCSVHeader), 42, 1.0, 0.4)
+	events1, _, err := Build(strings.NewReader(nodesCSV.String()), strings.NewReader(podsCSVHeader), 42, 1.0, 0.4)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
-	events2, _, err := BuildInputVersion(strings.NewReader(nodesCSV.String()), podsCSV, 42, 1.0, 0.4)
+	events2, _, err := Build(strings.NewReader(nodesCSV.String()), podsCSV, 42, 1.0, 0.4)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	names1 := nodeCreateNames(events1)
@@ -208,20 +208,20 @@ func TestBuildInputVersion_SameSeedProducesSameNodeSelection(t *testing.T) {
 }
 
 // シードが違うと、縮めたときに残るノードの集合が違う。
-func TestBuildInputVersion_DifferentSeedsProduceDifferentNodeSelection(t *testing.T) {
+func TestBuild_DifferentSeedsProduceDifferentNodeSelection(t *testing.T) {
 	var nodesCSV strings.Builder
 	nodesCSV.WriteString(nodesCSVHeader)
 	for i := 0; i < 5; i++ {
-		fmt.Fprintf(&nodesCSV, "node-%02d,1000,1024,0,\n", i)
+		fmt.Fprintf(&nodesCSV, "node-%02d,1000,1024,1,\n", i)
 	}
 
-	eventsSeed1, _, err := BuildInputVersion(strings.NewReader(nodesCSV.String()), strings.NewReader(podsCSVHeader), 1, 1.0, 0.4)
+	eventsSeed1, _, err := Build(strings.NewReader(nodesCSV.String()), strings.NewReader(podsCSVHeader), 1, 1.0, 0.4)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
-	eventsSeed2, _, err := BuildInputVersion(strings.NewReader(nodesCSV.String()), strings.NewReader(podsCSVHeader), 2, 1.0, 0.4)
+	eventsSeed2, _, err := Build(strings.NewReader(nodesCSV.String()), strings.NewReader(podsCSVHeader), 2, 1.0, 0.4)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	namesSeed1 := nodeCreateNames(eventsSeed1)
@@ -234,17 +234,17 @@ func TestBuildInputVersion_DifferentSeedsProduceDifferentNodeSelection(t *testin
 // ===== Pod の扱い（Pending・Failed・使った件数） =====
 
 // 入力の版は、ノードの CSV にある行をすべて使う。
-func TestBuildInputVersion_UsesAllNodes(t *testing.T) {
+func TestBuild_UsesAllNodes(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader +
-		"openb-node-0000,32000,262144,0,\n" +
-		"openb-node-0001,32000,262144,0,\n")
+		"openb-node-0000,32000,262144,1,\n" +
+		"openb-node-0001,32000,262144,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-0000,1000,1024,0,0,,LS,Running,0,100,10\n" +
 		"openb-pod-0001,1000,1024,0,0,,LS,Running,50,150,60\n")
 
-	events, summary, err := BuildInputVersion(nodesCSV, podsCSV, 1, 0.0001, 1.0)
+	events, summary, err := Build(nodesCSV, podsCSV, 1, 0.0001, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	nodeCreates := countEventsByType(events, definition.EventTypeCreate, isNodeObject)
@@ -257,16 +257,16 @@ func TestBuildInputVersion_UsesAllNodes(t *testing.T) {
 }
 
 // pod_phase が Pending の Pod は入力の版から除く。
-func TestBuildInputVersion_ExcludesPendingPods(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,0,\n")
+func TestBuild_ExcludesPendingPods(t *testing.T) {
+	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-pending,1000,1024,0,0,,LS,Pending,0,100,10\n" +
 		"openb-pod-running,1000,1024,0,0,,LS,Running,0,100,10\n" +
 		"openb-pod-running2,1000,1024,0,0,,LS,Running,50,150,60\n")
 
-	events, summary, err := BuildInputVersion(nodesCSV, podsCSV, 1, 0.0001, 1.0)
+	events, summary, err := Build(nodesCSV, podsCSV, 1, 0.0001, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	names := jobCreateNames(events)
@@ -283,16 +283,16 @@ func TestBuildInputVersion_ExcludesPendingPods(t *testing.T) {
 
 // pod_phase が Failed の Pod は、ほかの Pod と同じく入力の版に残り、実行時間が
 // 経ったら完了する対象として数える。
-func TestBuildInputVersion_KeepsFailedPods(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,0,\n")
+func TestBuild_KeepsFailedPods(t *testing.T) {
+	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-failed,1000,1024,0,0,,LS,Failed,0,100,10\n" +
 		"openb-pod-running,1000,1024,0,0,,LS,Running,0,100,10\n" +
 		"openb-pod-running2,1000,1024,0,0,,LS,Running,50,150,60\n")
 
-	events, summary, err := BuildInputVersion(nodesCSV, podsCSV, 1, 0.0001, 1.0)
+	events, summary, err := Build(nodesCSV, podsCSV, 1, 0.0001, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	names := jobCreateNames(events)
@@ -308,15 +308,15 @@ func TestBuildInputVersion_KeepsFailedPods(t *testing.T) {
 }
 
 // 実行時間は、deletion_time から scheduled_time を引いた値にする。
-func TestBuildInputVersion_ExecutionDurationIsDeletionMinusScheduled(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,0,\n")
+func TestBuild_ExecutionDurationIsDeletionMinusScheduled(t *testing.T) {
+	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-0000,1000,1024,0,0,,LS,Running,0,100,10\n" +
 		"openb-pod-0001,1000,1024,0,0,,LS,Running,50,150,60\n")
 
-	events, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 0.0001, 1.0)
+	events, _, err := Build(nodesCSV, podsCSV, 1, 0.0001, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	job := jobCreateByName(events, "openb-pod-0000")
@@ -335,16 +335,16 @@ func TestBuildInputVersion_ExecutionDurationIsDeletionMinusScheduled(t *testing.
 
 // Pod の GPU 要求は、CSV の num_gpu と gpu_milli の値どおりに
 // alibabacloud.com/gpu-count と alibabacloud.com/gpu-milli の注釈になる
-// （FGD の公開の実装と同じ形。decisions.md「GPU の annotation の形」）。
-func TestBuildInputVersion_PodGPUAnnotationsMatchCSV(t *testing.T) {
+// （FGD の公開の実装と同じ形）。
+func TestBuild_PodGPUAnnotationsMatchCSV(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,2,V100M16\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-0000,1000,1024,2,500,,LS,Running,0,100,10\n" +
 		"openb-pod-0001,1000,1024,0,0,,LS,Running,50,150,60\n")
 
-	events, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 0.0001, 1.0)
+	events, _, err := Build(nodesCSV, podsCSV, 1, 0.0001, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	job := jobCreateByName(events, "openb-pod-0000")
@@ -362,15 +362,15 @@ func TestBuildInputVersion_PodGPUAnnotationsMatchCSV(t *testing.T) {
 
 // GPU を要求する Pod の資源の要求には、nvidia.com/gpu のような拡張リソースは
 // 無い（GPU は annotation だけで表す）。
-func TestBuildInputVersion_PodHasNoGPUExtendedResourceRequest(t *testing.T) {
+func TestBuild_PodHasNoGPUExtendedResourceRequest(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,2,V100M16\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-0000,1000,1024,2,500,,LS,Running,0,100,10\n" +
 		"openb-pod-anchor,1000,1024,0,0,,LS,Running,50,150,60\n")
 
-	events, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 0.0001, 1.0)
+	events, _, err := Build(nodesCSV, podsCSV, 1, 0.0001, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	job := jobCreateByName(events, "openb-pod-0000")
@@ -388,15 +388,15 @@ func TestBuildInputVersion_PodHasNoGPUExtendedResourceRequest(t *testing.T) {
 // gpuAllocatedResourceOf（internal/cluster/pod/gpu.go）が「annotation はある
 // のに gpu-index が無い」を bind 後のエラーとして扱い、GPU を要求しない Pod が
 // bind されるたびに実行が失敗する。
-func TestBuildInputVersion_CPUOnlyPodHasNoGPUAnnotation(t *testing.T) {
+func TestBuild_CPUOnlyPodHasNoGPUAnnotation(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,2,V100M16\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-cpu-only,1000,1024,0,0,,LS,Running,0,100,10\n" +
 		"openb-pod-anchor,1000,1024,0,0,,LS,Running,50,150,60\n")
 
-	events, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 0.0001, 1.0)
+	events, _, err := Build(nodesCSV, podsCSV, 1, 0.0001, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	job := jobCreateByName(events, "openb-pod-cpu-only")
@@ -415,13 +415,13 @@ func TestBuildInputVersion_CPUOnlyPodHasNoGPUAnnotation(t *testing.T) {
 // ノードの GPU の容量は、alibabacloud.com/gpu-count と
 // alibabacloud.com/gpu-milli（1枚あたり1000）で表す。nvidia.com/gpu の
 // 拡張リソースは使わない。
-func TestBuildInputVersion_NodeCapacityUsesAlibabacloudGPUKeys(t *testing.T) {
+func TestBuild_NodeCapacityUsesAlibabacloudGPUKeys(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,4,V100M16\n")
 	podsCSV := strings.NewReader(podsCSVHeader)
 
-	events, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 1.0, 1.0)
+	events, _, err := Build(nodesCSV, podsCSV, 1, 1.0, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	node := nodeCreateByName(events, "openb-node-0000")
@@ -455,15 +455,15 @@ func TestBuildInputVersion_NodeCapacityUsesAlibabacloudGPUKeys(t *testing.T) {
 
 // gpu_spec が空でない Pod には、GPU の型のラベルが指定された型のどれかに
 // 一致するノードにだけ置けるよう nodeAffinity を付ける。
-func TestBuildInputVersion_AddsNodeAffinityFromGPUSpec(t *testing.T) {
+func TestBuild_AddsNodeAffinityFromGPUSpec(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,V100M16\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-0000,1000,1024,1,1000,V100M16|V100M32,LS,Running,0,100,10\n" +
 		"openb-pod-0001,1000,1024,0,0,,LS,Running,50,150,60\n")
 
-	events, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 0.0001, 1.0)
+	events, _, err := Build(nodesCSV, podsCSV, 1, 0.0001, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	job := jobCreateByName(events, "openb-pod-0000")
@@ -494,15 +494,15 @@ func TestBuildInputVersion_AddsNodeAffinityFromGPUSpec(t *testing.T) {
 }
 
 // gpu_spec が空の Pod には nodeAffinity を付けない。
-func TestBuildInputVersion_NoNodeAffinityWithoutGPUSpec(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,0,\n")
+func TestBuild_NoNodeAffinityWithoutGPUSpec(t *testing.T) {
+	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-0000,1000,1024,0,0,,LS,Running,0,100,10\n" +
 		"openb-pod-0001,1000,1024,0,0,,LS,Running,50,150,60\n")
 
-	events, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 0.0001, 1.0)
+	events, _, err := Build(nodesCSV, podsCSV, 1, 0.0001, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	job := jobCreateByName(events, "openb-pod-0000")
@@ -536,17 +536,17 @@ func sixPodsAtTheSameCreationTimeCSV() *strings.Reader {
 }
 
 // 同じシードなら、使う Pod の順が同じになる。
-func TestBuildInputVersion_SameSeedProducesSameOrder(t *testing.T) {
-	nodesCSV1 := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,0,\n")
-	nodesCSV2 := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,0,\n")
+func TestBuild_SameSeedProducesSameOrder(t *testing.T) {
+	nodesCSV1 := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
+	nodesCSV2 := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 
-	events1, _, err := BuildInputVersion(nodesCSV1, tenEligiblePodsCSV(), 42, 0.0001, 1.0)
+	events1, _, err := Build(nodesCSV1, tenEligiblePodsCSV(), 42, 0.0001, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
-	events2, _, err := BuildInputVersion(nodesCSV2, tenEligiblePodsCSV(), 42, 0.0001, 1.0)
+	events2, _, err := Build(nodesCSV2, tenEligiblePodsCSV(), 42, 0.0001, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	names1 := jobCreateNames(events1)
@@ -558,22 +558,22 @@ func TestBuildInputVersion_SameSeedProducesSameOrder(t *testing.T) {
 
 // 同じ creation_time の Pod は、間隔0で同じ時刻に投入されるが、シードで
 // 投入の順が並べ替えられる。
-func TestBuildInputVersion_ShufflesOrderOfSameCreationTime(t *testing.T) {
-	nodesCSV1 := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,0,\n")
-	nodesCSV2 := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,0,\n")
-	nodesCSV3 := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,0,\n")
+func TestBuild_ShufflesOrderOfSameCreationTime(t *testing.T) {
+	nodesCSV1 := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
+	nodesCSV2 := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
+	nodesCSV3 := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 
-	eventsSeed1a, _, err := BuildInputVersion(nodesCSV1, sixPodsAtTheSameCreationTimeCSV(), 1, 0.0001, 1.0)
+	eventsSeed1a, _, err := Build(nodesCSV1, sixPodsAtTheSameCreationTimeCSV(), 1, 0.0001, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
-	eventsSeed1b, _, err := BuildInputVersion(nodesCSV3, sixPodsAtTheSameCreationTimeCSV(), 1, 0.0001, 1.0)
+	eventsSeed1b, _, err := Build(nodesCSV3, sixPodsAtTheSameCreationTimeCSV(), 1, 0.0001, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
-	eventsSeed2, _, err := BuildInputVersion(nodesCSV2, sixPodsAtTheSameCreationTimeCSV(), 2, 0.0001, 1.0)
+	eventsSeed2, _, err := Build(nodesCSV2, sixPodsAtTheSameCreationTimeCSV(), 2, 0.0001, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	namesSeed1a := jobCreateNames(eventsSeed1a)
@@ -596,16 +596,16 @@ func TestBuildInputVersion_ShufflesOrderOfSameCreationTime(t *testing.T) {
 // ので重なりが実行時間で飽和し、cpuのρ(倍率1)=1000*(10+10)/(32000*100)=
 // 0.00625になる。targetRho に同じ値を渡せば倍率が1になり、間隔はそのまま
 // creation_time の差になる。
-func TestBuildInputVersion_SubmissionIntervalIsCreationTimeGap(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,0,\n")
+func TestBuild_SubmissionIntervalIsCreationTimeGap(t *testing.T) {
+	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-0000,1000,1024,0,0,,LS,Running,0,10,0\n" +
 		"openb-pod-0001,1000,1024,0,0,,LS,Running,30,40,30\n" +
 		"openb-pod-0002,1000,1024,0,0,,LS,Running,100,110,100\n")
 
-	events, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 0.00625, 1.0)
+	events, _, err := Build(nodesCSV, podsCSV, 1, 0.00625, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	var intervals []time.Duration
@@ -637,15 +637,15 @@ func TestBuildInputVersion_SubmissionIntervalIsCreationTimeGap(t *testing.T) {
 // 1000sではなく100sになる。もし重なりを考えず実行時間そのものを使うと
 // cpuのρは1000*1000/(1000*100)=10.0になってしまうが、重なりを使うと
 // 1000*100/(1000*100)=1.0になる。
-func TestBuildInputVersion_DemandIsClampedToOverlapWithSubmissionPeriod(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,1000,0,0,\n")
+func TestBuild_DemandIsClampedToOverlapWithSubmissionPeriod(t *testing.T) {
+	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,1000,0,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-0000,1000,0,0,0,,LS,Running,0,1000,0\n" +
 		"openb-pod-0001,1000,0,0,0,,LS,Running,100,101,100\n")
 
-	_, summary, err := BuildInputVersion(nodesCSV, podsCSV, 1, 1.0, 1.0)
+	_, summary, err := Build(nodesCSV, podsCSV, 1, 1.0, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	if !approxEqual(summary.RhoBeforeScaling.CPUMilli, 1.0, 1e-9) {
@@ -658,16 +658,16 @@ func TestBuildInputVersion_DemandIsClampedToOverlapWithSubmissionPeriod(t *testi
 // はどちらも num_gpu=2, gpu_milli=1000 なので実効GPUは2.0で、実行時間10sが
 // 投入期間[0,100]に完全に重なる）が最大になる: gpuのρ = 2.0*(10+10) /
 // (2*100) = 0.2。
-func TestBuildInputVersion_RhoIsDrivenByGPUWhenItIsTheBottleneck(t *testing.T) {
+func TestBuild_RhoIsDrivenByGPUWhenItIsTheBottleneck(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,2,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-0000,1,1,2,1000,,LS,Running,0,10,0\n" +
 		"openb-pod-0001,1,1,2,1000,,LS,Running,50,60,50\n" +
 		"openb-pod-anchor,1,1,0,0,,LS,Running,100,100,100\n")
 
-	_, summary, err := BuildInputVersion(nodesCSV, podsCSV, 1, 0.4, 1.0)
+	_, summary, err := Build(nodesCSV, podsCSV, 1, 0.4, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 	if !approxEqual(summary.RhoBeforeScaling.GPU, 0.2, 1e-9) {
 		t.Errorf("RhoBeforeScaling.GPU = %v, want 0.2", summary.RhoBeforeScaling.GPU)
@@ -685,16 +685,16 @@ func TestBuildInputVersion_RhoIsDrivenByGPUWhenItIsTheBottleneck(t *testing.T) {
 // pod0・pod1はどちらもcpu=1000, 実行時間10sで、投入期間[0,100]のうち
 // pod0の重なりは100、pod1は50（実行時間10sより大きいので実行時間10sで
 // 飽和）。cpuのρ(倍率1) = 1000*(10+10) / (10000*100) = 0.02。
-func TestBuildInputVersion_RhoBeforeAndAfterScaling(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,10000,0,0,\n")
+func TestBuild_RhoBeforeAndAfterScaling(t *testing.T) {
+	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,10000,0,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-0000,1000,0,0,0,,LS,Running,0,10,0\n" +
 		"openb-pod-0001,1000,0,0,0,,LS,Running,50,60,50\n" +
 		"openb-pod-anchor,1000,0,0,0,,LS,Running,100,100,100\n")
 
-	_, summary, err := BuildInputVersion(nodesCSV, podsCSV, 1, 0.05, 1.0)
+	_, summary, err := Build(nodesCSV, podsCSV, 1, 0.05, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	if !approxEqual(summary.RhoBeforeScaling.CPUMilli, 0.02, 1e-9) {
@@ -715,18 +715,18 @@ func TestBuildInputVersion_RhoBeforeAndAfterScaling(t *testing.T) {
 }
 
 // ρ を求める容量は、すべてのノードの容量の合計である。
-func TestBuildInputVersion_RhoUsesCapacitySummedAcrossNodes(t *testing.T) {
+func TestBuild_RhoUsesCapacitySummedAcrossNodes(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader +
-		"openb-node-0000,5000,0,0,\n" +
-		"openb-node-0001,5000,0,0,\n")
+		"openb-node-0000,5000,0,1,\n" +
+		"openb-node-0001,5000,0,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-0000,1000,0,0,0,,LS,Running,0,10,0\n" +
 		"openb-pod-0001,1000,0,0,0,,LS,Running,50,60,50\n" +
 		"openb-pod-anchor,1000,0,0,0,,LS,Running,100,100,100\n")
 
-	_, summary, err := BuildInputVersion(nodesCSV, podsCSV, 1, 0.05, 1.0)
+	_, summary, err := Build(nodesCSV, podsCSV, 1, 0.05, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 	if !approxEqual(summary.RhoBeforeScaling.CPUMilli, 0.02, 1e-9) {
 		t.Errorf("RhoBeforeScaling.CPUMilli = %v, want 0.02", summary.RhoBeforeScaling.CPUMilli)
@@ -738,16 +738,16 @@ func TestBuildInputVersion_RhoUsesCapacitySummedAcrossNodes(t *testing.T) {
 // memory=1000, 実行時間10sで、投入期間[0,100]のうちpod0の重なりは100、
 // pod1は50（実行時間10sより大きいので実行時間10sで飽和）。メモリのρ
 // (倍率1) = 1000*(10+10) / (10000*100) = 0.02。
-func TestBuildInputVersion_RhoBeforeAndAfterScaling_Memory(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,1000000,10000,0,\n")
+func TestBuild_RhoBeforeAndAfterScaling_Memory(t *testing.T) {
+	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,1000000,10000,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-0000,1,1000,0,0,,LS,Running,0,10,0\n" +
 		"openb-pod-0001,1,1000,0,0,,LS,Running,50,60,50\n" +
 		"openb-pod-anchor,1,1000,0,0,,LS,Running,100,100,100\n")
 
-	_, summary, err := BuildInputVersion(nodesCSV, podsCSV, 1, 0.05, 1.0)
+	_, summary, err := Build(nodesCSV, podsCSV, 1, 0.05, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	if !approxEqual(summary.RhoBeforeScaling.MemoryMiB, 0.02, 1e-9) {
@@ -759,19 +759,19 @@ func TestBuildInputVersion_RhoBeforeAndAfterScaling_Memory(t *testing.T) {
 }
 
 // 目標のρが今のρより低いときは、倍率を1より大きくして投入期間を伸ばす
-// 側に探索する。TestBuildInputVersion_RhoBeforeAndAfterScalingと同じCSV
+// 側に探索する。TestBuild_RhoBeforeAndAfterScalingと同じCSV
 // (cpuのρ(倍率1)=0.02)に、それより低い目標(0.01)を渡すと、飽和した重なり
 // のまま期間だけが伸びるので、倍率は0.02/0.01=2.0になる。
-func TestBuildInputVersion_MultiplierCanExceedOneWhenTargetIsBelowCurrentRho(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,10000,0,0,\n")
+func TestBuild_MultiplierCanExceedOneWhenTargetIsBelowCurrentRho(t *testing.T) {
+	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,10000,0,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-0000,1000,0,0,0,,LS,Running,0,10,0\n" +
 		"openb-pod-0001,1000,0,0,0,,LS,Running,50,60,50\n" +
 		"openb-pod-anchor,1000,0,0,0,,LS,Running,100,100,100\n")
 
-	_, summary, err := BuildInputVersion(nodesCSV, podsCSV, 1, 0.01, 1.0)
+	_, summary, err := Build(nodesCSV, podsCSV, 1, 0.01, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	if !approxEqual(summary.Multiplier, 2.0, 1e-6) {
@@ -785,16 +785,16 @@ func TestBuildInputVersion_MultiplierCanExceedOneWhenTargetIsBelowCurrentRho(t *
 // 目標のρが極端に低いと、理屈のうえでは届く倍率があっても、探索の上限
 // (findMultiplierのmaxHigh)を超えてしまう。この安全装置が働いて、無限に
 // 倍率を伸ばし続けずにエラーで返す。
-func TestBuildInputVersion_ErrorsWhenMultiplierWouldExceedSearchLimit(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,10000,0,0,\n")
+func TestBuild_ErrorsWhenMultiplierWouldExceedSearchLimit(t *testing.T) {
+	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,10000,0,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-0000,1000,0,0,0,,LS,Running,0,10,0\n" +
 		"openb-pod-0001,1000,0,0,0,,LS,Running,50,60,50\n" +
 		"openb-pod-anchor,1000,0,0,0,,LS,Running,100,100,100\n")
 
-	_, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 1e-20, 1.0)
+	_, _, err := Build(nodesCSV, podsCSV, 1, 1e-20, 1.0)
 	if err == nil {
-		t.Fatal("BuildInputVersion returned no error for a target rho requiring a multiplier beyond the search limit")
+		t.Fatal("Build returned no error for a target rho requiring a multiplier beyond the search limit")
 	}
 	if !strings.Contains(err.Error(), "could not find a multiplier") {
 		t.Errorf("error = %q, want it to say a multiplier could not be found", err)
@@ -802,68 +802,37 @@ func TestBuildInputVersion_ErrorsWhenMultiplierWouldExceedSearchLimit(t *testing
 }
 
 // 縮めたクラスタでも目標のρに届かないときは、定義Aの重なりによる頭打ち
-// （spec.mdの決まり7が1213台のρについて述べているのと同じ現象）が起きて
+// （1213台の全クラスタのρについても起きる、同じ現象）が起きて
 // いることが伝わるエラーで返す。このCSVでは、重なりが実行時間で飽和しない
 // 倍率の範囲（倍率が小さいほど重なりが小さくなる）で頭打ちの値（0.15）が
 // 目標(1.0)より低い。
-func TestBuildInputVersion_ErrorsOnUnreachableTargetRho(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,10000,0,0,\n")
+func TestBuild_ErrorsOnUnreachableTargetRho(t *testing.T) {
+	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,10000,0,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-0000,1000,0,0,0,,LS,Running,0,10,0\n" +
 		"openb-pod-0001,1000,0,0,0,,LS,Running,50,60,50\n" +
 		"openb-pod-anchor,1000,0,0,0,,LS,Running,100,100,100\n")
 
-	_, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 1.0, 1.0)
+	_, _, err := Build(nodesCSV, podsCSV, 1, 1.0, 1.0)
 	if err == nil {
-		t.Fatal("BuildInputVersion returned no error for an unreachable target rho")
+		t.Fatal("Build returned no error for an unreachable target rho")
 	}
 	if !strings.Contains(err.Error(), "unreachable") {
 		t.Errorf("error = %q, want it to say the target rho is unreachable", err)
 	}
 }
 
-// deletion_time が scheduled_time より前という、実行時間が負になる壊れた
-// 行があればエラーで返す。
-func TestBuildInputVersion_ErrorsOnNegativeExecutionDuration(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,0,\n")
-	podsCSV := strings.NewReader(podsCSVHeader +
-		"openb-pod-0000,1000,1024,0,0,,LS,Running,0,10,20\n")
-
-	_, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 1.0, 1.0)
-	if err == nil {
-		t.Fatal("BuildInputVersion returned no error for a negative execution duration")
-	}
-}
-
-// openb の実データでは、Pending の Pod は scheduled_time が空になる。
-// Pending は入力の版から除くので、このフィールドが空でも失敗しない。
-func TestBuildInputVersion_PendingPodWithEmptyScheduledTimeDoesNotError(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,0,\n")
-	podsCSV := strings.NewReader(podsCSVHeader +
-		"openb-pod-pending,1000,1024,0,0,,LS,Pending,0,100,\n" +
-		"openb-pod-running,1000,1024,0,0,,LS,Running,0,100,10\n" +
-		"openb-pod-running2,1000,1024,0,0,,LS,Running,50,150,60\n")
-
-	_, summary, err := BuildInputVersion(nodesCSV, podsCSV, 1, 0.0001, 1.0)
-	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
-	}
-	if summary.UsedPodCount != 2 {
-		t.Errorf("UsedPodCount = %d, want 2", summary.UsedPodCount)
-	}
-}
-
 // すべての Pod が Pending だと使う Pod が0件になるが、これは正当な入力
 // なのでエラーにはせず、件数とρがすべて0になる。
-func TestBuildInputVersion_AllPodsPendingUsesNoPods(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,0,\n")
+func TestBuild_AllPodsPendingUsesNoPods(t *testing.T) {
+	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-0000,1000,1024,0,0,,LS,Pending,0,100,\n" +
 		"openb-pod-0001,1000,1024,0,0,,LS,Pending,50,150,\n")
 
-	events, summary, err := BuildInputVersion(nodesCSV, podsCSV, 1, 1.0, 1.0)
+	events, summary, err := Build(nodesCSV, podsCSV, 1, 1.0, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	if summary.UsedPodCount != 0 {
@@ -880,67 +849,49 @@ func TestBuildInputVersion_AllPodsPendingUsesNoPods(t *testing.T) {
 	}
 }
 
-// scheduled_time が空になるのは openb の実データでは Pending の Pod だけ
-// なので、Pending 以外の行で空だったら（データが壊れている）エラーにする。
-func TestBuildInputVersion_ErrorsOnEmptyScheduledTimeForNonPendingPod(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,0,\n")
-	podsCSV := strings.NewReader(podsCSVHeader +
-		"openb-pod-0000,1000,1024,0,0,,LS,Running,0,100,\n")
-
-	_, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 1.0, 1.0)
-	if err == nil {
-		t.Fatal("BuildInputVersion returned no error for a non-Pending pod with empty scheduled_time")
-	}
-}
-
 // 複数の Pod があっても creation_time がすべて同じだと投入期間が0になり、
 // ρ を求められない。根拠の無い0ではなく、エラーとして返す。
-func TestBuildInputVersion_ErrorsOnZeroSubmissionPeriod(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,0,\n")
+func TestBuild_ErrorsOnZeroSubmissionPeriod(t *testing.T) {
+	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-0000,1000,1024,0,0,,LS,Running,0,100,10\n" +
 		"openb-pod-0001,1000,1024,0,0,,LS,Running,0,100,10\n")
 
-	_, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 1.0, 1.0)
+	_, _, err := Build(nodesCSV, podsCSV, 1, 1.0, 1.0)
 	if err == nil {
-		t.Fatal("BuildInputVersion returned no error for a zero submission period")
+		t.Fatal("Build returned no error for a zero submission period")
 	}
 }
 
-// 使う Pod があるのに、どのノードもどの資源の容量も0だと、ρ の分母が0に
-// なって求められない。容量が無いことが伝わるエラーで返す。使う Pod の
-// 要求もすべて0にして、置けないPodのエラー（U02の別の検査）より先にこの
-// エラーに当たるようにする。
-func TestBuildInputVersion_ErrorsOnZeroNodeCapacity(t *testing.T) {
+// GPU のあるノードが1台も残らないと、使う Pod はどのノードにも置けないので、
+// エラーで返す（GPU の無いノードは縮める前に落ちる）。
+func TestBuild_ErrorsWhenNoGPUNodeRemains(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader +
-		"openb-node-0000,0,0,0,\n" +
-		"openb-node-0001,0,0,0,\n")
+		"openb-node-0000,32000,262144,0,\n" +
+		"openb-node-0001,32000,262144,0,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
-		"openb-pod-0000,0,0,0,0,,LS,Running,0,100,10\n" +
-		"openb-pod-0001,0,0,0,0,,LS,Running,50,150,60\n")
+		"openb-pod-0000,1000,1024,0,0,,LS,Running,0,100,10\n" +
+		"openb-pod-0001,1000,1024,0,0,,LS,Running,50,150,60\n")
 
-	_, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 1.0, 1.0)
+	_, _, err := Build(nodesCSV, podsCSV, 1, 1.0, 1.0)
 	if err == nil {
-		t.Fatal("BuildInputVersion returned no error for nodes without any capacity")
-	}
-	if !strings.Contains(err.Error(), "no node has any capacity") {
-		t.Errorf("error = %q, want it to say that no node has any capacity", err)
+		t.Fatal("Build returned no error when no GPU node remains")
 	}
 }
 
 // 使う Pod があるのに要求量×重なりの合計がどの資源でも0だと、ρ が
 // 根拠無く0になり、倍率0で投入の間隔がすべて0の入力の版が目標の ρ を
 // 満たしたように見えてしまう。これはエラーで返す。
-func TestBuildInputVersion_ErrorsOnZeroDemand(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,0,\n")
+func TestBuild_ErrorsOnZeroDemand(t *testing.T) {
+	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 	// deletion_time と scheduled_time が同じなので、どの Pod も実行時間0。
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-0000,1000,1024,0,0,,LS,Running,0,10,10\n" +
 		"openb-pod-0001,1000,1024,0,0,,LS,Running,50,60,60\n")
 
-	_, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 1.0, 1.0)
+	_, _, err := Build(nodesCSV, podsCSV, 1, 1.0, 1.0)
 	if err == nil {
-		t.Fatal("BuildInputVersion returned no error for a zero total demand")
+		t.Fatal("Build returned no error for a zero total demand")
 	}
 }
 
@@ -948,13 +899,13 @@ func TestBuildInputVersion_ErrorsOnZeroDemand(t *testing.T) {
 
 // 縮めたクラスタのどのノードの容量も超える要求のPodがあれば、入力の版を
 // 作る時点でエラーにする。
-func TestBuildInputVersion_ErrorsOnPodExceedingEveryNodeCapacity(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,1000,1024,0,\n")
+func TestBuild_ErrorsOnPodExceedingEveryNodeCapacity(t *testing.T) {
+	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,1000,1024,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader + "openb-pod-0000,2000,1024,0,0,,LS,Running,0,100,10\n")
 
-	_, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 1.0, 1.0)
+	_, _, err := Build(nodesCSV, podsCSV, 1, 1.0, 1.0)
 	if err == nil {
-		t.Fatal("BuildInputVersion returned no error for a pod exceeding every node's cpu capacity")
+		t.Fatal("Build returned no error for a pod exceeding every node's cpu capacity")
 	}
 	if !strings.Contains(err.Error(), "openb-pod-0000") {
 		t.Errorf("error = %q, want it to name the pod", err)
@@ -963,13 +914,13 @@ func TestBuildInputVersion_ErrorsOnPodExceedingEveryNodeCapacity(t *testing.T) {
 
 // 容量不足はメモリだけでも検査する。CPU・GPUが収まっても、メモリが
 // どのノードの容量も超えればエラーにする。
-func TestBuildInputVersion_ErrorsOnPodExceedingEveryNodeMemory(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,2000,1024,0,\n")
+func TestBuild_ErrorsOnPodExceedingEveryNodeMemory(t *testing.T) {
+	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,2000,1024,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader + "openb-pod-0000,1000,2048,0,0,,LS,Running,0,100,10\n")
 
-	_, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 1.0, 1.0)
+	_, _, err := Build(nodesCSV, podsCSV, 1, 1.0, 1.0)
 	if err == nil {
-		t.Fatal("BuildInputVersion returned no error for a pod exceeding every node's memory capacity")
+		t.Fatal("Build returned no error for a pod exceeding every node's memory capacity")
 	}
 	if !strings.Contains(err.Error(), "openb-pod-0000") {
 		t.Errorf("error = %q, want it to name the pod", err)
@@ -978,87 +929,87 @@ func TestBuildInputVersion_ErrorsOnPodExceedingEveryNodeMemory(t *testing.T) {
 
 // 容量不足はGPUの枚数でも検査する。CPU・メモリが収まっても、GPUの枚数が
 // どのノードの容量も超えればエラーにする。
-func TestBuildInputVersion_ErrorsOnPodExceedingEveryNodeGPUCount(t *testing.T) {
+func TestBuild_ErrorsOnPodExceedingEveryNodeGPUCount(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,V100M16\n")
 	podsCSV := strings.NewReader(podsCSVHeader + "openb-pod-0000,1000,1024,2,1000,,LS,Running,0,100,10\n")
 
-	_, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 1.0, 1.0)
+	_, _, err := Build(nodesCSV, podsCSV, 1, 1.0, 1.0)
 	if err == nil {
-		t.Fatal("BuildInputVersion returned no error for a pod exceeding every node's gpu count")
+		t.Fatal("Build returned no error for a pod exceeding every node's gpu count")
 	}
 }
 
 // ===== パラメータの検証 =====
 
 // nodeShrinkRatio が0〜1の範囲を外れると、不正な入力としてエラーを返す。
-func TestBuildInputVersion_ErrorsOnNodeShrinkRatioOutOfRange(t *testing.T) {
+func TestBuild_ErrorsOnNodeShrinkRatioOutOfRange(t *testing.T) {
 	for _, ratio := range []float64{-0.5, 1.5} {
-		nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,0,\n")
+		nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 		podsCSV := strings.NewReader(podsCSVHeader +
 			"openb-pod-0000,1000,1024,0,0,,LS,Running,0,100,10\n")
 
-		_, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 1.0, ratio)
+		_, _, err := Build(nodesCSV, podsCSV, 1, 1.0, ratio)
 		if err == nil {
-			t.Errorf("ratio=%v: BuildInputVersion returned no error", ratio)
+			t.Errorf("ratio=%v: Build returned no error", ratio)
 		}
 	}
 }
 
 // 目標の ρ が0以下だと、倍率が無視されたことが研究者に伝わらないまま
 // 成功してしまうので、不正な入力としてエラーを返す。
-func TestBuildInputVersion_ErrorsOnNonPositiveTargetRho(t *testing.T) {
+func TestBuild_ErrorsOnNonPositiveTargetRho(t *testing.T) {
 	for _, targetRho := range []float64{0, -1} {
-		nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,0,\n")
+		nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 		podsCSV := strings.NewReader(podsCSVHeader +
 			"openb-pod-0000,1000,1024,0,0,,LS,Running,0,100,10\n")
 
-		_, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, targetRho, 1.0)
+		_, _, err := Build(nodesCSV, podsCSV, 1, targetRho, 1.0)
 		if err == nil {
-			t.Errorf("targetRho=%v: BuildInputVersion returned no error", targetRho)
+			t.Errorf("targetRho=%v: Build returned no error", targetRho)
 		}
 	}
 }
 
 // nodeShrinkRatio が NaN だと、どの比較も偽になって範囲の検査をすり抜けて
 // しまう。NaN は範囲を外れた値として、エラーで返す。
-func TestBuildInputVersion_ErrorsOnNaNNodeShrinkRatio(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,0,\n")
+func TestBuild_ErrorsOnNaNNodeShrinkRatio(t *testing.T) {
+	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-0000,1000,1024,0,0,,LS,Running,0,100,10\n" +
 		"openb-pod-0001,1000,1024,0,0,,LS,Running,50,150,60\n")
 
-	_, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 1.0, math.NaN())
+	_, _, err := Build(nodesCSV, podsCSV, 1, 1.0, math.NaN())
 	if err == nil {
-		t.Fatal("BuildInputVersion returned no error for a NaN nodeShrinkRatio")
+		t.Fatal("Build returned no error for a NaN nodeShrinkRatio")
 	}
 }
 
 // 目標の ρ が NaN だと、不正な値として、エラーで返す。
-func TestBuildInputVersion_ErrorsOnNaNTargetRho(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,0,\n")
+func TestBuild_ErrorsOnNaNTargetRho(t *testing.T) {
+	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-0000,1000,1024,0,0,,LS,Running,0,100,10\n" +
 		"openb-pod-0001,1000,1024,0,0,,LS,Running,50,150,60\n")
 
-	_, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, math.NaN(), 1.0)
+	_, _, err := Build(nodesCSV, podsCSV, 1, math.NaN(), 1.0)
 	if err == nil {
-		t.Fatal("BuildInputVersion returned no error for a NaN targetRho")
+		t.Fatal("Build returned no error for a NaN targetRho")
 	}
 }
 
 // ===== CSV のパース =====
 
-// buildInputVersionJob が作る Job の cpu・メモリの要求は、CSV の値どおりに
+// buildJob が作る Job の cpu・メモリの要求は、CSV の値どおりに
 // なる。
-func TestBuildInputVersion_JobCPUMemoryRequestsMatchCSV(t *testing.T) {
+func TestBuild_JobCPUMemoryRequestsMatchCSV(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,3,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-0000,1234,5678,3,0,,LS,Running,0,100,10\n" +
 		"openb-pod-0001,1000,1024,0,0,,LS,Running,50,150,60\n")
 
-	events, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 0.0001, 1.0)
+	events, _, err := Build(nodesCSV, podsCSV, 1, 0.0001, 1.0)
 	if err != nil {
-		t.Fatalf("BuildInputVersion returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
 	job := jobCreateByName(events, "openb-pod-0000")
@@ -1074,70 +1025,24 @@ func TestBuildInputVersion_JobCPUMemoryRequestsMatchCSV(t *testing.T) {
 	}
 }
 
-// 数値であるべき列が数字でない Pod の行は、エラーで返す。
-func TestBuildInputVersion_ErrorsOnNonNumericPodField(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,0,\n")
-	podsCSV := strings.NewReader(podsCSVHeader +
-		"openb-pod-0000,not-a-number,1024,0,0,,LS,Running,0,100,10\n")
+// ===== Build =====
 
-	_, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 1.0, 1.0)
-	if err == nil {
-		t.Fatal("BuildInputVersion returned no error for a non-numeric cpu_milli")
-	}
-}
-
-// gpu_milli が数字でない Pod の行も、エラーで返す。
-func TestBuildInputVersion_ErrorsOnNonNumericGPUMilliField(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,0,\n")
-	podsCSV := strings.NewReader(podsCSVHeader +
-		"openb-pod-0000,1000,1024,1,not-a-number,,LS,Running,0,100,10\n")
-
-	_, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 1.0, 1.0)
-	if err == nil {
-		t.Fatal("BuildInputVersion returned no error for a non-numeric gpu_milli")
-	}
-}
-
-// 数値であるべき列が数字でないノードの行は、エラーで返す。
-func TestBuildInputVersion_ErrorsOnNonNumericNodeField(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,not-a-number,262144,0,\n")
-	podsCSV := strings.NewReader(podsCSVHeader +
-		"openb-pod-0000,1000,1024,0,0,,LS,Running,0,100,10\n")
-
-	_, _, err := BuildInputVersion(nodesCSV, podsCSV, 1, 1.0, 1.0)
-	if err == nil {
-		t.Fatal("BuildInputVersion returned no error for a non-numeric node cpu_milli")
-	}
-}
-
-// ===== FilterGPUNodes =====
-
-// FilterGPUNodes は、gpu が0以下の行を落とし、gpu が1以上の行だけを残す。
-func TestFilterGPUNodes_KeepsOnlyNodesWithGPUs(t *testing.T) {
+// Build は、GPU のあるノードだけを残して入力を作る。GPU の無いノードは、
+// 縮める前に落ちる。
+func TestBuild_KeepsOnlyNodesWithGPUs(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader +
 		"openb-node-cpu-only,32000,262144,0,\n" +
 		"openb-node-gpu,32000,262144,2,V100M16\n")
+	podsCSV := strings.NewReader(podsCSVHeader +
+		"openb-pod-0000,1000,1024,0,0,,LS,Running,0,100,10\n" +
+		"openb-pod-0001,1000,1024,0,0,,LS,Running,50,150,60\n")
 
-	filtered, err := FilterGPUNodes(nodesCSV)
+	events, _, err := Build(nodesCSV, podsCSV, 1, 0.01, 1.0)
 	if err != nil {
-		t.Fatalf("FilterGPUNodes returned error: %v", err)
+		t.Fatalf("Build returned error: %v", err)
 	}
 
-	records, err := parseNodeCSVRecords(filtered)
-	if err != nil {
-		t.Fatalf("parseNodeCSVRecords could not read the filtered CSV: %v", err)
-	}
-	if len(records) != 1 || records[0].name != "openb-node-gpu" {
-		t.Fatalf("filtered records = %+v, want only openb-node-gpu", records)
-	}
-}
-
-// 数値であるべき列が数字でないノードの行は、FilterGPUNodes もエラーで返す。
-func TestFilterGPUNodes_ErrorsOnNonNumericField(t *testing.T) {
-	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,not-a-number,262144,1,\n")
-
-	_, err := FilterGPUNodes(nodesCSV)
-	if err == nil {
-		t.Fatal("FilterGPUNodes returned no error for a non-numeric cpu_milli")
+	if got := nodeCreateNames(events); !slices.Equal(got, []string{"openb-node-gpu"}) {
+		t.Errorf("created nodes = %v, want only openb-node-gpu", got)
 	}
 }

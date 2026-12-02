@@ -56,7 +56,7 @@ type expectedNode struct {
 
 // expectedNodesFromEvents reads the GPU nodes of the input version events
 // describe: every created Node carrying fgd.CountAnnotationKey (scenarios/
-// clusterdata's buildInputVersionNode puts the GPU count there, and
+// experiments/fgd-tetris/scenario's buildNode puts the GPU count there, and
 // evaluator's cluster.capacityOf turns that same annotation into the
 // record's gpu-0..gpu-N resource_capacity keys).
 func expectedNodesFromEvents(events []definition.Event) (map[string]expectedNode, error) {
@@ -104,13 +104,13 @@ func (e expectedInput) validate(header recordHeader, lines []transitionLine) err
 // the GPU nodes --nodes/--shrink/--seed built, with the same GPU count and CPU
 // capacity (round2 review, correctness Must: the header check above left
 // --nodes unchecked, and a --nodes the record's run did not use builds a
-// different input version — BuildInputVersion draws from the same rand.Rand to
+// different input version — scenario.Build draws from the same rand.Rand to
 // shrink the node list and then to order the Pods, so a different node list
 // also reorders the Pods — which silently misaligns the create_task-to-Request
 // matching and still exits 0).
 //
 // Only GPU nodes are compared on both sides: the input version is built from
-// clusterdata.FilterGPUNodes' GPU-only subset, and a node with no GPU at all
+// the trace's GPU-only subset (scenario.Build), and a node with no GPU at all
 // takes no part in this series (fgdNodeState skips it).
 func (e expectedInput) validateNodes(lines []transitionLine) error {
 	registered, err := registeredGPUNodes(lines)
@@ -178,7 +178,7 @@ func registeredGPUNodes(lines []transitionLine) (map[string]expectedNode, error)
 // requests slice, in a different order, matched to the record's create_task
 // transitions one-for-one anyway, producing a wrong fragmentation series at
 // exit 0. This also catches a --nodes difference that changes nothing but the
-// Pod order (BuildInputVersion draws node shrinking and Pod ordering from one
+// Pod order (scenario.Build draws node shrinking and Pod ordering from one
 // rand.Rand), which comparing node capacity alone cannot see.
 //
 // CPU is the only figure to compare: a Pod's GPU share lives in its template

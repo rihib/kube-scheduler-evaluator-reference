@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/experiments/fgd-tetris/scenario"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 )
 
@@ -45,12 +45,7 @@ func run(args []string, stderr io.Writer) int {
 		return 1
 	}
 
-	gpuNodes, err := clusterdata.FilterGPUNodes(strings.NewReader(string(nodesCSV)))
-	if err != nil {
-		fmt.Fprintf(stderr, "fragrate: %v\n", err)
-		return 1
-	}
-	events, _, err := clusterdata.BuildInputVersion(gpuNodes, strings.NewReader(string(podsCSV)), fs.seed, fs.rho, fs.shrink)
+	events, _, err := scenario.Build(strings.NewReader(string(nodesCSV)), strings.NewReader(string(podsCSV)), fs.seed, fs.rho, fs.shrink)
 	if err != nil {
 		fmt.Fprintf(stderr, "fragrate: %v\n", err)
 		return 1
@@ -159,8 +154,7 @@ func writeSeriesCSV(path string, rows []seriesRow) error {
 	}
 	// Close explicitly as well as via defer: a buffered write that only fails
 	// at close (a full disk, for instance) would otherwise be reported as a
-	// success, leaving a truncated series behind (cmd/buildinput's
-	// writeInputVersion does the same).
+	// success, leaving a truncated series behind.
 	if err := file.Close(); err != nil {
 		return fmt.Errorf("failed to close %s: %w", path, err)
 	}

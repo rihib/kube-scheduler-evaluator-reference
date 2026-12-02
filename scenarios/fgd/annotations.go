@@ -14,25 +14,29 @@ import (
 )
 
 // MilliAnnotationKey, CountAnnotationKey and IndexAnnotationKey name a Pod's GPU
-// request and placement (decisions.md "GPU の annotation の形"): the same keys
+// request and placement: the same keys
 // evaluator's internal/cluster/pod package uses for the Pod side (that package is
 // internal to the evaluator module and so cannot be imported from here; the string
-// values are the contract, shared by construction with scenarios/clusterdata's
-// identical constants). A Node's GPU count is not one of these Pod annotations: it is
+// values are the contract, shared by construction with the identical constants in
+// experiments/fgd-tetris/scenario). A Node's GPU count is not one of these Pod annotations: it is
 // a capacity/allocatable scalar resource under CountAnnotationKey's own name
-// (scenarios/clusterdata's buildInputVersionNode; pendingGPUAllocations.nodeState
+// (experiments/fgd-tetris/scenario's buildNode; pendingGPUAllocations.nodeState
 // below reads it off nodeInfo.Allocatable, not off the Node's annotations).
 const (
 	MilliAnnotationKey = "alibabacloud.com/gpu-milli"
 	CountAnnotationKey = "alibabacloud.com/gpu-count"
 	IndexAnnotationKey = "alibabacloud.com/gpu-index"
+	// ModelAnnotationKey names the GPU model a Pod is constrained to (a Pod
+	// annotation) and the GPU model a Node has (a Node label), the key FGD's
+	// public implementation reads for Request.GPUType and NodeState.GPUType.
+	ModelAnnotationKey = "alibabacloud.com/gpu-card-model"
 )
 
 // RequestFromAnnotations reads a resource request the way FGD's fragmentation and
 // score calculations see it (Request), out of a Pod's (or a ReplicaSet template's)
 // own containers and annotations: CPU summed over every container's Requests, and, if
-// annotations carries MilliAnnotationKey, how much of a GPU is wanted and how many
-// (decisions.md "GPU の annotation の形"). It is exported so that both requestFromPod
+// annotations carries MilliAnnotationKey, how much of a GPU is wanted and how many. It is
+// exported so that both requestFromPod
 // (a bound/scheduled Pod) and RequestsFromEvents (a ReplicaSet template, before any
 // Pod exists) build a Request the same way, instead of each reimplementing
 // this parsing — two copies would silently drift the moment the annotation contract
@@ -43,21 +47,17 @@ const (
 // place every Request is built, rather than being carried silently into fragmentation
 // and score calculations that assume it always holds.
 //
-// GPUType is always "" (decisions.md's Out of Scope lists GPU model constraints as
-// out of scope: the dataset this experiment runs has no constrained Pod, so this port
-// does not reconstruct a GPU-model constraint from node affinity — the default
-// NodeAffinity Filter plugin, which stays enabled via Plugins' MultiPoint list,
-// already keeps a constrained Pod off a node of the wrong model before Filter or
-// Score ever sees it).
+// GPUType is the model named by ModelAnnotationKey, or "" when the Pod names none.
 func RequestFromAnnotations(containers []v1.Container, annotations map[string]string) (Request, error) {
 	var milliCPU int64
 	for _, c := range containers {
 		milliCPU += c.Resources.Requests.Cpu().MilliValue()
 	}
 
+	gpuType := annotations[ModelAnnotationKey]
 	milliRaw, hasMilli := annotations[MilliAnnotationKey]
 	if !hasMilli {
-		return Request{MilliCPU: milliCPU}, nil
+		return Request{MilliCPU: milliCPU, GPUType: gpuType}, nil
 	}
 	milli, err := strconv.ParseInt(milliRaw, 10, 64)
 	if err != nil {
@@ -73,12 +73,12 @@ func RequestFromAnnotations(containers []v1.Container, annotations map[string]st
 			return Request{}, fmt.Errorf("fgd.RequestFromAnnotations: invalid %s annotation %q: %w", CountAnnotationKey, countRaw, err)
 		}
 	}
-	return Request{MilliCPU: milliCPU, MilliGPU: milli, GPUCount: count}, nil
+	return Request{MilliCPU: milliCPU, MilliGPU: milli, GPUCount: count, GPUType: gpuType}, nil
 }
 
 // RequestsFromEvents reads every Pod an input version submits as an fgd.Request, in
 // submission order, out of the Create events whose Object is a Pod's ReplicaSet
-// (scenarios/clusterdata's buildInputVersionJob: one ReplicaSet per Pod, replicas 1).
+// (experiments/fgd-tetris/scenario's buildJob: one ReplicaSet per Pod, replicas 1).
 // Node events (the input version's other kind) carry no such Request and are skipped.
 //
 // Exported here, instead of living once in experiments/fgd-tetris and once in cmd/fragrate, because
@@ -118,8 +118,8 @@ func requestFromPod(pod *v1.Pod) (Request, error) {
 // from kube-scheduler's own Allocatable/Requested accounting (the same figures the
 // default NodeResourcesFit Filter uses, so this port's view of "free" never disagrees
 // with the Filter that actually enforces it), and, if the node's
-// Allocatable carries a CountAnnotationKey scalar resource (scenarios/clusterdata's
-// buildInputVersionNode sets it as a node capacity/allocatable entry, not an
+// Allocatable carries a CountAnnotationKey scalar resource (the input's
+// node builder sets it as a node capacity/allocatable entry, not an
 // annotation, precisely so this port can read it straight off nodeInfo.Allocatable
 // without any translation), the free share of each of its GPUs, computed from scratch
 // each call by subtracting every bound Pod's allocation from gpuCapacityMilli. A node
@@ -173,9 +173,10 @@ func (p *pendingGPUAllocations) nodeStateAndStillPending(nodeInfo *framework.Nod
 	node := nodeInfo.Node()
 	cpuFree := nodeInfo.Allocatable.MilliCPU - nodeInfo.Requested.MilliCPU
 
+	gpuType := node.Labels[ModelAnnotationKey]
 	count, ok := nodeInfo.Allocatable.ScalarResources[v1.ResourceName(CountAnnotationKey)]
 	if !ok {
-		return NodeState{MilliCPUFree: cpuFree}, nil, nil
+		return NodeState{MilliCPUFree: cpuFree, GPUType: gpuType}, nil, nil
 	}
 	free := make([]int64, count)
 	for i := range free {
@@ -200,7 +201,7 @@ func (p *pendingGPUAllocations) nodeStateAndStillPending(nodeInfo *framework.Nod
 			free[idx] -= milli
 		}
 	}
-	return NodeState{MilliCPUFree: cpuFree, GPUFreeMilli: free}, stillPending, nil
+	return NodeState{MilliCPUFree: cpuFree, GPUType: gpuType, GPUFreeMilli: free}, stillPending, nil
 }
 
 // gpuAllocationOf reads a bound Pod's own placement back from its annotations

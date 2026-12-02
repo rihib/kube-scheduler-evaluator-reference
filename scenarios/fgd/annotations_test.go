@@ -53,6 +53,30 @@ func TestRequestFromAnnotations_AcceptsMilliGPUInRange(t *testing.T) {
 	}
 }
 
+// Pod に GPU の型の annotation があれば Request.GPUType になり、無ければ空になる。
+func TestRequestFromAnnotations_ReadsGPUTypeWhenThePodHasOne(t *testing.T) {
+	typed, err := RequestFromAnnotations(containersWithCPU(1000), map[string]string{
+		MilliAnnotationKey: "500",
+		ModelAnnotationKey: "V100M32",
+	})
+	if err != nil {
+		t.Fatalf("RequestFromAnnotations error = %v, want nil", err)
+	}
+	if typed.GPUType != "V100M32" {
+		t.Errorf("GPUType = %q, want %q", typed.GPUType, "V100M32")
+	}
+
+	untyped, err := RequestFromAnnotations(containersWithCPU(1000), map[string]string{
+		MilliAnnotationKey: "500",
+	})
+	if err != nil {
+		t.Fatalf("RequestFromAnnotations error = %v, want nil", err)
+	}
+	if untyped.GPUType != "" {
+		t.Errorf("GPUType = %q, want empty when the Pod names no model", untyped.GPUType)
+	}
+}
+
 // -1 の "gpu-milli" のケースは ParseInt 自体は通るが、範囲検査（1〜1000）で
 // 弾かれる。範囲外の値が ParseInt のエラーと混同されないことを確かめる。
 func TestRequestFromAnnotations_RejectsMalformedMilliGPU(t *testing.T) {
@@ -66,7 +90,7 @@ func TestRequestFromAnnotations_RejectsMalformedMilliGPU(t *testing.T) {
 
 // gpuNodeInfo builds the framework.NodeInfo a GPU node of gpuCount GPUs holding pods
 // looks like to a plugin: the GPU count as the Allocatable scalar resource
-// pendingGPUAllocations.nodeState reads (scenarios/clusterdata's buildInputVersionNode
+// pendingGPUAllocations.nodeState reads (the input's node builder
 // sets it the same way), plus enough CPU that the CPU side never decides a test's
 // outcome.
 func gpuNodeInfo(nodeName string, gpuCount int64, pods ...*v1.Pod) *framework.NodeInfo {
@@ -216,5 +240,29 @@ func TestSettledNodeState_LeavesAnotherNodesAllocationsAlone(t *testing.T) {
 	}
 	if free := gpuFree(t, node); free[0] != 1000 || free[1] != 600 {
 		t.Errorf("node-1's GPUFreeMilli = %v, want [1000 600]: settling node-0 says nothing about node-1", free)
+	}
+}
+
+// ノードに GPU の型のラベルがあれば NodeState.GPUType になり、無ければ空になる。
+// 型の付いた Pod が、型の付いたノードでは配置できないと見なされないために要る。
+func TestNodeState_ReadsGPUTypeFromTheNodesLabel(t *testing.T) {
+	typed := gpuNodeInfo("node-0", 2)
+	typed.Node().Labels = map[string]string{ModelAnnotationKey: "V100M32"}
+	untyped := gpuNodeInfo("node-1", 2)
+
+	typedState, err := newPendingGPUAllocations().nodeState(typed)
+	if err != nil {
+		t.Fatalf("nodeState error = %v, want nil", err)
+	}
+	untypedState, err := newPendingGPUAllocations().nodeState(untyped)
+	if err != nil {
+		t.Fatalf("nodeState error = %v, want nil", err)
+	}
+
+	if typedState.GPUType != "V100M32" {
+		t.Errorf("GPUType = %q, want %q", typedState.GPUType, "V100M32")
+	}
+	if untypedState.GPUType != "" {
+		t.Errorf("GPUType = %q, want empty when the node names no model", untypedState.GPUType)
 	}
 }

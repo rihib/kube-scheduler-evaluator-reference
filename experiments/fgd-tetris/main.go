@@ -15,8 +15,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pfnet/kube-scheduler-evaluator-reference/experiments/fgd-tetris/scenario"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/runner"
-	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 )
@@ -56,7 +56,7 @@ func run(
 	}
 
 	// ±Inf and NaN are rejected even though strconv.ParseFloat (which the
-	// flag package uses) accepts them: clusterdata.BuildInputVersion only
+	// flag package uses) accepts them: scenario.Build only
 	// rejects NaN and non-positive values, so +Inf would reach
 	// definition.NewScenario by way of the scenario ID and make it panic on an ID
 	// containing "+Inf".
@@ -86,18 +86,8 @@ func run(
 		return 2
 	}
 
-	// openb's node list covers every node, GPU or not. The input versions are built
-	// from the GPU-only subset of it, so filter it before BuildInputVersion sees it,
-	// the same way cmd/buildinput does: both commands must build the same cluster out
-	// of the same flags.
-	gpuNodes, err := clusterdata.FilterGPUNodes(strings.NewReader(string(nodesCSV)))
-	if err != nil {
-		fmt.Fprintf(stderr, "run: %v\n", err)
-		return 1
-	}
-
-	events, _, err := clusterdata.BuildInputVersion(
-		gpuNodes, strings.NewReader(string(podsCSV)), *seed, *targetRho, *nodeShrinkRatio,
+	events, _, err := scenario.Build(
+		strings.NewReader(string(nodesCSV)), strings.NewReader(string(podsCSV)), *seed, *targetRho, *nodeShrinkRatio,
 	)
 	if err != nil {
 		fmt.Fprintf(stderr, "run: %v\n", err)

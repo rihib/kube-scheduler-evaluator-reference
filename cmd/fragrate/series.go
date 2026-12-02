@@ -118,7 +118,7 @@ func (s *replayState) handleDeregisterNode(tr transitionLine) error {
 // review, correctness Must: a task's *re*created instance — e.g. its
 // ReplicaSet controller replacing a completed Pod, which this experiment's
 // Pods go through on every completion since each ReplicaSet keeps exactly 1
-// replica, scenarios/clusterdata's buildJobBase — must not consume a second
+// replica, experiments/fgd-tetris/scenario's buildJob — must not consume a second
 // request, and must not be dropped from pendingInstances, or
 // pending_gpu_request_milli collapses to near 0 once recreates dominate).
 func (s *replayState) handleCreateTaskOrRecreate(tr transitionLine) error {
@@ -190,7 +190,7 @@ func (s *replayState) handleRelease(tr transitionLine) error {
 // 使う"). requests must be in the same order the record's create_task
 // transitions name new tasks, so the i-th create_task is matched to the i-th
 // request (the record itself carries no GPU-share request for a still-
-// pending Pod: scenarios/clusterdata's buildInputVersionJob puts it only in
+// pending Pod: experiments/fgd-tetris/scenario's buildJob puts it only in
 // the Pod template's own annotations, which create_task's task_immutable
 // does not carry).
 //
