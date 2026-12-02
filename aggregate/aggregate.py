@@ -817,6 +817,9 @@ class ExperimentMetrics:
     makespan: float | None
     unplaceable_free: dict[str, float]
     point_unallocatable_gpu_fraction: float | None = None
+    point_used_node_count: float | None = None
+    point_waiting_task_count: float | None = None
+    point_completed_task_count: float | None = None
 
 
 def compute_experiment_metrics(

@@ -1050,6 +1050,49 @@ def test_compute_experiment_metrics_takes_the_point_from_the_percent_of_the_capa
     assert metrics.point_unallocatable_gpu_fraction == pytest.approx(0.75)
 
 
+def test_compute_experiment_metrics_counts_the_used_nodes_after_every_transition_of_the_time_of_the_point() -> None:
+    b = _two_gpu_cluster()
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+    b.create_task(5, "task-2", "instance-2", gpu_shares=["1000"])
+    b.bind(5, "task-2", "instance-2", "node-2", {"gpu#0": "1000"})
+    b.complete(20, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point_used_node_count == 2
+
+
+def test_compute_experiment_metrics_counts_the_tasks_waiting_at_the_point() -> None:
+    b = _two_gpu_cluster()
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+    b.create_task(3, "task-2", "instance-2", gpu_shares=["500"])
+    b.create_task(5, "task-3", "instance-3", gpu_shares=["500"])
+    b.bind(8, "task-2", "instance-2", "node-2", {"gpu#0": "500"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point_waiting_task_count == 2
+
+
+def test_compute_experiment_metrics_counts_the_tasks_completed_up_to_and_including_the_time_of_the_point() -> None:
+    b = _two_gpu_cluster()
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+    b.complete(2, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+    b.create_task(5, "task-2", "instance-2", gpu_shares=["1000"])
+    b.bind(5, "task-2", "instance-2", "node-2", {"gpu#0": "1000"})
+    b.complete(5, "task-2", "instance-2", "node-2", {"gpu#0": "1000"})
+    b.create_task(6, "task-3", "instance-3", gpu_shares=["500"])
+    b.bind(6, "task-3", "instance-3", "node-1", {"gpu#0": "500"})
+    b.complete(8, "task-3", "instance-3", "node-1", {"gpu#0": "500"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point_completed_task_count == 2
+
+
 # --- run: schedulers and iterations of any number, the report ---
 
 
