@@ -1,5 +1,10 @@
 package fragmentation
 
+import (
+	"slices"
+	"strings"
+)
+
 // FragmentationAmount computes the amount of fragmentation of node's GPUs with respect
 // to dist (public FGD implementation's NodeGpuShareFragAmountScore, pkg/utils/frag.go).
 // For each class in dist, it asks whether the class's Request would fit on node
@@ -45,7 +50,7 @@ func fragTypeOf(node NodeState, req Request) fragType {
 	if req.GPUCount == 0 { // a CPU-only class never claims any GPU share, satisfied or not
 		return fragWasted
 	}
-	if req.GPUType != "" && req.GPUType != node.GPUType { // NoAccess
+	if !gpuTypeMatches(req.GPUType, node.GPUType) { // NoAccess
 		return fragWasted
 	}
 	if !canHostOnGPU(node, req) { // Q1LackBoth or Q2LackGpu
@@ -55,6 +60,13 @@ func fragTypeOf(node NodeState, req Request) fragType {
 		return fragWasted
 	}
 	return fragQ3Satisfied
+}
+
+func gpuTypeMatches(requested, nodeType string) bool {
+	if requested == "" {
+		return true
+	}
+	return slices.Contains(strings.Split(requested, "|"), nodeType)
 }
 
 // canHostOnGPU reports whether node has at least req.GPUCount GPUs each with at least
