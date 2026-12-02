@@ -70,7 +70,8 @@ func TestRun_WritesOneRecordPerSchedulerThatFragrateAndAggregateTurnIntoAReport(
 
 	aggregate := filepath.Join(repoRoot, "aggregate", "aggregate.py")
 	cmd := exec.Command("uv", "run", aggregate,
-		"--records-dir="+recordsDir, "--fragmentation-dir="+seriesDir, "--output-dir="+reportDir)
+		"--records-dir="+recordsDir, "--fragmentation-dir="+seriesDir, "--output-dir="+reportDir,
+		"--report-text="+filepath.Join(repoRoot, "experiments", "fgd-tetris-inflation", "report.json"))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("aggregate.py could not aggregate the two records and their series: %v (output: %s)", err, out)
 	}
@@ -81,6 +82,26 @@ func TestRun_WritesOneRecordPerSchedulerThatFragrateAndAggregateTurnIntoAReport(
 	for _, column := range []string{"FGD #0", "Tetris #0"} {
 		if !strings.Contains(string(report), column) {
 			t.Errorf("the report has no column %q:\n%s", column, report)
+		}
+	}
+	for _, row := range []string{
+		"投入量 100% の時点の割り当てられないGPUの割合",
+		"投入量 100% の時点の使われたノードの数",
+		"投入量 100% の時点の待っているタスクの数",
+		"投入量 100% の時点の断片化率",
+		"投入量 100% の時点までに完了したタスクの数",
+		"JCTの平均(秒)",
+		"JCTの中央値(秒)",
+		"makespan(秒)",
+		"待機時間(秒)",
+	} {
+		if !strings.Contains(string(report), "| "+row+" |") {
+			t.Errorf("the report has no row %q:\n%s", row, report)
+		}
+	}
+	for _, row := range []string{"割り当てられないGPUの割合", "使われたノードの数", "断片化率", "置けない空き資源の量:cpu"} {
+		if strings.Contains(string(report), "| "+row) {
+			t.Errorf("the report has the row %q of the submission period, which the report text leaves out:\n%s", row, report)
 		}
 	}
 }
