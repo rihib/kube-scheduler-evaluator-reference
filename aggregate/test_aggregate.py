@@ -863,6 +863,7 @@ def test_compute_experiment_metrics_unplaceable_free_integrates_over_time_instea
 
 
 def test_compute_experiment_metrics_counts_an_extended_resource_by_its_name_as_unplaceable_free() -> None:
+    b = RecordBuilder()
     b.register_node(0, "node-1", {"cpu": "10", "nvidia.com/gpu": "1"})
     b.register_node(0, "node-2", {"cpu": "10", "nvidia.com/gpu": "1"})
     b.create_task(0, "task-1", "instance-1", cpu="1", gpu="2")
