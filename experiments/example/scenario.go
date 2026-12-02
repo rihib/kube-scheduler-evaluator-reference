@@ -1,4 +1,4 @@
-package example
+package main
 
 import (
 	"fmt"
@@ -13,7 +13,8 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-const Name = "example"
+// name is the scenario's name; it also appears in the names of the Nodes and Pods.
+const name = "example"
 
 var (
 	schedulerName = "default-scheduler"
@@ -37,14 +38,16 @@ var (
 	execution = 1 * time.Hour
 )
 
-func Generator(ch chan<- definition.Event) {
+// scenarioEvents returns the scenario's events: Nodes, then Pods, then Jobs.
+func scenarioEvents() []definition.Event {
+	var events []definition.Event
 	/*
 		Create Nodes
 	*/
 	for range numNode {
 		node := &corev1.Node{
 			ObjectMeta: metav1.ObjectMeta{
-				GenerateName: fmt.Sprintf("node-%s-", Name),
+				GenerateName: fmt.Sprintf("node-%s-", name),
 			},
 			Status: corev1.NodeStatus{
 				Capacity: corev1.ResourceList{
@@ -67,7 +70,7 @@ func Generator(ch chan<- definition.Event) {
 			node,
 			interval,
 		)
-		ch <- event // NOTE: Passing one event to the channel each time it is generated helps reduce memory usage.
+		events = append(events, event)
 	}
 
 	/*
@@ -76,7 +79,7 @@ func Generator(ch chan<- definition.Event) {
 	for range numPod {
 		pod := &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{
-				GenerateName: fmt.Sprintf("pod-%s-", Name),
+				GenerateName: fmt.Sprintf("pod-%s-", name),
 				Namespace:    "default",
 				Annotations: map[string]string{
 					definition.DeadlineDurationAnnotationKey(consts.UserID):  deadline.String(),  // Deadline for the pod
@@ -111,7 +114,7 @@ func Generator(ch chan<- definition.Event) {
 			pod,
 			interval,
 		)
-		ch <- event
+		events = append(events, event)
 	}
 
 	/*
@@ -123,7 +126,7 @@ func Generator(ch chan<- definition.Event) {
 		podLabels := map[string]string{"app": "example-app"}
 		job := &appsv1.ReplicaSet{
 			ObjectMeta: metav1.ObjectMeta{
-				GenerateName: fmt.Sprintf("job-%s-", Name),
+				GenerateName: fmt.Sprintf("job-%s-", name),
 				Namespace:    "default",
 				Annotations: map[string]string{
 					definition.DeadlineDurationAnnotationKey(consts.UserID): deadline.String(),
@@ -172,6 +175,7 @@ func Generator(ch chan<- definition.Event) {
 			job,
 			interval,
 		)
-		ch <- event
+		events = append(events, event)
 	}
+	return events
 }

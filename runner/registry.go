@@ -1,0 +1,98 @@
+package runner
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tetris"
+	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
+	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
+	"k8s.io/kubernetes/pkg/scheduler"
+	frameworkruntime "k8s.io/kubernetes/pkg/scheduler/framework/runtime"
+)
+
+// Assembly is one scheduler, ready to be run against one scenario.
+type Assembly struct {
+	// Description identifies the scheduler in each record's header.
+	Description string
+	// SchedulerName is the name every Pod of the scenario asks for. A scheduler that
+	// runs as a kube-scheduler profile only sees the Pods that ask for its profile's
+	// name.
+	SchedulerName string
+
+	newScenario func(id string, iterations int, generator func(chan<- definition.Event), identity definition.RunIdentity) definition.Scenario
+}
+
+// Builder assembles a scheduler for a scenario. It receives the scenario's events
+// because a scheduler may be configured from the input it will face (FGD's
+// distribution of arriving tasks).
+type Builder func(events []definition.Event) (Assembly, error)
+
+// Registry maps a scheduler's name to how it is assembled.
+type Registry map[string]Builder
+
+// DefaultRegistry returns the schedulers every experiment can choose from: "fgd",
+// "tetris", and "default" (kube-scheduler's own default profile).
+func DefaultRegistry() Registry {
+	return Registry{
+		"fgd": func(events []definition.Event) (Assembly, error) {
+			requests, err := fgd.RequestsFromEvents(events)
+			if err != nil {
+				return Assembly{}, err
+			}
+			const name = "fgd"
+			registry, opts, err := fgd.SchedulerOptions(name, fgd.BuildDistribution(requests))
+			if err != nil {
+				return Assembly{}, err
+			}
+			return KubeScheduler("FGD", name, registry, opts...), nil
+		},
+		"tetris": func([]definition.Event) (Assembly, error) {
+			return Custom("Tetris", "tetris", tetris.New), nil
+		},
+		"default": func([]definition.Event) (Assembly, error) {
+			return KubeScheduler("kube-scheduler default profile", "default-scheduler", nil), nil
+		},
+	}
+}
+
+// KubeScheduler assembles a scheduler that runs inside kube-scheduler with registry's
+// out-of-tree plugins and opts.
+func KubeScheduler(description, schedulerName string, registry frameworkruntime.Registry, opts ...scheduler.Option) Assembly {
+	return Assembly{
+		Description:   description,
+		SchedulerName: schedulerName,
+		newScenario: func(id string, iterations int, generator func(chan<- definition.Event), identity definition.RunIdentity) definition.Scenario {
+			return evaluator.WithScenario(id, iterations, generator, registry, identity, opts...)
+		},
+	}
+}
+
+// Custom assembles a scheduler that is not kube-scheduler. newScheduler is called at
+// the start of every run.
+func Custom(description, schedulerName string, newScheduler func() (definition.Scheduler, error)) Assembly {
+	return Assembly{
+		Description:   description,
+		SchedulerName: schedulerName,
+		newScenario: func(id string, iterations int, generator func(chan<- definition.Event), identity definition.RunIdentity) definition.Scenario {
+			return evaluator.WithCustomSchedulerScenario(id, iterations, generator, newScheduler, identity)
+		},
+	}
+}
+
+// lookup finds the builder registered under name, ignoring case, and returns the
+// registered (lower-case) name.
+func (r Registry) lookup(name string) (string, Builder, error) {
+	key := strings.ToLower(name)
+	if b, ok := r[key]; ok {
+		return key, b, nil
+	}
+	names := make([]string, 0, len(r))
+	for n := range r {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return "", nil, fmt.Errorf("unknown scheduler %q (known: %s)", name, strings.Join(names, ", "))
+}

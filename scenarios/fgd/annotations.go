@@ -33,8 +33,8 @@ const (
 // own containers and annotations: CPU summed over every container's Requests, and, if
 // annotations carries MilliAnnotationKey, how much of a GPU is wanted and how many
 // (decisions.md "GPU の annotation の形"). It is exported so that both requestFromPod
-// (a bound/scheduled Pod) and cmd/run's gpuRequestsFromEvents (a ReplicaSet template,
-// before any Pod exists) build a Request the same way, instead of each reimplementing
+// (a bound/scheduled Pod) and RequestsFromEvents (a ReplicaSet template, before any
+// Pod exists) build a Request the same way, instead of each reimplementing
 // this parsing — two copies would silently drift the moment the annotation contract
 // changes in only one of them.
 //
@@ -81,8 +81,8 @@ func RequestFromAnnotations(containers []v1.Container, annotations map[string]st
 // (scenarios/clusterdata's buildInputVersionJob: one ReplicaSet per Pod, replicas 1).
 // Node events (the input version's other kind) carry no such Request and are skipped.
 //
-// Exported here, instead of living once in cmd/run and once in cmd/fragrate, because
-// both commands build the same FGD distribution (cmd/run, to run FGD's own plugin;
+// Exported here, instead of living once in experiments/fgd-tetris and once in cmd/fragrate, because
+// both commands build the same FGD distribution (experiments/fgd-tetris, to run FGD's own plugin;
 // cmd/fragrate, to replay the same fragmentation calculation from a recorded run) from
 // the same input version the same way (round1 review, maintainability Must: the two
 // copies had drifted into looking identical, a Shotgun Surgery risk the moment either

@@ -18,7 +18,7 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stderr))
 }
 
-// run parses args in the same shape as cmd/run (the --nodes/--pods/--seed/
+// run parses args in the same shape as experiments/fgd-tetris (the --nodes/--pods/--seed/
 // --rho/--shrink flags that build the same input version a run already
 // produced its --record from, units/U07.md "入力の版を渡す"), plus --record
 // and --output, and writes --record's fragmentation time series to --output
@@ -67,8 +67,8 @@ func run(args []string, stderr io.Writer) int {
 		return 1
 	}
 
-	// traceVersion is derived from --pods the same way cmd/run derives it for
-	// the record's own header (cmd/run/main.go), so the two sides compare
+	// traceVersion is derived from --pods the same way experiments/fgd-tetris derives it for
+	// the record's own header (experiments/fgd-tetris/main.go), so the two sides compare
 	// the same string.
 	traceVersion := strings.TrimSuffix(filepath.Base(fs.podsPath), ".csv")
 	expected := expectedInput{

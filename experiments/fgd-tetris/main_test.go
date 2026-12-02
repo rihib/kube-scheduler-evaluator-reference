@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,63 +14,36 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 )
 
-// ビルド情報に vcs.revision があれば、それを reference のコミットとして使う。
-func TestReferenceCommitFrom_UsesVCSRevisionWhenPresent(t *testing.T) {
-	commit, found := referenceCommitFrom(&debug.BuildInfo{
-		Settings: []debug.BuildSetting{{Key: "vcs.revision", Value: "abc123"}},
-	})
-	if !found || commit != "abc123" {
-		t.Errorf("got (%q, %v), want (\"abc123\", true)", commit, found)
-	}
-}
+// 記録の header の scheduler.profile に入る、スケジューラの説明（集計がスケジューラを
+// 区別する鍵）。
+const (
+	fgdSchedulerProfile    = "FGD"
+	tetrisSchedulerProfile = "Tetris"
+)
 
-// vcs.revision が無ければ（go test のバイナリなど）、呼び出し元が git に
-// フォールバックできるよう found = false を返す。
-func TestReferenceCommitFrom_ReportsNotFoundWithoutVCSRevision(t *testing.T) {
-	commit, found := referenceCommitFrom(&debug.BuildInfo{})
-	if found {
-		t.Errorf("got (%q, true), want found = false so the caller falls back to git", commit)
-	}
-}
-
-// vcs.modified が true なら、汚れた作業ツリーから作られたバイナリだと分かる
-// よう、コミットに "-dirty" を付ける。
-func TestReferenceCommitFrom_MarksDirtyWhenVCSModified(t *testing.T) {
-	commit, found := referenceCommitFrom(&debug.BuildInfo{
-		Settings: []debug.BuildSetting{
-			{Key: "vcs.revision", Value: "abc123"},
-			{Key: "vcs.modified", Value: "true"},
-		},
-	})
-	if !found || commit != "abc123-dirty" {
-		t.Errorf("got (%q, %v), want (\"abc123-dirty\", true)", commit, found)
-	}
-}
-
-// git に問い合わせる経路では、git status --porcelain が空なら、
-// git rev-parse HEAD のコミットをそのまま使う。
-func TestReferenceCommitFromGit_UsesCommitWhenTreeIsClean(t *testing.T) {
-	if got := referenceCommitFromGit("abc123\n", ""); got != "abc123" {
-		t.Errorf("got %q, want %q", got, "abc123")
-	}
-}
-
-// 同じ経路でも、作業ツリーが汚れていれば（git status --porcelain に行があれば）
-// "-dirty" を付ける。ビルド情報に vcs.revision が無い形（go run や、
-// Makefile の go build）が普段の動かし方なので、この経路が付けないと、
-// 汚れたツリーの記録が汚れていないコミットを名乗る。
-func TestReferenceCommitFromGit_MarksDirtyWhenTreeIsDirty(t *testing.T) {
-	if got := referenceCommitFromGit("abc123\n", " M cmd/run/main.go\n"); got != "abc123-dirty" {
-		t.Errorf("got %q, want %q", got, "abc123-dirty")
-	}
-}
-
-// シナリオIDは、ρごとに違う値になり、小数点を含まない（definition.NewScenario
+// 記録の scenarioID は、ρごとに違う値になり、小数点を含まない（definition.NewScenario
 // が要求する ^[a-zA-Z][a-zA-Z0-9-]*$ を満たすため）。
-func TestScenarioID_DiffersByRho(t *testing.T) {
-	a, b := scenarioID(0.5), scenarioID(1.1)
+func TestRun_ScenarioIDDiffersByRhoAndHasNoDot(t *testing.T) {
+	scenarioIDFor := func(rho string) string {
+		store := &fakeRecordStore{}
+		var stderr bytes.Buffer
+		code := run([]string{
+			"--nodes=" + writeTempCSV(t, "nodes.csv", runTestNodesCSV),
+			"--pods=" + writeTempCSV(t, runTestPodsFile, runTestPodsCSV),
+			"--shrink=1.0",
+			"--rho=" + rho,
+			"--schedulers=tetris",
+		}, &stderr, store.factory, func() (string, error) { return "fake-reference-commit", nil })
+		if code != 0 || len(store.runs) != 1 {
+			t.Fatalf("rho %s: exit code = %d, runs = %d, want 0 and 1 (stderr: %s)", rho, code, len(store.runs), stderr.String())
+		}
+		return store.runs[0].scenarioID
+	}
+
+	a, b := scenarioIDFor("0.02"), scenarioIDFor("0.03")
+
 	if a == b {
-		t.Errorf("scenarioID(0.5) == scenarioID(1.1) == %q, want different ids", a)
+		t.Errorf("scenarioID for rho 0.02 and 0.03 are both %q, want different ids", a)
 	}
 	for _, id := range []string{a, b} {
 		if strings.Contains(id, ".") {
@@ -114,15 +86,16 @@ type fakeRecordStore struct {
 }
 
 type fakeRun struct {
+	scenarioID      string
 	header          map[string]any
 	transitionLines int
 	transitions     []map[string]any
 }
 
-func (s *fakeRecordStore) factory(evaluator.RecordRunInfo) (evaluator.RecordWriter, error) {
+func (s *fakeRecordStore) factory(info evaluator.RecordRunInfo) (evaluator.RecordWriter, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	run := &fakeRun{}
+	run := &fakeRun{scenarioID: info.ScenarioID}
 	s.runs = append(s.runs, run)
 	return &fakeRecordWriter{run: run}, nil
 }
@@ -626,6 +599,8 @@ func TestRun_FailsWhenReferenceCommitCannotBeObtained(t *testing.T) {
 	code := run([]string{
 		"--nodes=" + nodesPath,
 		"--pods=" + podsPath,
+		"--shrink=1.0",
+		"--rho=0.03",
 	}, &stderr, store.factory, func() (string, error) {
 		return "", errors.New("git is unavailable")
 	})

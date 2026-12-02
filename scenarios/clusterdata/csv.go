@@ -12,8 +12,7 @@ import (
 )
 
 // parseNodeRecords reads the openb node CSV from r and builds a Node and a
-// Create event for every row, for the full openb scenario (nodeGenerator,
-// which streams these events to a channel). It reuses parseNodeCSVRecords
+// Create event for every row, for the full openb scenario (GPU2023Events). It reuses parseNodeCSVRecords
 // for the actual CSV reading, so the two node-CSV readers (this one and
 // BuildInputVersion's) do not duplicate the reading loop; the only thing
 // this one adds is turning each typed record into a Node (via buildNode,

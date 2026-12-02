@@ -37,7 +37,7 @@ type recordHeader struct {
 // expectedInput is the input version the caller's --nodes/--pods/--seed/--rho/
 // --shrink flags actually built, to confirm against the record the caller
 // paired them with: input_seed/rho/trace_version against its header
-// (cmd/run/main.go does the same comparison when it builds a run's header in
+// (experiments/fgd-tetris/main.go does the same comparison when it builds a run's header in
 // the first place), and Nodes against the GPU nodes it registers.
 type expectedInput struct {
 	InputSeed    string
