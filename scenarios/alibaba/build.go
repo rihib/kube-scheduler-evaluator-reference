@@ -34,8 +34,9 @@ func NewNode(n clusterdata.NodeRecord) *corev1.Node {
 // (p.GPUMilli > 0), not unconditionally to "0" for a CPU-only pod: the adapter requires
 // the share, when present at all, to be between 1 and 1000, and treats a Pod that asks
 // for a GPU and reaches bind without an IndexKey annotation as an error.
-func NewReplicaSet(p clusterdata.PodRecord) *appsv1.ReplicaSet {
-	executionDuration := time.Duration(p.DeletionTime-p.ScheduledTime) * time.Second
+func NewReplicaSet(p clusterdata.PodRecord, durationMultiplier float64) *appsv1.ReplicaSet {
+	traceSeconds := float64(p.DeletionTime - p.ScheduledTime)
+	executionDuration := time.Duration(traceSeconds * durationMultiplier * float64(time.Second))
 	job := clusterdata.JobBase("default-scheduler", p.Name, p.CPUMilli, p.MemoryMiB, p.GPUSpec, p.QoS, executionDuration)
 
 	if p.GPUMilli > 0 {

@@ -24,7 +24,7 @@ func podEvents(pods []clusterdata.PodRecord, multiplier float64) []definition.Ev
 			gapSeconds := float64(p.CreationTime - pods[i-1].CreationTime)
 			interval = time.Duration(gapSeconds * multiplier * float64(time.Second))
 		}
-		events = append(events, definition.NewEvent(definition.EventTypeCreate, alibaba.NewReplicaSet(p), interval))
+		events = append(events, definition.NewEvent(definition.EventTypeCreate, alibaba.NewReplicaSet(p, 1), interval))
 	}
 	return events
 }
