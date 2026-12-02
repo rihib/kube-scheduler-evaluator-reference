@@ -18,8 +18,6 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stderr))
 }
 
-// run parses args (--record and --output), replays the record, and writes its
-// fragmentation time series to --output as CSV. It returns the exit code.
 func run(args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet("fragrate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -50,7 +48,6 @@ func run(args []string, stderr io.Writer) int {
 	return 0
 }
 
-// writeSeriesCSV writes rows as CSV to path, creating its parent directories if needed.
 func writeSeriesCSV(path string, rows []seriesRow) error {
 	if dir := filepath.Dir(path); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -82,9 +79,6 @@ func writeSeriesCSV(path string, rows []seriesRow) error {
 	if err := w.Error(); err != nil {
 		return fmt.Errorf("failed to flush %s: %w", path, err)
 	}
-	// Close explicitly as well as via defer: a buffered write that only fails
-	// at close (a full disk, for instance) would otherwise be reported as a
-	// success, leaving a truncated series behind.
 	if err := file.Close(); err != nil {
 		return fmt.Errorf("failed to close %s: %w", path, err)
 	}

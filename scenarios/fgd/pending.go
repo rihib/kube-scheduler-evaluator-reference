@@ -6,9 +6,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-// pendingGPUAllocations tracks GPU choices Reserve has made but that are not yet
-// visible on the Pod's own annotations.
-//
 // kube-scheduler assumes a Pod (adding it to the scheduler's cache, which backs
 // future nodeInfo.Pods) and moves on to the next Pod's scheduling cycle before that
 // Pod's Bind actually runs: Bind is dispatched to its own goroutine
@@ -20,14 +17,7 @@ import (
 // chosen GPU(s) as still fully free, and the second Pod could be given (part of) the
 // very same GPU share, overcommitting it.
 //
-// It is created once per run (Registry) and shared by both plugins (gpuSharePlugin,
-// fgdScorePlugin), the same way dist is: every plugin that computes a Node's free GPU
-// share must agree on what is already spoken for, even before it is annotated.
-//
-// Entries are removed once they stop being "pending": Unreserve, if Reserve's choice
-// is abandoned before Bind, and otherwise keepOnly, called by settledNodeState with
-// exactly the Pods a node still needs an entry for. An entry must not be dropped
-// any earlier than that: writing the annotation
+// An entry must not be dropped any earlier than keepOnly: writing the annotation
 // in Bind does not make it visible to the plugins, which read Pods out of
 // kube-scheduler's cache, and the cache only picks the written annotation up when the
 // informer delivers the updated Pod — several goroutine hand-offs after Bind returns.
@@ -45,8 +35,6 @@ type pendingAllocationKey struct {
 	pod  types.UID
 }
 
-// gpuAllocation is one Pod's chosen GPU indexes and the share of each (every index
-// gets the same share, the same way gpuAllocationOf reads it back from annotations).
 type gpuAllocation struct {
 	indexes []int
 	milli   int64
@@ -68,16 +56,6 @@ func (p *pendingGPUAllocations) delete(node string, podUID types.UID) {
 	delete(p.byKey, pendingAllocationKey{node, podUID})
 }
 
-// keepOnly drops every entry for node except those for the Pods in stillPending, the
-// Pods that node's own scheduler-cache view still shows without a GPU index annotation
-// of their own. It is how an entry stops being pending without Unreserve: the Pod's
-// annotation became visible (so gpuAllocationOf answers for it from now on), or the Pod
-// left the node entirely (completed and deleted, or placed elsewhere).
-//
-// Driving the removal off that view, rather than off a Bind-time hook, is what keeps
-// the table from being emptied too early (pendingGPUAllocations' doc comment) while
-// still bounding it: a node's entries can only outlive their Pods until the next
-// scheduling cycle that scores or reserves that node (settledNodeState).
 func (p *pendingGPUAllocations) keepOnly(node string, stillPending map[types.UID]struct{}) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

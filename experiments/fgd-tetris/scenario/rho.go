@@ -20,20 +20,12 @@ func (r ResourceRho) Max() float64 {
 	return max(r.CPUMilli, r.MemoryMiB, r.GPU)
 }
 
-// resourceTotals holds a quantity (a demand or a capacity) for each of the
-// three resources rho is computed over. gpu is in units of whole GPUs
-// (fractional for demand, since the GPU share request is used
-// uncapped; whole-number for node capacity, since a node has an
-// integer GPU count).
 type resourceTotals struct {
 	cpuMilli  float64
 	memoryMiB float64
 	gpu       float64
 }
 
-// submissionPeriodBounds is the earliest and latest creation_time among
-// pods, the observation window rho's definition A measures each pod's
-// overlap against.
 func submissionPeriodBounds(pods []clusterdata.PodRecord) (start, end int64) {
 	if len(pods) == 0 {
 		return 0, 0
@@ -50,19 +42,6 @@ func submissionPeriodBounds(pods []clusterdata.PodRecord) (start, end int64) {
 	return start, end
 }
 
-// demandAtMultiplier sums, for each resource, the request times the
-// overlap between a pod's run (from its creation_time, scaled by
-// multiplier the same way podEvents scales submission
-// gaps, to creation_time+duration) and the submission period [periodStart,
-// periodStart+periodBeforeScaling*multiplier) (rho's definition: demand
-// weighted by overlap with the submission period). A pod's distance from
-// periodStart (its creation_time minus periodStart) scales by multiplier the same way its submission gap to the
-// previous pod does, so its scaled position is periodStart +
-// (creation_time-periodStart)*multiplier; the period's end scales the same
-// way. Writing gap = periodBeforeScaling - (creation_time-periodStart) (how
-// far, in unscaled seconds, the pod's creation_time is from the
-// unscaled period's end), the scaled overlap is gap*multiplier, clamped to
-// [0, duration].
 func demandAtMultiplier(pods []clusterdata.PodRecord, periodStart int64, periodBeforeScaling, multiplier float64) resourceTotals {
 	var t resourceTotals
 	for _, p := range pods {
@@ -86,7 +65,6 @@ func demandAtMultiplier(pods []clusterdata.PodRecord, periodStart int64, periodB
 	return t
 }
 
-// nodeCapacityTotals sums the capacity of every node for each resource.
 func nodeCapacityTotals(nodes []clusterdata.NodeRecord) resourceTotals {
 	var t resourceTotals
 	for _, n := range nodes {
@@ -97,11 +75,6 @@ func nodeCapacityTotals(nodes []clusterdata.NodeRecord) resourceTotals {
 	return t
 }
 
-// rhoPerResource is each resource's ratio of demand to (capacity *
-// periodSeconds): the load factor rho is computed over, before taking
-// their maximum. A resource with no capacity across any node is left at 0
-// rather than dividing by zero, the same way a resource nobody uses
-// contributes 0 demand.
 func rhoPerResource(demand, capacity resourceTotals, periodSeconds float64) ResourceRho {
 	if periodSeconds <= 0 {
 		return ResourceRho{}
@@ -119,8 +92,6 @@ func rhoPerResource(demand, capacity resourceTotals, periodSeconds float64) Reso
 	return r
 }
 
-// rhoAtMultiplier is rho (the maximum of the three resources' ratios) after
-// scaling submission gaps by multiplier.
 func rhoAtMultiplier(pods []clusterdata.PodRecord, capacity resourceTotals, periodStart int64, periodBeforeScaling, multiplier float64) float64 {
 	periodSeconds := periodBeforeScaling * multiplier
 	if periodSeconds <= 0 {
@@ -130,16 +101,6 @@ func rhoAtMultiplier(pods []clusterdata.PodRecord, capacity resourceTotals, peri
 	return rhoPerResource(demand, capacity, periodSeconds).Max()
 }
 
-// findMultiplier binary-searches for the multiplier that scales submission
-// gaps so that rhoAtMultiplier equals targetRho. Definition A's overlap
-// clamps a pod's demand contribution to its duration, so (unlike a formula
-// without that clamp) rho is not simply proportional to 1/multiplier:
-// shrinking the gaps compresses the period, but it cannot raise a pod's
-// contribution past its own duration, so rho approaches a ceiling as
-// multiplier shrinks towards 0 instead of growing without bound. This is
-// the same ceiling that caps the full 1213-node cluster's GPU rho at 0.094
-// no matter how far submission intervals are compressed; shrinking the
-// cluster is what raises the ceiling enough to reach targetRho.
 func findMultiplier(pods []clusterdata.PodRecord, capacity resourceTotals, periodStart int64, periodBeforeScaling, targetRho float64) (float64, error) {
 	const (
 		lowMultiplier = 1e-9

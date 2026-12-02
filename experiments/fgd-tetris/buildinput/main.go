@@ -16,10 +16,6 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-// run parses args in the same shape as the real command line, builds the
-// input version, and writes its summary to stdout (or an error to stderr).
-// It returns the process exit code. It is a thin adapter: all the judgment
-// about what the input is lives in scenario.Build.
 func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("buildinput", flag.ContinueOnError)
 	fs.SetOutput(stderr)

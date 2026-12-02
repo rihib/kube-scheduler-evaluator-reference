@@ -32,10 +32,6 @@ func FragmentationAmount(node NodeState, dist Distribution) float64 {
 	return amount
 }
 
-// fragType names the 7 buckets GetNodePodFrag (public FGD implementation,
-// pkg/utils/frag.go) classifies a (node, class) pair into. Only fragQ3Satisfied needs
-// its own name here: FragmentationAmount treats every other bucket identically (node's
-// entire free GPU share counts as wasted), so they share fragWasted.
 type fragType int
 
 const (
@@ -43,20 +39,17 @@ const (
 	fragQ3Satisfied
 )
 
-// fragTypeOf classifies req against node the way GetNodePodFrag does, collapsing the
-// 6 buckets FragmentationAmount treats alike (Q1LackBoth, Q2LackGpu, Q4LackCpu,
-// XLSatisfied, XRLackCpu, NoAccess) into fragWasted.
 func fragTypeOf(node NodeState, req Request) fragType {
-	if req.GPUCount == 0 { // a CPU-only class never claims any GPU share, satisfied or not
+	if req.GPUCount == 0 {
 		return fragWasted
 	}
-	if !gpuTypeMatches(req.GPUType, node.GPUType) { // NoAccess
+	if !gpuTypeMatches(req.GPUType, node.GPUType) {
 		return fragWasted
 	}
-	if !canHostOnGPU(node, req) { // Q1LackBoth or Q2LackGpu
+	if !canHostOnGPU(node, req) {
 		return fragWasted
 	}
-	if node.MilliCPUFree < req.MilliCPU { // Q4LackCpu
+	if node.MilliCPUFree < req.MilliCPU {
 		return fragWasted
 	}
 	return fragQ3Satisfied
@@ -69,8 +62,6 @@ func gpuTypeMatches(requested, nodeType string) bool {
 	return slices.Contains(strings.Split(requested, "|"), nodeType)
 }
 
-// canHostOnGPU reports whether node has at least req.GPUCount GPUs each with at least
-// req.MilliGPU free (public FGD implementation's CanNodeHostPodOnGpuMemory).
 func canHostOnGPU(node NodeState, req Request) bool {
 	fitting := 0
 	for _, free := range node.GPUFreeMilli {
@@ -81,10 +72,6 @@ func canHostOnGPU(node NodeState, req Request) bool {
 	return fitting >= req.GPUCount
 }
 
-// tooSmallGPUFreeMilli sums the free share of every GPU too small to fit req on its
-// own (public FGD implementation's GetGpuFragMilliByNodeResAndPodRes): even when node
-// as a whole can satisfy req (fragQ3Satisfied), these GPUs' free share cannot usefully
-// serve it and so is still wasted with respect to req.
 func tooSmallGPUFreeMilli(node NodeState, req Request) int64 {
 	var wasted int64
 	for _, free := range node.GPUFreeMilli {

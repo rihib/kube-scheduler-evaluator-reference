@@ -2,8 +2,6 @@ package fragmentation
 
 import "sort"
 
-// cumulativeShareThreshold is the share of all Pods FGD's classes must cover: the most
-// frequent classes are used until their cumulative share reaches 95%.
 const cumulativeShareThreshold = 0.95
 
 // BuildDistribution computes FGD's arrival task distribution from one run's Pods:
@@ -26,8 +24,6 @@ func BuildDistribution(requests []Request) Distribution {
 	for r := range counts {
 		classes = append(classes, r)
 	}
-	// Ties (equal counts) are broken by comparing the Request's fields, so the
-	// result does not depend on map iteration order (which Go randomizes).
 	sort.Slice(classes, func(i, j int) bool {
 		if counts[classes[i]] != counts[classes[j]] {
 			return counts[classes[i]] > counts[classes[j]]
@@ -57,9 +53,6 @@ func BuildDistribution(requests []Request) Distribution {
 	return dist
 }
 
-// requestLess orders two Requests deterministically, comparing fields in declaration
-// order, so BuildDistribution's output does not depend on map iteration order when two
-// classes have the same count.
 func requestLess(a, b Request) bool {
 	if a.MilliCPU != b.MilliCPU {
 		return a.MilliCPU < b.MilliCPU

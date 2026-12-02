@@ -14,10 +14,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-// The annotation keys. A node carries the number of GPUs it has under CountKey. A Pod
-// carries its request (MilliKey, CountKey), and whoever places it writes the GPUs it
-// chose to IndexKey, their numbers joined by "-". ModelKey names the GPU model a Pod is
-// constrained to (a Pod annotation) and the one a node has (a node label).
 const (
 	MilliKey = "alibabacloud.com/gpu-milli"
 	CountKey = "alibabacloud.com/gpu-count"
@@ -111,8 +107,6 @@ func ReadDetail(detail definition.RequestDetail) (milli int64, count int, model 
 	return milli, len(d.Shares), d.Model, nil
 }
 
-// requestDetail is the shape of the request detail this adapter writes: the share of each
-// GPU asked for, and the model the Pod is constrained to when it names one.
 type requestDetail struct {
 	Shares []string `json:"shares"`
 	Model  string   `json:"model,omitempty"`
@@ -155,8 +149,6 @@ func RequestOf(annotations map[string]string) (milli int64, count int, err error
 	return milli, count, nil
 }
 
-// parseShare reads a MilliKey annotation: the share of one GPU, 1 to GPUMilli. The
-// request and the placement of a Pod are read with it alike.
 func parseShare(raw string) (int64, error) {
 	milli, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil {
@@ -311,17 +303,12 @@ func (Adapter) Choose(free definition.Resources, detail definition.RequestDetail
 	return definition.Resources{}, false, nil
 }
 
-// gpu is one GPU of a node and its free share.
 type gpu struct {
 	key   string
 	index int
 	free  int64
 }
 
-// freeGPUs lists the GPUs among the keys of free, in number order. A GPU with no free
-// share is not in free at all. A key of this adapter's kind that does not read as a GPU
-// is an error: skipping it would hide that GPU's free share and leave Pods pending
-// without saying why.
 func freeGPUs(free definition.Resources) ([]gpu, error) {
 	indexes, err := adapter.IndexesOf(Kind, free)
 	if err != nil {

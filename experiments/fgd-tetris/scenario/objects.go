@@ -9,13 +9,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-// podEvents builds the pod Create events in submission
-// order. evaluator adds an event's interval to the clock before that event
-// fires (internal/scenario/manager.go: nextRelativeTime += d.Interval()), so
-// an event's interval is its own wait, not the wait until the next one. The
-// first pod therefore gets interval 0, and every later pod gets the gap to
-// its predecessor's creation_time, scaled by multiplier so the resulting
-// rho matches targetRho.
 func podEvents(pods []clusterdata.PodRecord, multiplier float64) []definition.Event {
 	events := make([]definition.Event, 0, len(pods))
 	for i, p := range pods {
@@ -29,7 +22,6 @@ func podEvents(pods []clusterdata.PodRecord, multiplier float64) []definition.Ev
 	return events
 }
 
-// nodeCreateEvents creates every node at the start of the input.
 func nodeCreateEvents(nodes []*corev1.Node) []definition.Event {
 	events := make([]definition.Event, 0, len(nodes))
 	for _, node := range nodes {

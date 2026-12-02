@@ -8,8 +8,6 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 )
 
-// zoneAwareScheduler places each pending Pod on the first node that meets its
-// constraints, and leaves a Pod no node suits pending.
 type zoneAwareScheduler struct{}
 
 func (zoneAwareScheduler) Schedule(_ context.Context, s definition.ClusterState) ([]definition.Decision, error) {
@@ -32,8 +30,6 @@ func (zoneAwareScheduler) Schedule(_ context.Context, s definition.ClusterState)
 	return decisions, nil
 }
 
-// zoneBlindScheduler places each pending Pod on the node in zone b, whatever the Pod's
-// constraints say. It is the scheduler whose decisions the evaluator must refuse.
 type zoneBlindScheduler struct{}
 
 func (zoneBlindScheduler) Schedule(_ context.Context, s definition.ClusterState) ([]definition.Decision, error) {

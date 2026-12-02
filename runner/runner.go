@@ -140,24 +140,17 @@ func Run(ctx context.Context, p Params) int {
 	return 0
 }
 
-// selectedScheduler is a scheduler chosen by name, with the name it is registered
-// under (the name as typed, lower-cased).
 type selectedScheduler struct {
 	name     string
 	assembly Assembly
 }
 
-// selectSchedulers assembles every scheduler p names, in order. The returned code is
-// the exit code to use when err is not nil.
 func (p Params) selectSchedulers() (selected []selectedScheduler, code int, err error) {
 	if len(p.Schedulers) == 0 {
 		return nil, 2, errors.New("no scheduler was named")
 	}
 	registry := DefaultRegistry()
 	for name, build := range p.ExtraSchedulers {
-		// lookup lower-cases what an experimenter types, so a name with capitals could
-		// never be chosen; a name the common registry has would silently replace it while
-		// the records still carry that name.
 		if name != strings.ToLower(name) {
 			return nil, 2, fmt.Errorf("the added scheduler %q cannot be chosen: names must be lower-case", name)
 		}
@@ -180,8 +173,7 @@ func (p Params) selectSchedulers() (selected []selectedScheduler, code int, err 
 	return selected, 0, nil
 }
 
-// metricStoresFor returns the metric stores for url, none when url is empty. The
-// evaluator panics on a URL without a scheme or host, so it is checked here.
+// The evaluator panics on a URL without a scheme or host, so it is checked here.
 func metricStoresFor(rawURL string) ([]definition.MetricStore, error) {
 	if rawURL == "" {
 		return nil, nil
@@ -193,12 +185,12 @@ func metricStoresFor(rawURL string) ([]definition.MetricStore, error) {
 	return []definition.MetricStore{definition.NewMetricStore(definition.VictoriaMetrics, rawURL)}, nil
 }
 
-// runOne runs one scenario in its own evaluator and returns the evaluator's exit code.
 func runOne(ctx context.Context, scenario definition.Scenario, cfgOpts []evaluator.ConfigOption, metricStores []definition.MetricStore) (int, error) {
+	const externalMode = false
 	eval, err := evaluator.New(
 		evaluator.WithConfig(
 			consts.UserID, consts.KubeconfigPath, consts.EtcdPrefix, consts.EtcdURL,
-			false, // disable externalMode
+			externalMode,
 			consts.SlogLevel,
 			cfgOpts...,
 		),
@@ -219,9 +211,6 @@ func generatorOf(events []definition.Event) func(chan<- definition.Event) {
 	}
 }
 
-// withSchedulerName returns events with every Pod and ReplicaSet's Pod template asking
-// for schedulerName. The given events are left as they are, because the same input is
-// run against every scheduler.
 func withSchedulerName(events []definition.Event, schedulerName string) []definition.Event {
 	out := make([]definition.Event, 0, len(events))
 	for _, e := range events {

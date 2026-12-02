@@ -26,7 +26,6 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stderr))
 }
 
-// run parses args in the same shape as the real command line and runs the scenario.
 func run(args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet("gpu2023", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -71,7 +70,6 @@ func readEvents(nodesLocation, podsLocation string) ([]definition.Event, error) 
 	return gpu2023Events(nodes, pods)
 }
 
-// open opens a CSV that is either an http(s) URL or a file path.
 func open(location string) (io.ReadCloser, error) {
 	if !strings.HasPrefix(location, "http://") && !strings.HasPrefix(location, "https://") {
 		return os.Open(location)

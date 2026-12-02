@@ -12,20 +12,14 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-// name is the experiment's name; it is the prefix of the scenario's id in each record.
 const name = "smoke"
 
-// jobOwnerUID is the uid of the controller that the job scenario's ReplicaSets share.
 const jobOwnerUID = "smoke-job-uid"
 
-// taskDuration is how long each task of the job scenario runs.
 const taskDuration = time.Minute
 
-// serviceLifetime is how long the service scenario lets its service run before it
-// deletes it.
 const serviceLifetime = 100 * time.Second
 
-// serviceEvents is a service that the scenario deletes serviceLifetime after it starts.
 func serviceEvents() []definition.Event {
 	service := replicaSet("service")
 	return []definition.Event{
@@ -35,7 +29,6 @@ func serviceEvents() []definition.Event {
 	}
 }
 
-// unfinishedServiceEvents is a service that is still running when the scenario ends.
 func unfinishedServiceEvents() []definition.Event {
 	return []definition.Event{
 		definition.NewEvent(definition.EventTypeCreate, node(), 0),
@@ -43,12 +36,10 @@ func unfinishedServiceEvents() []definition.Event {
 	}
 }
 
-// jobEvents is a job of two tasks: two ReplicaSets with the same controller.
 func jobEvents() []definition.Event {
 	events := []definition.Event{definition.NewEvent(definition.EventTypeCreate, node(), 0)}
 	for _, taskName := range []string{"job-task-0", "job-task-1"} {
 		task := replicaSet(taskName)
-		// A job's tasks end by themselves.
 		task.Spec.Template.Annotations = map[string]string{
 			definition.ExecutionDurationAnnotationKey(consts.UserID): taskDuration.String(),
 		}
@@ -78,8 +69,6 @@ func node() *corev1.Node {
 	return n
 }
 
-// replicaSet is a ReplicaSet of one Pod that asks for half a CPU. It has no
-// execution duration, so nothing ends its Pod but the scenario.
 func replicaSet(rsName string) *appsv1.ReplicaSet {
 	labels := map[string]string{"app": rsName}
 	request := corev1.ResourceList{
@@ -107,10 +96,8 @@ func replicaSet(rsName string) *appsv1.ReplicaSet {
 	return rs
 }
 
-// constraintTaskDuration is how long the Pod of the constraint scenario runs.
 const constraintTaskDuration = time.Minute
 
-// constraintEvents is a node in zone a and a node in zone b, then a Pod whose nodeSelector asks for zone a.
 func constraintEvents() []definition.Event {
 	events := make([]definition.Event, 0, 3)
 	for _, zone := range []string{"a", "b"} {

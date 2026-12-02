@@ -11,9 +11,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 )
 
-// seriesRow is one time point of the series: the amount of fragmentation (summed over every
-// GPU node), the cluster's total free GPU share, and the total GPU share requested by the
-// Pods still pending at this time, all in milli-GPU.
 type seriesRow struct {
 	Time                     string
 	FragmentationAmountMilli int64
@@ -21,19 +18,14 @@ type seriesRow struct {
 	PendingGPURequestMilli   int64
 }
 
-// nodeState accumulates one node's capacity and allocation as of the current point in the
-// replay, and the GPU model its labels name ("" if they name none).
 type nodeState struct {
 	capacity  map[string]int64
 	allocated map[string]int64
 	gpuModel  string
 }
 
-// replayState is everything the replay of a record carries from one line to the next.
 type replayState struct {
-	nodes map[string]*nodeState
-	// instanceTask maps a Pod instance to its task, taskRequest maps a task to its
-	// request, and pendingInstances holds every instance whose status is "pending" now.
+	nodes            map[string]*nodeState
 	instanceTask     map[string]string
 	taskRequest      map[string]fragmentation.Request
 	pendingInstances map[string]bool
@@ -57,8 +49,6 @@ func (s *replayState) nodeOf(id string) *nodeState {
 	return n
 }
 
-// apply dispatches tr to the handler of its operation. An operation the series does not
-// need is not this replay's concern.
 func (s *replayState) apply(tr transitionLine) error {
 	handler, ok := replayHandlers[tr.Operation]
 	if !ok {
@@ -81,8 +71,6 @@ var replayHandlers = map[string]replayHandler{
 	"release":         (*replayState).handleRelease,
 }
 
-// handleRegisterNode takes a node's capacity, or the labels from which its GPU model is
-// read: the two are separate lines of the record.
 func (s *replayState) handleRegisterNode(tr transitionLine) error {
 	switch tr.State {
 	case "resource_capacity":
@@ -108,9 +96,6 @@ func (s *replayState) handleDeregisterNode(tr transitionLine) error {
 	return nil
 }
 
-// handleCreateTaskOrRecreate marks tr's instance pending. A recreated instance (a
-// controller replacing a Pod that ended) waits with the request of its task, so it is not a
-// new arrival.
 func (s *replayState) handleCreateTaskOrRecreate(tr transitionLine) error {
 	if tr.State != "instance_status" {
 		return nil
@@ -135,15 +120,11 @@ func (s *replayState) handleAssignNode(tr transitionLine) error {
 	return nil
 }
 
-// handleStopWaiting takes an instance out of the waiting ones: it started, completed or
-// was deleted.
 func (s *replayState) handleStopWaiting(tr transitionLine) error {
 	delete(s.pendingInstances, tr.ComponentID)
 	return nil
 }
 
-// handleRelease subtracts the allocation being freed: the amount is in before, and after
-// is always null.
 func (s *replayState) handleRelease(tr transitionLine) error {
 	m, err := parseResourceMap(tr.Before)
 	if err != nil {
@@ -156,9 +137,6 @@ func (s *replayState) handleRelease(tr transitionLine) error {
 	return nil
 }
 
-// requestOf reads the request of the task a create_task line creates: the CPU its containers
-// ask for (none, if the record has no resource request) and the share, number and model of the
-// GPUs its request detail asks for (none, if it has no detail of the GPU adapter).
 func requestOf(tr transitionLine) (fragmentation.Request, error) {
 	if tr.TaskImmutable == nil {
 		return fragmentation.Request{}, fmt.Errorf("task %s: the line that creates it carries no task_immutable", tr.TaskID)
@@ -188,8 +166,6 @@ func requestOf(tr transitionLine) (fragmentation.Request, error) {
 	return request, nil
 }
 
-// requestsOf reads the request of every task the record creates, by task and in the order
-// the tasks arrived.
 func requestsOf(lines []transitionLine) (map[string]fragmentation.Request, []fragmentation.Request, error) {
 	byTask := map[string]fragmentation.Request{}
 	var arrivals []fragmentation.Request
@@ -207,9 +183,6 @@ func requestsOf(lines []transitionLine) (map[string]fragmentation.Request, []fra
 	return byTask, arrivals, nil
 }
 
-// buildFragmentationSeries replays recordText (one scheduler's run) and, at each distinct
-// virtual time, computes a seriesRow against the arrival distribution of the tasks the run
-// created, which the whole record gives before the replay starts.
 func buildFragmentationSeries(recordText string) ([]seriesRow, error) {
 	lines, err := parseTransitionLines(recordText)
 	if err != nil {
@@ -269,9 +242,6 @@ func buildRow(t string, state *replayState, dist fragmentation.Distribution) ser
 	}
 }
 
-// fragmentationNodeState turns a node's accumulated capacity and allocation into the node
-// the fragmentation is measured on. ok is false for a node with no GPU at all, which takes
-// no part in the series.
 func fragmentationNodeState(node *nodeState) (fragmentation.NodeState, bool) {
 	maxIndex := -1
 	for k := range node.capacity {

@@ -65,9 +65,6 @@ func (sch Scheduler) Schedule(_ context.Context, s definition.ClusterState) ([]d
 	return decisions, nil
 }
 
-// candidate is one pending Pod Tetris could place on the node bestCandidate is
-// considering: its Tetris alignment score (a), estimated remaining work (p), which
-// devices it would take, and the node as it would be afterwards.
 type candidate struct {
 	pod        definition.PendingPod
 	allocation definition.Resources
@@ -75,10 +72,6 @@ type candidate struct {
 	a, p       float64
 }
 
-// bestCandidate returns the pending Pod (not already in placed) with the highest
-// a − ε·p on node, where ε is the mean of the candidates' own a divided by the mean of
-// their own p (ε·p is forced to 0 when the mean p is 0). ok is false if nothing pending
-// fits node at all.
 func (sch Scheduler) bestCandidate(s definition.ClusterState, placed map[definition.PodKey]bool, node definition.Node, estimate func(definition.PendingPod) time.Duration) (candidate, bool, error) {
 	var candidates []candidate
 	for _, pp := range s.Pending {
@@ -97,13 +90,6 @@ func (sch Scheduler) bestCandidate(s definition.ClusterState, placed map[definit
 			definition.Bind{Pod: pp.Key, Node: node.Name, Allocation: allocation},
 		)
 		if err != nil {
-			// definition.ErrDoesNotFit means this Pod simply does not fit node right now
-			// (or its placement constraints do not match the node): skip it and let a
-			// later round (once something else frees room) or a later node try again.
-			// Any other error means chooseDevices returned something Apply calls
-			// inconsistent, which is this package's own bug, not a Pod that merely does
-			// not fit; swallowing it would silently leave a placeable Pod pending
-			// forever instead of failing the run.
 			if errors.Is(err, definition.ErrDoesNotFit) {
 				continue
 			}
@@ -143,9 +129,6 @@ func (sch Scheduler) bestCandidate(s definition.ClusterState, placed map[definit
 	return best, true, nil
 }
 
-// chooseDevices asks the adapter of each request detail of pp which of node's keys the
-// Pod would take, and returns the allocation of all of them. ok is false if node cannot
-// supply what some detail asks for. A Pod with no request detail takes no key.
 func (sch Scheduler) chooseDevices(node definition.Node, pp definition.PendingPod) (definition.Resources, bool, error) {
 	var allocation definition.Resources
 	for _, kind := range sortedKinds(pp.Details) {
@@ -171,8 +154,6 @@ func (sch Scheduler) adapterOf(kind string) (adapter.Adapter, bool) {
 	return nil, false
 }
 
-// ratio is x normalized by capacity, 0 if capacity is 0 (a node with no device, say), so
-// alignment and remainingWork never divide by zero.
 func ratio(x, capacity int64) float64 {
 	if capacity == 0 {
 		return 0
@@ -180,8 +161,6 @@ func ratio(x, capacity int64) float64 {
 	return float64(x) / float64(capacity)
 }
 
-// totalsByKind sums r over the keys of each adapter kind the node has, given by
-// node.KeyKinds. A name that is not a key of the node is left out.
 func totalsByKind(r definition.Resources, node definition.Node) map[string]int64 {
 	totals := make(map[string]int64, len(node.KeyKinds))
 	for _, name := range r.Names() {
@@ -192,8 +171,6 @@ func totalsByKind(r definition.Resources, node definition.Node) map[string]int64
 	return totals
 }
 
-// kubernetesResourcesOf lists the resources of node's capacity that Kubernetes counts
-// (CPU, memory, and any other), that is, all but the keys of adapters, in name order.
 func kubernetesResourcesOf(node definition.Node) []string {
 	var names []string
 	for _, name := range node.Capacity.Names() {
@@ -204,7 +181,6 @@ func kubernetesResourcesOf(node definition.Node) []string {
 	return names
 }
 
-// kindsOf lists the adapter kinds node has keys of, in order.
 func kindsOf(node definition.Node) []string {
 	seen := make(map[string]bool, len(node.KeyKinds))
 	var kinds []string
@@ -218,10 +194,6 @@ func kindsOf(node definition.Node) []string {
 	return kinds
 }
 
-// alignment is Tetris's "a": the dot product of the request's resource vector and
-// node's free-resource vector, each normalized by node's own capacity, with every
-// resource weighted equally: each resource Kubernetes counts, and the total of each
-// adapter's keys (the request's part of which is what allocation takes).
 func alignment(request, allocation definition.Resources, node definition.Node) float64 {
 	var a float64
 	for _, name := range kubernetesResourcesOf(node) {
@@ -234,8 +206,6 @@ func alignment(request, allocation definition.Resources, node definition.Node) f
 	return a
 }
 
-// remainingWork is Tetris's "p": the request's resource vector, normalized by node's
-// capacity and summed across resources, times the estimated execution duration.
 func remainingWork(request, allocation definition.Resources, node definition.Node, duration time.Duration) float64 {
 	var sum float64
 	for _, name := range kubernetesResourcesOf(node) {
@@ -248,10 +218,6 @@ func remainingWork(request, allocation definition.Resources, node definition.Nod
 	return sum * duration.Seconds()
 }
 
-// requestShape is the part of a request that completions are grouped by when estimating
-// remaining execution time: Pods with the same CPU and the same request details (one text
-// per adapter kind, in kind order). Memory is deliberately excluded: two requests that
-// differ only in memory are the same shape for this purpose.
 type requestShape struct {
 	milliCPU int64
 	details  string
@@ -274,10 +240,6 @@ func sortedKinds(details map[string]definition.RequestDetail) []string {
 	return kinds
 }
 
-// buildDurationEstimator groups completed's durations by requestShape, and returns a
-// function that estimates a pending Pod's remaining execution time: the median duration
-// of completed Pods sharing its shape, falling back to the median of every completed
-// Pod's duration when none shares it, and to 0 when nothing has completed at all.
 func buildDurationEstimator(completed []definition.CompletedPod) func(definition.PendingPod) time.Duration {
 	bySameShape := map[requestShape][]time.Duration{}
 	var all []time.Duration
@@ -296,8 +258,6 @@ func buildDurationEstimator(completed []definition.CompletedPod) func(definition
 	}
 }
 
-// median returns the median of durations (0 if it is empty), averaging the two middle
-// values when there is an even count.
 func median(durations []time.Duration) time.Duration {
 	if len(durations) == 0 {
 		return 0

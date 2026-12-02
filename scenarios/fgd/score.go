@@ -16,10 +16,6 @@ var ErrDoesNotFit = errors.New("fgd: the request does not fit on the node")
 // itself, to keep this file testable without it.
 const maxScore = 100
 
-// fragmentationSigmoidDivisor smooths the fragmentation delta before the sigmoid
-// (public FGD implementation's calculateGpuShareFragExtendScore,
-// pkg/simulator/plugin/fgd_score.go: "sigmoid((before-after)/1000)"). It is a fixed
-// constant in the public implementation, not configurable.
 const fragmentationSigmoidDivisor = 1000
 
 // ScoreAndGPUIndexes computes FGD's score for placing req on node, and which of
@@ -79,13 +75,6 @@ func ScoreAndGPUIndexes(node fragmentation.NodeState, req fragmentation.Request,
 	return fragmentationScore(before, after), idle, nil
 }
 
-// fragmentationScore converts a fragmentation amount before and after a tentative
-// placement into kube-scheduler's [0, maxScore] score range (public FGD
-// implementation: "sigmoid((before-after)/1000) * framework.MaxNodeScore"). before -
-// after is the fragmentation this placement would remove; sigmoid maps a removal of 0
-// to the middle of the range (maxScore/2), a larger removal above maxScore/2, and an
-// increase (a negative removal, when no class in dist happens to fit the GPU any
-// worse) below it.
 func fragmentationScore(before, after float64) int64 {
 	return int64(sigmoid((before-after)/fragmentationSigmoidDivisor) * maxScore)
 }
@@ -94,10 +83,6 @@ func sigmoid(x float64) float64 {
 	return 1 / (1 + math.Exp(-x))
 }
 
-// placeOnGPU returns node as it would be after req (a <1-GPU request) is tentatively
-// placed at GPU index i: node itself is unchanged, the same way definition.Node.Place
-// (evaluator) is a pure function so a caller can try several placements without
-// mutating the state it is comparing them against.
 func placeOnGPU(node fragmentation.NodeState, req fragmentation.Request, i int) fragmentation.NodeState {
 	out := node
 	out.MilliCPUFree -= req.MilliCPU
@@ -106,8 +91,6 @@ func placeOnGPU(node fragmentation.NodeState, req fragmentation.Request, i int) 
 	return out
 }
 
-// placeOnGPUs returns node as it would be after req (a >=1-GPU request) is
-// tentatively placed at every GPU index named by indexes.
 func placeOnGPUs(node fragmentation.NodeState, req fragmentation.Request, indexes []int) fragmentation.NodeState {
 	out := node
 	out.MilliCPUFree -= req.MilliCPU

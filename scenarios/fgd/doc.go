@@ -9,6 +9,4 @@ package fgd
 
 import "github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
 
-// gpuCapacityMilli is the capacity of one GPU, in the unit of the share a Pod asks for:
-// the one the Alibaba adapter counts in.
 const gpuCapacityMilli = alibaba.GPUMilli

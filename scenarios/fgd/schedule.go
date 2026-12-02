@@ -14,8 +14,6 @@ import (
 	frameworkruntime "k8s.io/kubernetes/pkg/scheduler/framework/runtime"
 )
 
-// GPUShareName and FGDScoreName are this port's out-of-tree plugin names, registered
-// by Registry and referenced by Plugins' PluginSets.
 const (
 	GPUShareName = "GPUShare"
 	FGDScoreName = "FGDScore"
@@ -27,10 +25,6 @@ const (
 // must choose the same GPU indexes for the same (node, request), which only holds if
 // they consult the same arrival task distribution.
 func Registry(dist fragmentation.Distribution) frameworkruntime.Registry {
-	// Shared by both plugin instances this profile creates: GPUShareName's Filter/Reserve/Unreserve and FGDScoreName's
-	// Score must all see the same GPU choices that are pending (made by Reserve but
-	// not yet visible on a Pod's own annotations), or one of them could compute a
-	// Node's free GPU share as if a pending choice did not exist.
 	pending := newPendingGPUAllocations()
 	return frameworkruntime.Registry{
 		GPUShareName: func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
@@ -42,17 +36,11 @@ func Registry(dist fragmentation.Distribution) frameworkruntime.Registry {
 	}
 }
 
-// profile builds the KubeSchedulerProfile this port runs with, which scores with FGD
-// alone and keeps the default Filters (CPU and memory): kube-scheduler's own
-// fully-defaulted default profile (schedulerlatest.Default, the same defaulting
-// cmd/kube-scheduler applies to a KubeSchedulerConfiguration file — including the
-// typed PluginConfig.Args every in-tree plugin that needs one requires, which
-// scheduler.New does not fill in on its own), with GPUShareName added at Filter and
-// Reserve (so GPU-sharing fit-checking and bookkeeping runs alongside the default
-// Filters, instead of replacing them) and Score replaced by FGDScoreName alone (every
-// in-tree Score contribution is disabled with the "*" wildcard, then FGDScoreName is
-// enabled).
 func profile(schedulerName string) (schedulerapi.KubeSchedulerProfile, error) {
+	// kube-scheduler's fully-defaulted default profile (schedulerlatest.Default, the same
+	// defaulting cmd/kube-scheduler applies to a KubeSchedulerConfiguration file —
+	// including the typed PluginConfig.Args every in-tree plugin that needs one
+	// requires, which scheduler.New does not fill in on its own).
 	cfg, err := schedulerlatest.Default()
 	if err != nil {
 		return schedulerapi.KubeSchedulerProfile{}, fmt.Errorf("fgd.profile: failed to build kube-scheduler's default configuration: %w", err)
@@ -65,10 +53,9 @@ func profile(schedulerName string) (schedulerapi.KubeSchedulerProfile, error) {
 		Disabled: []schedulerapi.Plugin{{Name: "*"}},
 		Enabled:  []schedulerapi.Plugin{{Name: FGDScoreName, Weight: 1}},
 	}
-	// gpuSharePlugin.Bind replaces DefaultBinder (its doc comment): DefaultBinder is
-	// enabled via MultiPoint, so it must be named here to keep it out of the expanded
-	// Bind list, or both binders would run (the first one to succeed wins, silently
-	// leaving the other's work undone).
+	// DefaultBinder is enabled via MultiPoint, so it must be named here to keep it out of
+	// the expanded Bind list, or both binders would run (the first one to succeed wins,
+	// silently leaving the other's work undone).
 	p.Plugins.Bind = schedulerapi.PluginSet{
 		Disabled: []schedulerapi.Plugin{{Name: names.DefaultBinder}},
 		Enabled:  []schedulerapi.Plugin{{Name: GPUShareName}},

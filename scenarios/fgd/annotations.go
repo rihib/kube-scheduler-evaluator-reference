@@ -64,8 +64,6 @@ func RequestsFromEvents(events []definition.Event) ([]fragmentation.Request, err
 	return requests, nil
 }
 
-// requestFromPod is RequestFromAnnotations for a bound/scheduled Pod, with the Pod's
-// own namespace/name added to any error for context.
 func requestFromPod(pod *v1.Pod) (fragmentation.Request, error) {
 	req, err := RequestFromAnnotations(pod.Spec.Containers, pod.Annotations)
 	if err != nil {
@@ -74,37 +72,20 @@ func requestFromPod(pod *v1.Pod) (fragmentation.Request, error) {
 	return req, nil
 }
 
-// nodeState builds the fragmentation.NodeState FGD's pure functions need out of nodeInfo: free CPU
-// from kube-scheduler's own Allocatable/Requested accounting (the same figures the
-// default NodeResourcesFit Filter uses, so this port's view of "free" never disagrees
-// with the Filter that actually enforces it), and, if the node has GPUs
-// (alibaba.NodeGPUCount), the free share of each of them, computed from scratch each
-// call by subtracting every bound Pod's allocation from alibaba.GPUMilli. A node with
-// no GPU gets a nil GPUFreeMilli.
+// The free CPU comes from kube-scheduler's own Allocatable/Requested accounting (the
+// same figures the default NodeResourcesFit Filter uses, so this port's view of "free"
+// never disagrees with the Filter that actually enforces it).
 //
-// Each bound Pod's allocation is read back from its own annotations
-// (alibaba.PlacementOf) when it has them; a Pod kube-scheduler has assumed onto this
-// node (so nodeInfo.Pods already includes it) but has not bound yet carries no such
+// A Pod kube-scheduler has assumed onto this
+// node (so nodeInfo.Pods already includes it) but has not bound yet carries no GPU
 // annotation, so pending is consulted for it instead. Without this, a Pod's GPU choice
 // would be invisible to a second Pod's Filter/Reserve/Score until the first Pod's
 // asynchronous Bind completes, letting the second Pod double-book the same GPU share.
-//
-// It is a method on the table, rather than a function taking it, so that a caller
-// chooses between this and settledNodeState — the one decision a caller has to make
-// about the table — instead of also having to hand it over (gpuSharePlugin.Filter is
-// this one's only caller: see settledNodeState for why Filter must use this one).
 func (p *pendingGPUAllocations) nodeState(nodeInfo *framework.NodeInfo) (fragmentation.NodeState, error) {
 	state, _, err := p.nodeStateAndStillPending(nodeInfo)
 	return state, err
 }
 
-// settledNodeState is nodeState, and additionally retires the entries that nodeInfo
-// shows are no longer standing in for anything: a Pod whose GPU choice is now readable
-// off its own annotation (alibaba.PlacementOf answers for it from here on), and a Pod
-// that is no longer on the node at all (completed and deleted, or placed elsewhere). It
-// is how an entry is removed when no plugin hook says so — Unreserve covers only a
-// choice the framework itself abandons.
-//
 // Only a caller holding an authoritative nodeInfo — one with every Pod kube-scheduler
 // believes is on the node — may use it, which is why Filter uses nodeState instead:
 // kube-scheduler hands Filter a modified copy of a node when DefaultPreemption asks
@@ -122,9 +103,6 @@ func (p *pendingGPUAllocations) settledNodeState(nodeInfo *framework.NodeInfo) (
 	return state, nil
 }
 
-// nodeStateAndStillPending is the one pass over nodeInfo.Pods both of the above need:
-// it reads each Pod's GPU allocation off its annotations, falling back to this table,
-// and collects the Pods that still have nothing but this table to speak for them.
 func (p *pendingGPUAllocations) nodeStateAndStillPending(nodeInfo *framework.NodeInfo) (fragmentation.NodeState, map[types.UID]struct{}, error) {
 	node := nodeInfo.Node()
 	cpuFree := nodeInfo.Allocatable.MilliCPU - nodeInfo.Requested.MilliCPU

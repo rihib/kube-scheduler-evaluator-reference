@@ -20,14 +20,11 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 )
 
-// smokeScenario is what one --scenario name runs: its events and the adapters its nodes
-// and Pods need.
 type smokeScenario struct {
 	events   func() []definition.Event
 	adapters []adapter.Adapter
 }
 
-// scenarios maps the name --scenario takes to what it runs.
 var scenarios = map[string]smokeScenario{
 	"service":            {events: serviceEvents},
 	"unfinished-service": {events: unfinishedServiceEvents},
@@ -40,8 +37,6 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stderr))
 }
 
-// run parses args in the same shape as the real command line and runs the scenario
-// that --scenario names.
 func run(args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet("smoke", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -61,11 +56,9 @@ func run(args []string, stderr io.Writer) int {
 	}
 
 	return runner.Run(context.Background(), runner.Params{
-		Scenario:   runner.Scenario{Name: name + "-" + *scenario, Events: chosen.events()},
-		Schedulers: runner.ParseSchedulers(*schedulers),
-		Adapters:   chosen.adapters,
-		// The two schedulers of the constraint scenario are this experiment's own; the
-		// common registry does not have them.
+		Scenario:        runner.Scenario{Name: name + "-" + *scenario, Events: chosen.events()},
+		Schedulers:      runner.ParseSchedulers(*schedulers),
+		Adapters:        chosen.adapters,
 		ExtraSchedulers: schedulersOfThisExperiment(),
 		Iterations:      *iterations,
 		OutDir:          *outDir,
@@ -75,8 +68,6 @@ func run(args []string, stderr io.Writer) int {
 	})
 }
 
-// schedulersOfThisExperiment are the schedulers only smoke offers: one that reads a
-// Pod's placement constraints and one that ignores them.
 func schedulersOfThisExperiment() runner.Registry {
 	return runner.Registry{
 		"zone-aware": func([]definition.Event, []adapter.Adapter) (runner.Assembly, error) {
