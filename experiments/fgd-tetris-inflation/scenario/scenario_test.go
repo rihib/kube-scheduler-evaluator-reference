@@ -311,3 +311,22 @@ func TestBuild_CountsAPodsGPURequestAsGPUMilliTimesNumGPU(t *testing.T) {
 		t.Errorf("pod count = %d (%v), want 6: each pod asks for 2 x 500 = 1000 milli, and 4 GPUs x 1000 x 1.5 = 6000", len(names), names)
 	}
 }
+
+func TestBuild_TakesTheShortestExecutionDurationFromAllPods(t *testing.T) {
+	var pods strings.Builder
+	for i := 0; i < 12; i++ {
+		duration := 1000
+		if i == 2 {
+			duration = 10
+		}
+		fmt.Fprintf(&pods, "openb-pod-%02d,1000,1024,1,1000,,LS,Running,%d,%d,%d\n", i, i*10, i*10+duration, i*10)
+	}
+	params := defaultParams()
+	params.Interval = 2 * time.Second
+
+	_, err := build(t, "openb-node-a,64000,524288,12,V100M16\n", pods.String(), params)
+
+	if !errors.Is(err, ErrSubmissionNotBeforeShortestPodFinishes) {
+		t.Errorf("Build() error = %v, want ErrSubmissionNotBeforeShortestPodFinishes: the last pod is submitted at 22s, after the 10s pod finishes", err)
+	}
+}
