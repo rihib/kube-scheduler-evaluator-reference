@@ -18,6 +18,7 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator-reference/runner"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 )
 
@@ -80,7 +81,7 @@ func run(
 	// the input's identifier in the record. This command only supports the openb
 	// trace, so a file name that does not start with traceName is refused instead of
 	// being recorded as the identifier of an input of another trace.
-	inputID := scenario.InputID(*podsPath)
+	inputID := clusterdata.InputID(*podsPath)
 	if !strings.HasPrefix(inputID, traceName) {
 		fmt.Fprintf(stderr, "run: --pods file name %q does not start with the %s trace name; this command only supports the %s trace\n", inputID, traceName, traceName)
 		return 2

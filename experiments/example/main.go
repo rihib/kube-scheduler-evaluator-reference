@@ -10,6 +10,7 @@ import (
 	"os"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/runner"
+	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 )
 
 func main() {
@@ -30,6 +31,7 @@ func run(args []string, stderr io.Writer) int {
 
 	return runner.Run(context.Background(), runner.Params{
 		Scenario:   runner.Scenario{Name: name, Events: scenarioEvents()},
+		Identity:   definition.RunIdentity{InputID: name},
 		Schedulers: runner.ParseSchedulers(*schedulers),
 		Iterations: *iterations,
 		OutDir:     *outDir,

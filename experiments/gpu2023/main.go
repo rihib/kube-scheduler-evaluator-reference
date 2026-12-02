@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/runner"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 )
 
@@ -47,6 +48,7 @@ func run(args []string, stderr io.Writer) int {
 
 	return runner.Run(context.Background(), runner.Params{
 		Scenario:   runner.Scenario{Name: scenarioName, Events: events},
+		Identity:   definition.RunIdentity{InputID: clusterdata.InputID(*pods)},
 		Schedulers: runner.ParseSchedulers(*schedulers),
 		Iterations: *iterations,
 		OutDir:     *outDir,

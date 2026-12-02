@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/internal/gitrepo"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/internal/recordheader"
 	"os"
 	"path/filepath"
 	"strings"
@@ -141,5 +142,30 @@ func TestRun_FailsWhenACSVPathDoesNotExist(t *testing.T) {
 				t.Errorf("record files = %v, want none", entries)
 			}
 		})
+	}
+}
+
+func TestRun_WritesPodListNameAsInputIDInRecordHeader(t *testing.T) {
+	gitrepo.Init(t)
+	outDir := t.TempDir()
+
+	var stderr bytes.Buffer
+	code := run([]string{
+		"--nodes=" + filepath.Join(testdata, "openb", "openb_node_list_all_node.csv"),
+		"--pods=" + filepath.Join(testdata, "openb", "openb_pod_list_default.csv"),
+		"--iterations=1",
+		"--out=" + outDir,
+	}, &stderr)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+
+	entries, err := os.ReadDir(outDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("record files = %v (err: %v), want 1", entries, err)
+	}
+	header := recordheader.Read(t, filepath.Join(outDir, entries[0].Name()))
+	if header.Input.ID != "openb_pod_list_default" {
+		t.Errorf("input.id = %q, want %q", header.Input.ID, "openb_pod_list_default")
 	}
 }
