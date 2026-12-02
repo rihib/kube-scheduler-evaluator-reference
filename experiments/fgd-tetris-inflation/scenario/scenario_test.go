@@ -1,6 +1,7 @@
 package scenario
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -218,5 +219,64 @@ func TestBuild_ScalesEveryPodsExecutionDurationByDurationScale(t *testing.T) {
 				t.Errorf("execution duration = %q, want %q (trace duration 1000s x %v)", got, tc.want, tc.scale)
 			}
 		})
+	}
+}
+
+func TestBuild_RefusesWhenTheLastPodIsSubmittedNoEarlierThanTheShortestExecutionDuration(t *testing.T) {
+	cases := []struct {
+		name     string
+		interval time.Duration
+		scale    float64
+		wantAll  []string
+	}{
+		{
+			name:     "最後の投入の時刻が一番短い実行時間とちょうど同じ",
+			interval: 5 * time.Second,
+			scale:    1,
+			wantAll:  []string{"3 pods", "shortest execution duration 10s", "last pod is submitted at 10s", "--interval below 5s", "--duration-scale above 1"},
+		},
+		{
+			name:     "倍率で実行時間を縮めたぶん、最後の投入のほうが遅い",
+			interval: 5 * time.Second,
+			scale:    0.5,
+			wantAll:  []string{"3 pods", "shortest execution duration 5s", "last pod is submitted at 10s", "--interval below 2.5s", "--duration-scale above 1"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			params := defaultParams()
+			params.Inflation = 3.0
+			params.Interval = tc.interval
+			params.DurationScale = tc.scale
+
+			_, _, err := build(t,
+				"openb-node-a,8000,65536,1,V100M16\n",
+				"openb-pod-0,1000,1024,1,1000,,LS,Running,0,1010,1000\n",
+				params)
+
+			if !errors.Is(err, ErrSubmissionNotBeforeShortestPodFinishes) {
+				t.Fatalf("Build() error = %v, want ErrSubmissionNotBeforeShortestPodFinishes", err)
+			}
+			for _, want := range tc.wantAll {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not contain %q", err.Error(), want)
+				}
+			}
+		})
+	}
+}
+
+func TestBuild_AcceptsALastSubmissionJustBeforeTheShortestExecutionDuration(t *testing.T) {
+	params := defaultParams()
+	params.Inflation = 3.0
+	params.Interval = 4 * time.Second
+
+	_, _, err := build(t,
+		"openb-node-a,8000,65536,1,V100M16\n",
+		"openb-pod-0,1000,1024,1,1000,,LS,Running,0,1010,1000\n",
+		params)
+
+	if err != nil {
+		t.Errorf("Build() error = %v, want none (last submission 8s < shortest duration 10s)", err)
 	}
 }

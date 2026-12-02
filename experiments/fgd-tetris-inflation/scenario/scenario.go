@@ -1,6 +1,7 @@
 package scenario
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
@@ -19,6 +20,8 @@ type Params struct {
 	Interval      time.Duration
 	DurationScale float64
 }
+
+var ErrSubmissionNotBeforeShortestPodFinishes = errors.New("scenario: submission does not end before the shortest pod finishes")
 
 type Summary struct{}
 
