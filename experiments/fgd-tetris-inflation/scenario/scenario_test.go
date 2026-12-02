@@ -1,0 +1,79 @@
+package scenario
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+)
+
+const nodesCSVHeader = "sn,cpu_milli,memory_mib,gpu,model\n"
+const podsCSVHeader = "name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu_spec,qos,pod_phase,creation_time,deletion_time,scheduled_time\n"
+
+func build(t *testing.T, nodes, pods string, p Params) ([]definition.Event, Summary, error) {
+	t.Helper()
+	return Build(strings.NewReader(nodesCSVHeader+nodes), strings.NewReader(podsCSVHeader+pods), p)
+}
+
+func mustBuild(t *testing.T, nodes, pods string, p Params) ([]definition.Event, Summary) {
+	t.Helper()
+	events, summary, err := build(t, nodes, pods, p)
+	if err != nil {
+		t.Fatalf("Build() error = %v", err)
+	}
+	return events, summary
+}
+
+func defaultParams() Params {
+	return Params{Seed: 42, Inflation: 1.0, Interval: 100 * time.Microsecond, DurationScale: 1}
+}
+
+func nodeCreates(events []definition.Event) []*corev1.Node {
+	var nodes []*corev1.Node
+	for _, e := range events {
+		if node, ok := e.Object().(*corev1.Node); ok && e.EventType() == definition.EventTypeCreate {
+			nodes = append(nodes, node)
+		}
+	}
+	return nodes
+}
+
+func podCreates(events []definition.Event) []definition.Event {
+	var pods []definition.Event
+	for _, e := range events {
+		if _, ok := e.Object().(*appsv1.ReplicaSet); ok && e.EventType() == definition.EventTypeCreate {
+			pods = append(pods, e)
+		}
+	}
+	return pods
+}
+
+func podNames(events []definition.Event) []string {
+	var names []string
+	for _, e := range podCreates(events) {
+		names = append(names, e.Object().(*appsv1.ReplicaSet).Name)
+	}
+	return names
+}
+
+func TestBuild_UsesEveryGPUNodeAndNoOther(t *testing.T) {
+	events, _ := mustBuild(t,
+		"openb-node-cpu,64000,524288,0,\n"+
+			"openb-node-a,8000,65536,2,V100M16\n"+
+			"openb-node-b,8000,65536,2,V100M16\n"+
+			"openb-node-c,8000,65536,8,V100M32\n",
+		"openb-pod-0,1000,1024,1,1000,,LS,Running,0,1000,0\n",
+		defaultParams())
+
+	var names []string
+	for _, n := range nodeCreates(events) {
+		names = append(names, n.Name)
+	}
+	want := []string{"openb-node-a", "openb-node-b", "openb-node-c"}
+	if strings.Join(names, ",") != strings.Join(want, ",") {
+		t.Errorf("created nodes = %v, want %v", names, want)
+	}
+}
