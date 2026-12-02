@@ -874,6 +874,9 @@ def compute_experiment_metrics(
     requested_gpu_milli = 0.0
     point_reached = False
     point_unallocatable_gpu_fraction: float | None = None
+    point_used_node_count: float | None = None
+    point_waiting_task_count: float | None = None
+    point_completed_task_count: float | None = None
 
     i, n = 0, len(ordered)
     while i < n:
@@ -902,6 +905,10 @@ def compute_experiment_metrics(
             gpu_fraction_samples.append((t_val, 1.0 - allocated / capacity))
             if point_reached_here:
                 point_unallocatable_gpu_fraction = 1.0 - allocated / capacity
+        if point_reached_here:
+            point_used_node_count = float(world.used_node_count())
+            point_waiting_task_count = float(len(world.pending_instances))
+            point_completed_task_count = float(len(task_completed))
         used_node_samples.append((t_val, float(world.used_node_count())))
 
         pending_requests = world.pending_task_requests()
@@ -955,6 +962,9 @@ def compute_experiment_metrics(
         makespan=makespan,
         unplaceable_free=unplaceable_free,
         point_unallocatable_gpu_fraction=point_unallocatable_gpu_fraction,
+        point_used_node_count=point_used_node_count,
+        point_waiting_task_count=point_waiting_task_count,
+        point_completed_task_count=point_completed_task_count,
     )
 
 
