@@ -138,3 +138,20 @@ func TestGPU2023Events_SubmitsPodsCreatedAtTheSameTimeWithoutWaiting(t *testing.
 		t.Errorf("pod intervals = %v, want %v", got, want)
 	}
 }
+
+func TestGPU2023Events_NamesTheOutOfOrderPodsInTheError(t *testing.T) {
+	pods := gpu2023PodsHeader +
+		"openb-pod-first,1000,1024,0,0,,LS,Running,100,200,0\n" +
+		"openb-pod-second,1000,1024,0,0,,LS,Running,10,200,0\n"
+
+	_, err := gpu2023Events(strings.NewReader(gpu2023NodesCSV), strings.NewReader(pods))
+
+	if err == nil {
+		t.Fatalf("gpu2023Events returned no error, want one")
+	}
+	for _, name := range []string{"openb-pod-first", "openb-pod-second"} {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("error = %q, want it to name %s", err.Error(), name)
+		}
+	}
+}
