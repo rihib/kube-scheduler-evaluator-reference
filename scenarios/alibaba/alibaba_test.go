@@ -28,7 +28,16 @@ func resources(quantities map[string]int64) definition.Resources {
 
 func detailOf(t *testing.T, shares ...string) definition.RequestDetail {
 	t.Helper()
-	d, err := definition.NewRequestDetail(shares)
+	d, err := definition.NewRequestDetail(map[string]any{"shares": shares})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func detailWithModel(t *testing.T, model string, shares ...string) definition.RequestDetail {
+	t.Helper()
+	d, err := definition.NewRequestDetail(map[string]any{"shares": shares, "model": model})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,6 +104,23 @@ func TestRequestDetail_AsksForOneGPUWhenThePodGivesNoCount(t *testing.T) {
 	}
 	if want := detailOf(t, "300"); got != want {
 		t.Errorf("RequestDetail = %s, want %s", got.JSON(), want.JSON())
+	}
+}
+
+func TestRequestDetail_CarriesTheModelThePodIsConstrainedTo(t *testing.T) {
+	got, err := Adapter{}.RequestDetail(podWith(map[string]string{MilliKey: "500", ModelKey: "V100M16"}))
+	if err != nil {
+		t.Fatalf("RequestDetail: %v", err)
+	}
+	if want := detailWithModel(t, "V100M16", "500"); got != want {
+		t.Errorf("RequestDetail = %s, want %s", got.JSON(), want.JSON())
+	}
+}
+
+func TestSatisfies_IgnoresTheModelOfTheRequest(t *testing.T) {
+	err := Adapter{}.Satisfies(detailWithModel(t, "V100M16", "500"), resources(map[string]int64{"gpu#1": 500}))
+	if err != nil {
+		t.Errorf("Satisfies = %v, want nil", err)
 	}
 }
 
@@ -287,6 +313,13 @@ func TestChoose_FailsOnARequestWhoseSharesDiffer(t *testing.T) {
 	_, _, err := Adapter{}.Choose(resources(map[string]int64{"gpu#0": 1000, "gpu#1": 1000}), detailOf(t, "500", "300"))
 	if err == nil {
 		t.Error("Choose of a request with two different shares succeeded, want an error")
+	}
+}
+
+func TestChoose_FailsOnARequestWhoseShareIsNoNumber(t *testing.T) {
+	_, _, err := Adapter{}.Choose(resources(map[string]int64{"gpu#0": 1000}), detailOf(t, "half"))
+	if err == nil {
+		t.Error("Choose of a request whose share is no number succeeded, want an error")
 	}
 }
 

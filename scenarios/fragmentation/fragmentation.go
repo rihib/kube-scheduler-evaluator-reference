@@ -1,4 +1,4 @@
-package fgd
+package fragmentation
 
 // FragmentationAmount computes the amount of fragmentation of node's GPUs with respect
 // to dist (public FGD implementation's NodeGpuShareFragAmountScore, pkg/utils/frag.go).

@@ -3,6 +3,7 @@ package fgd
 import (
 	"context"
 	"fmt"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fragmentation"
 
 	apiruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/kubernetes/pkg/scheduler"
@@ -25,7 +26,7 @@ const (
 // dist is shared by both: GPUShareName's Reserve step and FGDScoreName's Score step
 // must choose the same GPU indexes for the same (node, request), which only holds if
 // they consult the same arrival task distribution.
-func Registry(dist Distribution) frameworkruntime.Registry {
+func Registry(dist fragmentation.Distribution) frameworkruntime.Registry {
 	// Shared by both plugin instances this profile creates: GPUShareName's Filter/Reserve/Unreserve and FGDScoreName's
 	// Score must all see the same GPU choices that are pending (made by Reserve but
 	// not yet visible on a Pod's own annotations), or one of them could compute a
@@ -78,7 +79,7 @@ func profile(schedulerName string) (schedulerapi.KubeSchedulerProfile, error) {
 // SchedulerOptions returns the registry and scheduler.Options that run FGD under
 // kube-scheduler on schedulerName, for the registry and options of a
 // definition.KubeSchedulerSpec.
-func SchedulerOptions(schedulerName string, dist Distribution) (frameworkruntime.Registry, []scheduler.Option, error) {
+func SchedulerOptions(schedulerName string, dist fragmentation.Distribution) (frameworkruntime.Registry, []scheduler.Option, error) {
 	p, err := profile(schedulerName)
 	if err != nil {
 		return nil, nil, err

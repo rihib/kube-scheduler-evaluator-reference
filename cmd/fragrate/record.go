@@ -1,26 +1,24 @@
-// This file holds the shape of the transition record fragrate reads: one
-// header line and one JSON transition per line, as evaluator's
-// internal/record writes them, plus the two parsers that turn that text into
-// typed values. Both the confirmation of the input version (validate.go) and
-// the replay that builds the series (series.go) read the record through this
-// file.
+// This file holds the shape of the transition record fragrate reads: one header line and
+// one JSON transition per line, as the evaluator writes them, and the parsers that turn
+// that text into typed values. The measurement needs nothing else: the record carries the
+// nodes, the labels of each node, and the request of each task.
 
 package main
 
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
 	"k8s.io/apimachinery/pkg/api/resource"
 )
 
-// transitionLine is the subset of evaluator's own record.Transition this command reads
-// off one line of the record body (aggregate.py's Transition mirrors the
-// same fields on the Python side).
+// transitionLine is the part of one line of the record body this command reads (the
+// aggregation in aggregate/aggregate.py reads the same fields).
 type transitionLine struct {
 	Time        string          `json:"time"`
 	Seq         int64           `json:"seq"`
@@ -31,40 +29,25 @@ type transitionLine struct {
 	StateKey    string          `json:"state_key"`
 	Before      json.RawMessage `json:"before"`
 	After       json.RawMessage `json:"after"`
-	// TaskImmutable is carried by the create_task/instance_status transition
-	// only (evaluator's record.Manager.CreateTask; Recreate deliberately
-	// passes nil), and is what confirms --pods against the record — see
-	// validateRequest.
+	// TaskImmutable is carried by the line that creates a task only: it is where the
+	// request of a task, the part of it that no later line repeats, is written.
 	TaskImmutable *taskImmutableLine `json:"task_immutable"`
 }
 
-// taskImmutableLine is the part of evaluator's own record.TaskImmutable this command
-// reads: the task's own resource request, as the Pod's container resources
-// gave it (aggregate.py's Transition reads the same field for its own
-// metrics).
+// taskImmutableLine is the part of a task's immutable state this command reads: what the
+// Pod's containers request, and the fine-grained shape of the request each adapter read
+// from the Pod, by the kind of the adapter.
 type taskImmutableLine struct {
-	ResourceRequest map[string]string `json:"resource_request"`
+	ResourceRequest map[string]string          `json:"resource_request"`
+	RequestDetail   map[string]json.RawMessage `json:"request_detail"`
 }
 
-// gpuResourceKeyRE matches a node's per-GPU resource_capacity/allocated_resource
-// key: the Alibaba adapter writes these as "gpu#0", "gpu#1", ... (adapter.Key).
-var gpuResourceKeyRE = regexp.MustCompile(`^gpu#(\d+)$`)
-
-// parseTransitionLines parses recordText's lines (the header line, then one
-// transition per line) into (header, transitions), sorted chronologically the
-// way aggregate.py's parse_record+sort does (by (time, seq)): the record's
-// write order already matches this, but sorting here makes
-// buildFragmentationSeries not depend on that being true forever.
-//
-// Rewritten off a manual byte scan onto strings.Split (round1 review,
-// maintainability Must): the old loop's emptiness check had an unreachable
-// branch (the "for start <= len(recordText)" loop always runs at least once,
-// so lineNo could never be 0 when that branch was tested), a sign the manual
-// scan had grown harder to reason about than the hand it was dealt.
-func parseTransitionLines(recordText string) (recordHeader, []transitionLine, error) {
-	var header recordHeader
+// parseTransitionLines parses the lines of recordText (the header line, then one
+// transition per line) into the transitions in the order they were written. The header
+// line must be JSON but says nothing the series needs.
+func parseTransitionLines(recordText string) ([]transitionLine, error) {
 	if strings.TrimSpace(recordText) == "" {
-		return header, nil, fmt.Errorf("record is empty")
+		return nil, fmt.Errorf("record is empty")
 	}
 
 	var lines []transitionLine
@@ -74,42 +57,33 @@ func parseTransitionLines(recordText string) (recordHeader, []transitionLine, er
 			continue
 		}
 		if !sawHeader {
+			var header map[string]json.RawMessage
 			if err := json.Unmarshal([]byte(raw), &header); err != nil {
-				return recordHeader{}, nil, fmt.Errorf("header line is not valid JSON: %w", err)
+				return nil, fmt.Errorf("header line is not valid JSON: %w", err)
 			}
 			sawHeader = true
 			continue
 		}
 		var tr transitionLine
 		if err := json.Unmarshal([]byte(raw), &tr); err != nil {
-			return recordHeader{}, nil, fmt.Errorf("line %d is not valid JSON: %w", i+1, err)
+			return nil, fmt.Errorf("line %d is not valid JSON: %w", i+1, err)
 		}
 		lines = append(lines, tr)
 	}
 	sort.SliceStable(lines, func(i, j int) bool { return lines[i].Seq < lines[j].Seq })
-	return header, lines, nil
+	return lines, nil
 }
 
-// parseResourceMap parses a transition's after/before resource map (JSON
-// object of resource name -> quantity string) into milli-unit integers.
+// parseResourceMap parses a transition's after/before resource map (a JSON object of
+// resource name to quantity string) into milli-unit integers.
 //
-// A gpu#N key (gpuResourceKeyRE) is parsed as a bare integer that already *is*
-// the milli-GPU amount (the adapter's resources are plain integers, e.g. "500" or
-// "1000", never a Kubernetes quantity suffix). Every
-// other key (e.g. "cpu") is a Kubernetes quantity string ("500m", "1Gi", ...,
-// evaluator's resourceMapOf/capacityOf, which call quantity.String()), parsed
-// via resource.ParseQuantity().MilliValue(). Treating a gpu#N value as a
-// Kubernetes quantity too — the previous version of this function used one
-// parse for every key — read "500" as 500 *cores*, a thousandfold error that
-// made every GPU look permanently far too large to ever be the "too small to
-// fit" GPU tooSmallGPUFreeMilli counts, collapsing the fragmentation rate to a
-// constant that no longer reflects FGD's §3 definition.
+// The value of a GPU key is a bare integer that already is the milli-GPU share the adapter
+// counts in ("500", never a Kubernetes quantity). Reading it as a quantity would take "500"
+// for 500 whole GPUs, a thousandfold error. Every other key is a Kubernetes quantity ("500m",
+// "1Gi").
 //
-// A malformed value is returned as an error, not swallowed (round1 review,
-// correctness Must): every caller of this function already requires a
-// resource map at that point in the record, so silently continuing with an
-// empty map would let a malformed record's capacity/allocation go to 0
-// without anyone being told, and still exit 0 with a wrong CSV.
+// A malformed value is an error: a capacity or allocation that silently became 0 would put
+// a wrong number in every later row of the series.
 func parseResourceMap(raw json.RawMessage) (map[string]int64, error) {
 	if len(raw) == 0 {
 		return nil, nil
@@ -120,7 +94,7 @@ func parseResourceMap(raw json.RawMessage) (map[string]int64, error) {
 	}
 	out := make(map[string]int64, len(m))
 	for k, v := range m {
-		if gpuResourceKeyRE.MatchString(k) {
+		if isGPUKey(k) {
 			milli, err := strconv.ParseInt(v, 10, 64)
 			if err != nil {
 				return nil, fmt.Errorf("invalid GPU milli value %q for %s: %w", v, k, err)
@@ -135,4 +109,10 @@ func parseResourceMap(raw json.RawMessage) (map[string]int64, error) {
 		out[k] = q.MilliValue()
 	}
 	return out, nil
+}
+
+// isGPUKey reports whether name is the key of one GPU (the keys of the Alibaba adapter).
+func isGPUKey(name string) bool {
+	kind, _, ok := adapter.ParseKey(name)
+	return ok && kind == alibaba.Kind
 }

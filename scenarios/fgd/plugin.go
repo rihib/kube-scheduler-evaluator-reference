@@ -3,6 +3,7 @@ package fgd
 import (
 	"context"
 	"fmt"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fragmentation"
 
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -22,7 +23,7 @@ import (
 // it.
 type gpuSharePlugin struct {
 	handle  framework.Handle
-	dist    Distribution
+	dist    fragmentation.Distribution
 	pending *pendingGPUAllocations
 }
 
@@ -58,7 +59,7 @@ func (p *gpuSharePlugin) Filter(_ context.Context, _ *framework.CycleState, pod 
 // without needing dist or computing an actual score: Filter only needs a yes/no
 // answer, and fragmentation never affects whether a placement exists, only which one
 // Score/Reserve prefers.
-func fits(node NodeState, req Request) bool {
+func fits(node fragmentation.NodeState, req fragmentation.Request) bool {
 	if req.GPUCount == 1 && req.MilliGPU < gpuCapacityMilli {
 		for _, free := range node.GPUFreeMilli {
 			if free >= req.MilliGPU {
@@ -175,7 +176,7 @@ func (p *gpuSharePlugin) Bind(ctx context.Context, state *framework.CycleState, 
 // FGDScorePlugin, pkg/simulator/plugin/fgd_score.go).
 type fgdScorePlugin struct {
 	handle  framework.Handle
-	dist    Distribution
+	dist    fragmentation.Distribution
 	pending *pendingGPUAllocations
 }
 

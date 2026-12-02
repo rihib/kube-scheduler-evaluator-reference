@@ -29,7 +29,7 @@ func bindOf(t *testing.T, d definition.Decision) definition.Bind {
 
 // podRequest is what a Pod asks for in a test: CPU, memory, and gpuCount devices of
 // gpuMilli each, in the shape the evaluator hands a scheduler (the resources Kubernetes
-// knows, and the "gpu" request detail as a list of shares).
+// knows, and the "gpu" request detail as the shares of the GPUs asked for).
 type podRequest struct {
 	milliCPU    int64
 	memoryBytes int64
@@ -49,7 +49,7 @@ func (r podRequest) details() map[string]definition.RequestDetail {
 	for i := range shares {
 		shares[i] = strconv.FormatInt(r.gpuMilli, 10)
 	}
-	d, err := definition.NewRequestDetail(shares)
+	d, err := definition.NewRequestDetail(map[string]any{"shares": shares})
 	if err != nil {
 		panic(err)
 	}

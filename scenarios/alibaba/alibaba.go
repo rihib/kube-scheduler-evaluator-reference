@@ -32,7 +32,8 @@ const Kind = "gpu"
 const GPUMilli = 1000
 
 // Adapter is the adapter of the annotations above. Its keys are "gpu#<number>", and its
-// request detail is the list of shares, one for each GPU asked for, such as ["500","500"].
+// request detail is the share of each GPU asked for and, when the Pod names one, the GPU
+// model it is constrained to, such as {"model":"V100M16","shares":["500","500"]}.
 type Adapter struct{}
 
 var _ adapter.Adapter = Adapter{}
@@ -81,7 +82,53 @@ func (Adapter) RequestDetail(p *corev1.Pod) (definition.RequestDetail, error) {
 	for i := range shares {
 		shares[i] = strconv.FormatInt(milli, 10)
 	}
-	return definition.NewRequestDetail(shares)
+	detail := map[string]any{"shares": shares}
+	if model := p.Annotations[ModelKey]; model != "" {
+		detail["model"] = model
+	}
+	return definition.NewRequestDetail(detail)
+}
+
+// ReadDetail reads what a request detail of this adapter asks for: the share of each GPU,
+// how many GPUs, and the model the Pod is constrained to ("" for none). All are zero for the
+// zero detail.
+func ReadDetail(detail definition.RequestDetail) (milli int64, count int, model string, err error) {
+	if detail.IsZero() {
+		return 0, 0, "", nil
+	}
+	d, err := decodeDetail(detail)
+	if err != nil {
+		return 0, 0, "", err
+	}
+	for i, share := range d.Shares {
+		m, err := strconv.ParseInt(share, 10, 64)
+		if err != nil {
+			return 0, 0, "", fmt.Errorf("alibaba: the share %q is not a number: %w", share, err)
+		}
+		if i > 0 && m != milli {
+			return 0, 0, "", fmt.Errorf("alibaba: the shares %v differ, which this adapter does not read as one share", d.Shares)
+		}
+		milli = m
+	}
+	return milli, len(d.Shares), d.Model, nil
+}
+
+// requestDetail is the shape of the request detail this adapter writes: the share of each
+// GPU asked for, and the model the Pod is constrained to when it names one.
+type requestDetail struct {
+	Shares []string `json:"shares"`
+	Model  string   `json:"model,omitempty"`
+}
+
+func decodeDetail(detail definition.RequestDetail) (requestDetail, error) {
+	var d requestDetail
+	if err := detail.Decode(&d); err != nil {
+		return requestDetail{}, fmt.Errorf("alibaba: the request detail is not one of this adapter's: %w", err)
+	}
+	if d.Shares == nil {
+		return requestDetail{}, fmt.Errorf("alibaba: the request detail %s has no shares", detail.JSON())
+	}
+	return d, nil
 }
 
 // RequestOf reads what a Pod asks for out of its annotations: the share of each GPU
@@ -188,9 +235,11 @@ func PlacementOf(p *corev1.Pod) (indexes []int, milli int64, err error) {
 func (Adapter) Satisfies(detail definition.RequestDetail, allocation definition.Resources) error {
 	var want []string
 	if !detail.IsZero() {
-		if err := detail.Decode(&want); err != nil {
+		d, err := decodeDetail(detail)
+		if err != nil {
 			return err
 		}
+		want = d.Shares
 	}
 	var got []string
 	for _, name := range allocation.Names() {
@@ -232,26 +281,15 @@ func (Adapter) Choose(free definition.Resources, detail definition.RequestDetail
 	if detail.IsZero() {
 		return definition.Resources{}, true, nil
 	}
-	var shares []string
-	if err := detail.Decode(&shares); err != nil {
-		return definition.Resources{}, false, fmt.Errorf("alibaba: the request detail is not a list of shares: %w", err)
-	}
-	var milli int64
-	for i, share := range shares {
-		m, err := strconv.ParseInt(share, 10, 64)
-		if err != nil {
-			return definition.Resources{}, false, fmt.Errorf("alibaba: the share %q is not a number: %w", share, err)
-		}
-		if i > 0 && m != milli {
-			return definition.Resources{}, false, fmt.Errorf("alibaba: the shares %v differ, which this adapter does not choose for", shares)
-		}
-		milli = m
+	milli, count, _, err := ReadDetail(detail)
+	if err != nil {
+		return definition.Resources{}, false, err
 	}
 	gpus, err := freeGPUs(free)
 	if err != nil {
 		return definition.Resources{}, false, err
 	}
-	if len(shares) == 1 && milli < GPUMilli {
+	if count == 1 && milli < GPUMilli {
 		best := -1
 		for i, g := range gpus {
 			if g.free >= milli && (best == -1 || g.free < gpus[best].free) {
@@ -263,11 +301,11 @@ func (Adapter) Choose(free definition.Resources, detail definition.RequestDetail
 		}
 		return definition.NewResources(map[string]int64{gpus[best].key: milli}), true, nil
 	}
-	chosen := make(map[string]int64, len(shares))
+	chosen := make(map[string]int64, count)
 	for _, g := range gpus {
 		if g.free == GPUMilli {
 			chosen[g.key] = milli
-			if len(chosen) == len(shares) {
+			if len(chosen) == count {
 				return definition.NewResources(chosen), true, nil
 			}
 		}

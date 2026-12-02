@@ -1,6 +1,7 @@
 package fgd
 
 import (
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fragmentation"
 	"strconv"
 	"testing"
 
@@ -110,7 +111,7 @@ func gpuPod(name string, uid types.UID, annotations map[string]string) *v1.Pod {
 	}
 }
 
-func gpuFree(t *testing.T, node NodeState) []int64 {
+func gpuFree(t *testing.T, node fragmentation.NodeState) []int64 {
 	t.Helper()
 	if len(node.GPUFreeMilli) != 2 {
 		t.Fatalf("GPUFreeMilli = %v, want one entry per GPU of a 2-GPU node", node.GPUFreeMilli)
@@ -239,7 +240,7 @@ func TestSettledNodeState_LeavesAnotherNodesAllocationsAlone(t *testing.T) {
 	}
 }
 
-// ノードに GPU の型のラベルがあれば NodeState.GPUType になり、無ければ空になる。
+// ノードに GPU の型のラベルがあれば fragmentation.NodeState.GPUType になり、無ければ空になる。
 // 型の付いた Pod が、型の付いたノードでは配置できないと見なされないために要る。
 func TestNodeState_ReadsGPUTypeFromTheNodesLabel(t *testing.T) {
 	typed := gpuNodeInfo("node-0", 2)
