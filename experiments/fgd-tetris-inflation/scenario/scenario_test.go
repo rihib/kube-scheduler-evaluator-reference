@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -159,5 +160,30 @@ func TestBuild_SubmitsTheFirstPodAtOnceAndEveryOtherPodOneIntervalAfterThePrevio
 	want := []time.Duration{0, 250 * time.Microsecond, 250 * time.Microsecond}
 	if !slices.Equal(intervals, want) {
 		t.Errorf("pod intervals = %v, want %v", intervals, want)
+	}
+}
+
+func TestBuild_DeletesEveryNodeAfterTheLastPodWithTheFirstDeletionWaitingLongest(t *testing.T) {
+	events, _ := mustBuild(t,
+		"openb-node-a,8000,65536,2,V100M16\n"+
+			"openb-node-b,8000,65536,2,V100M16\n",
+		"openb-pod-0,1000,1024,1,1000,,LS,Running,0,1000,0\n",
+		defaultParams())
+
+	tail := events[len(events)-2:]
+	var got []string
+	for _, e := range tail {
+		node, ok := e.Object().(*corev1.Node)
+		if !ok || e.EventType() != definition.EventTypeDelete {
+			t.Fatalf("last events = %v, want the deletions of the two nodes", tail)
+		}
+		got = append(got, fmt.Sprintf("%s %v", node.Name, e.Interval()))
+	}
+	want := []string{
+		fmt.Sprintf("openb-node-a %v", clusterdata.NodeDeletionDelay),
+		"openb-node-b 0s",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("node deletions = %v, want %v", got, want)
 	}
 }
