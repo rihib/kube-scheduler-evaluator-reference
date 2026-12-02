@@ -808,11 +808,13 @@ class ExperimentMetrics:
     jct_median: float | None
     makespan: float | None
     unplaceable_free: dict[str, float]
+    point_unallocatable_gpu_fraction: float | None = None
 
 
 def compute_experiment_metrics(
     transitions: Sequence[Transition],
     fragmentation_rows: Sequence[FragmentationRow],
+    submission_point_percent: float | None = None,
 ) -> ExperimentMetrics:
     """Computes one run's ExperimentMetrics from its transition record and the
     fragmentation time series fragrate wrote for it.

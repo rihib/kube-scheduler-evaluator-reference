@@ -293,7 +293,7 @@ class RecordBuilder:
         self._write(time, "register_node", node_id, state="resource_capacity", after=capacity)
         return self
 
-    def create_task(self, time, task_id, instance_id, cpu="1", memory="0", gpu="0") -> RecordBuilder:
+    def create_task(self, time, task_id, instance_id, cpu="1", memory="0", gpu="0", gpu_shares: list[str] | None = None) -> RecordBuilder:
         immutable = {
             "owner": "u1",
             "group": "g1",
@@ -302,6 +302,8 @@ class RecordBuilder:
             "resource_limit": {"cpu": cpu, "memory": memory, "nvidia.com/gpu": gpu},
             "priority": 0,
         }
+        if gpu_shares is not None:
+            immutable["request_detail"] = {"gpu": {"shares": gpu_shares}}
         self._write(time, "create_task", instance_id, task_id=task_id, state="instance_status", after="pending", task_immutable=immutable)
         self._write(time, "create_task", instance_id, task_id=task_id, state="assigned_node", after=None)
         return self
@@ -997,6 +999,55 @@ def test_compute_experiment_metrics_used_node_count_is_not_stuck_by_floating_poi
     # [0,5)は使われている(1)、[5,10)は使われていない(0): 時間平均0.5。
     # 残差のせいで[5,10)も使われたままなら1.0になってしまう。
     assert metrics.used_node_count == pytest.approx(0.5)
+
+
+# --- compute_experiment_metrics: the metrics at the point where the requested GPUs reach X% of the capacity ---
+
+
+def _two_gpu_cluster() -> RecordBuilder:
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"gpu#0": "1000"})
+    b.register_node(0, "node-2", {"gpu#0": "1000"})
+    return b
+
+
+def test_compute_experiment_metrics_reads_the_unallocatable_gpu_fraction_at_the_time_the_requested_gpus_reach_the_percent() -> None:
+    b = _two_gpu_cluster()
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["500"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "500"})
+    b.create_task(5, "task-2", "instance-2", gpu_shares=["1000"])
+    b.bind(5, "task-2", "instance-2", "node-2", {"gpu#0": "1000"})
+    b.create_task(10, "task-3", "instance-3", gpu_shares=["500"])
+    b.bind(20, "task-3", "instance-3", "node-1", {"gpu#0": "500"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point_unallocatable_gpu_fraction == pytest.approx(0.25)
+
+
+def test_compute_experiment_metrics_sums_the_shares_of_a_task_that_asks_for_several_gpus() -> None:
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"gpu#0": "1000", "gpu#1": "1000"})
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["500", "500"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "500", "gpu#1": "500"})
+    b.create_task(10, "task-2", "instance-2", gpu_shares=["1000"])
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point_unallocatable_gpu_fraction == pytest.approx(0.5)
+
+
+def test_compute_experiment_metrics_takes_the_point_from_the_percent_of_the_capacity() -> None:
+    b = _two_gpu_cluster()
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["500"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "500"})
+    b.create_task(5, "task-2", "instance-2", gpu_shares=["500"])
+    b.bind(5, "task-2", "instance-2", "node-2", {"gpu#0": "500"})
+    b.create_task(10, "task-3", "instance-3", gpu_shares=["1000"])
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=50)
+
+    assert metrics.point_unallocatable_gpu_fraction == pytest.approx(0.75)
 
 
 # --- run: schedulers and iterations of any number, the report ---
