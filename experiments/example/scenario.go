@@ -34,7 +34,6 @@ var (
 
 	// Job
 	numJob    = 5
-	deadline  = 30 * time.Minute
 	execution = 1 * time.Hour
 )
 
@@ -82,7 +81,6 @@ func scenarioEvents() []definition.Event {
 				GenerateName: fmt.Sprintf("pod-%s-", name),
 				Namespace:    "default",
 				Annotations: map[string]string{
-					definition.DeadlineDurationAnnotationKey(consts.UserID):  deadline.String(),  // Deadline for the pod
 					definition.ExecutionDurationAnnotationKey(consts.UserID): execution.String(), // Execution time for the pod
 				},
 			},
@@ -128,9 +126,6 @@ func scenarioEvents() []definition.Event {
 			ObjectMeta: metav1.ObjectMeta{
 				GenerateName: fmt.Sprintf("job-%s-", name),
 				Namespace:    "default",
-				Annotations: map[string]string{
-					definition.DeadlineDurationAnnotationKey(consts.UserID): deadline.String(),
-				},
 			},
 			Spec: appsv1.ReplicaSetSpec{
 				// NOTE: A replicaset can only have one Pod. Having multiple Pods is not supported.

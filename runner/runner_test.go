@@ -109,7 +109,6 @@ func oneNodeOnePodScenario() Scenario {
 	job := &appsv1.ReplicaSet{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "job-0", Namespace: "default",
-			Annotations: map[string]string{definition.DeadlineDurationAnnotationKey(consts.UserID): (2 * time.Hour).String()},
 		},
 		Spec: appsv1.ReplicaSetSpec{
 			Replicas: ptr.To[int32](1),
