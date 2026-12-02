@@ -218,3 +218,32 @@ func TestRun_RefusesWhenPodsFileDoesNotStartWithTraceName(t *testing.T) {
 		t.Errorf("run count = %d, want 0", len(store.runs))
 	}
 }
+
+func TestRun_NoPodIsLeftPendingOrRunningAtTheEndOfEitherRecord(t *testing.T) {
+	nodesPath := writeTempCSV(t, "nodes.csv", runTestNodesCSV)
+	podsPath := writeTempCSV(t, runTestPodsFile, runTestPodsCSV)
+	store := &fakeRecordStore{}
+
+	var stderr bytes.Buffer
+	code := run([]string{"--nodes=" + nodesPath, "--pods=" + podsPath}, &stderr, store.factory, fakeCommit)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+
+	for _, r := range store.runs {
+		lastStatus := map[string]any{}
+		for _, tr := range r.transitions {
+			if tr["state"] == "instance_status" {
+				lastStatus[tr["component_id"].(string)] = tr["after"]
+			}
+		}
+		if len(lastStatus) != 20 {
+			t.Errorf("%s: pods with a status = %d, want 20 (8 GPUs x 1000 x 1.3 = 10400, filled by 500-milli pods up to 10000)", schedulerProfile(r), len(lastStatus))
+		}
+		for id, status := range lastStatus {
+			if status != "completed" {
+				t.Errorf("%s: pod %s ends as %v, want completed", schedulerProfile(r), id, status)
+			}
+		}
+	}
+}
