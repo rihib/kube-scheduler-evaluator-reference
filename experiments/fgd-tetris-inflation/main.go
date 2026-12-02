@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -44,6 +45,19 @@ func run(
 		return 2
 	}
 
+	if !isPositiveFinite(*inflation) {
+		fmt.Fprintf(stderr, "run: --inflation must be a positive finite number, got %v\n", *inflation)
+		return 2
+	}
+	if !isPositiveFinite(*durationScale) {
+		fmt.Fprintf(stderr, "run: --duration-scale must be a positive finite number, got %v\n", *durationScale)
+		return 2
+	}
+	if *interval <= 0 {
+		fmt.Fprintf(stderr, "run: --interval must be greater than 0, got %v: every pod would be created at the same time\n", *interval)
+		return 2
+	}
+
 	nodesCSV, err := os.ReadFile(*nodesPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "run: %v\n", err)
@@ -74,6 +88,10 @@ func run(
 		ReferenceCommit:     referenceCommitProvider,
 		Stderr:              stderr,
 	})
+}
+
+func isPositiveFinite(v float64) bool {
+	return v > 0 && !math.IsInf(v, 0)
 }
 
 func scenarioName(inflation float64) string {
