@@ -268,3 +268,43 @@ func TestRun_ExternalFlagRefusesASchedulerExternalModeCannotRunBeforeRunningAnyt
 		t.Errorf("run count = %d, want 0", len(store.runs))
 	}
 }
+
+func TestRun_ScenarioIDIsTheInflationWithItsDotWrittenAsP(t *testing.T) {
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+
+	code := run([]string{
+		"--nodes=" + writeTempCSV(t, "nodes.csv", runTestNodesCSV),
+		"--pods=" + writeTempCSV(t, runTestPodsFile, runTestPodsCSV),
+		"--inflation=1.3",
+		"--schedulers=tetris",
+	}, &stderr, store.factory, fakeCommit)
+
+	if code != 0 || len(store.runs) != 1 {
+		t.Fatalf("exit code = %d, runs = %d, want 0 and 1 (stderr: %s)", code, len(store.runs), stderr.String())
+	}
+	if got, want := store.runs[0].scenarioID, "scenario-fgd-tetris-inflation-1p3-tetris"; got != want {
+		t.Errorf("scenarioID = %q, want %q", got, want)
+	}
+}
+
+func TestRun_TellsThatOnlyTheOpenbTraceIsSupportedWhenPodsFileDoesNotStartWithTraceName(t *testing.T) {
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+
+	code := run([]string{
+		"--nodes=" + writeTempCSV(t, "nodes.csv", runTestNodesCSV),
+		"--pods=" + writeTempCSV(t, "pods.csv", runTestPodsCSV),
+	}, &stderr, store.factory, fakeCommit)
+
+	if code != 2 {
+		t.Errorf("exit code = %d, want 2", code)
+	}
+	if len(store.runs) != 0 {
+		t.Errorf("run count = %d, want 0", len(store.runs))
+	}
+	want := "run: --pods file name \"pods\" does not start with the openb trace name; this command only supports the openb trace\n"
+	if stderr.String() != want {
+		t.Errorf("stderr = %q, want %q", stderr.String(), want)
+	}
+}
