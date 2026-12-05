@@ -46,9 +46,6 @@ func buildNode(name string, cpuMilli, memoryMiB, gpuCount int64, model string) *
 	return node
 }
 
-// podEvents reads the openb pod CSV and builds a Create event for every row. Each
-// event's interval is the gap between its pod's creation time and the next pod's, so
-// the pods arrive in the order and at the pace the trace recorded them.
 func podEvents(podList io.Reader, schedulerName string) ([]definition.Event, error) {
 	pods, err := clusterdata.ReadPods(podList)
 	if err != nil {
@@ -66,15 +63,13 @@ func podEvents(podList io.Reader, schedulerName string) ([]definition.Event, err
 			time.Duration(durationSeconds)*time.Second,
 		)
 
-		interval := clusterdata.DefaultInterval
-		if i+1 < len(pods) {
-			intervalSeconds := pods[i+1].CreationTime - p.CreationTime
+		var interval time.Duration
+		if i > 0 {
+			intervalSeconds := p.CreationTime - pods[i-1].CreationTime
 			if intervalSeconds < 0 {
-				return nil, fmt.Errorf("clusterdata: negative interval between pod creations: %d - %d", pods[i+1].CreationTime, p.CreationTime)
+				return nil, fmt.Errorf("clusterdata: negative interval between pod creations: %s (%d) created before %s (%d)", p.Name, p.CreationTime, pods[i-1].Name, pods[i-1].CreationTime)
 			}
-			if gap := time.Duration(intervalSeconds) * time.Second; gap > 0 {
-				interval = gap
-			}
+			interval = time.Duration(intervalSeconds) * time.Second
 		}
 		events = append(events, definition.NewEvent(definition.EventTypeCreate, job, interval))
 	}

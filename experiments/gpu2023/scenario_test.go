@@ -1,8 +1,10 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
@@ -85,5 +87,69 @@ func TestGPU2023Events_ReturnsAnErrorForAMalformedPodList(t *testing.T) {
 				t.Errorf("gpu2023Events returned %d events and no error, want an error", len(events))
 			}
 		})
+	}
+}
+
+func podIntervals(t *testing.T, events []definition.Event) []time.Duration {
+	t.Helper()
+	var intervals []time.Duration
+	for _, e := range events {
+		if _, ok := e.Object().(*appsv1.ReplicaSet); ok {
+			intervals = append(intervals, e.Interval())
+		}
+	}
+	return intervals
+}
+
+func TestGPU2023Events_SubmitsPodsAtTheirTraceCreationTimes(t *testing.T) {
+	pods := gpu2023PodsHeader +
+		"openb-pod-0,1000,1024,0,0,,LS,Running,0,100,0\n" +
+		"openb-pod-1,1000,1024,0,0,,LS,Running,10,110,10\n" +
+		"openb-pod-2,1000,1024,0,0,,LS,Running,30,130,30\n"
+
+	events, err := gpu2023Events(strings.NewReader(gpu2023NodesCSV), strings.NewReader(pods))
+
+	if err != nil {
+		t.Fatalf("gpu2023Events failed: %v", err)
+	}
+	got := podIntervals(t, events)
+	want := []time.Duration{0, 10 * time.Second, 20 * time.Second}
+	if !slices.Equal(got, want) {
+		t.Errorf("pod intervals = %v, want %v", got, want)
+	}
+}
+
+func TestGPU2023Events_SubmitsPodsCreatedAtTheSameTimeWithoutWaiting(t *testing.T) {
+	pods := gpu2023PodsHeader +
+		"openb-pod-0,1000,1024,0,0,,LS,Running,5,100,5\n" +
+		"openb-pod-1,1000,1024,0,0,,LS,Running,5,110,5\n" +
+		"openb-pod-2,1000,1024,0,0,,LS,Running,12,130,12\n"
+
+	events, err := gpu2023Events(strings.NewReader(gpu2023NodesCSV), strings.NewReader(pods))
+
+	if err != nil {
+		t.Fatalf("gpu2023Events failed: %v", err)
+	}
+	got := podIntervals(t, events)
+	want := []time.Duration{0, 0, 7 * time.Second}
+	if !slices.Equal(got, want) {
+		t.Errorf("pod intervals = %v, want %v", got, want)
+	}
+}
+
+func TestGPU2023Events_NamesTheOutOfOrderPodsInTheError(t *testing.T) {
+	pods := gpu2023PodsHeader +
+		"openb-pod-first,1000,1024,0,0,,LS,Running,100,200,0\n" +
+		"openb-pod-second,1000,1024,0,0,,LS,Running,10,200,0\n"
+
+	_, err := gpu2023Events(strings.NewReader(gpu2023NodesCSV), strings.NewReader(pods))
+
+	if err == nil {
+		t.Fatalf("gpu2023Events returned no error, want one")
+	}
+	for _, name := range []string{"openb-pod-first", "openb-pod-second"} {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("error = %q, want it to name %s", err.Error(), name)
+		}
 	}
 }
