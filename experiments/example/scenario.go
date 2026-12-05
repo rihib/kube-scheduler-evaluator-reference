@@ -13,36 +13,28 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-// name is the scenario's name; it also appears in the names of the Nodes and Pods.
 const name = "example"
 
 var (
 	schedulerName = "default-scheduler"
 	interval      = time.Second
 
-	// Node
-	numNode = 3
-	nodeCPU = 8000 // m
-	nodeMem = 32   // Gi
-	nodeGPU = 8
+	numNode      = 3
+	nodeMilliCPU = 8000
+	nodeMemGi    = 32
+	nodeGPU      = 8
 
-	// Pod
-	numPod = 5
-	podCPU = 500 // m
-	podMem = 128 // Mi
-	podGPU = 4
+	numPod      = 5
+	podMilliCPU = 500
+	podMemMi    = 128
+	podGPU      = 4
 
-	// Job
 	numJob    = 5
 	execution = 1 * time.Hour
 )
 
-// scenarioEvents returns the scenario's events: Nodes, then Pods, then Jobs.
 func scenarioEvents() []definition.Event {
 	var events []definition.Event
-	/*
-		Create Nodes
-	*/
 	for range numNode {
 		node := &corev1.Node{
 			ObjectMeta: metav1.ObjectMeta{
@@ -50,14 +42,14 @@ func scenarioEvents() []definition.Event {
 			},
 			Status: corev1.NodeStatus{
 				Capacity: corev1.ResourceList{
-					corev1.ResourceCPU:    resource.MustParse(fmt.Sprintf("%dm", nodeCPU)),
-					corev1.ResourceMemory: resource.MustParse(fmt.Sprintf("%dGi", nodeMem)),
+					corev1.ResourceCPU:    resource.MustParse(fmt.Sprintf("%dm", nodeMilliCPU)),
+					corev1.ResourceMemory: resource.MustParse(fmt.Sprintf("%dGi", nodeMemGi)),
 					corev1.ResourcePods:   resource.MustParse("110"),
 					"nvidia.com/gpu":      resource.MustParse(fmt.Sprintf("%d", nodeGPU)),
 				},
 				Allocatable: corev1.ResourceList{
-					corev1.ResourceCPU:    resource.MustParse(fmt.Sprintf("%dm", nodeCPU)),
-					corev1.ResourceMemory: resource.MustParse(fmt.Sprintf("%dGi", nodeMem)),
+					corev1.ResourceCPU:    resource.MustParse(fmt.Sprintf("%dm", nodeMilliCPU)),
+					corev1.ResourceMemory: resource.MustParse(fmt.Sprintf("%dGi", nodeMemGi)),
 					corev1.ResourcePods:   resource.MustParse("110"),
 					"nvidia.com/gpu":      resource.MustParse(fmt.Sprintf("%d", nodeGPU)),
 				},
@@ -72,16 +64,13 @@ func scenarioEvents() []definition.Event {
 		events = append(events, event)
 	}
 
-	/*
-		Create Pods
-	*/
 	for range numPod {
 		pod := &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{
 				GenerateName: fmt.Sprintf("pod-%s-", name),
 				Namespace:    "default",
 				Annotations: map[string]string{
-					definition.ExecutionDurationAnnotationKey(consts.UserID): execution.String(), // Execution time for the pod
+					definition.ExecutionDurationAnnotationKey(consts.UserID): execution.String(),
 				},
 			},
 			Spec: corev1.PodSpec{
@@ -92,13 +81,13 @@ func scenarioEvents() []definition.Event {
 						Image: "registry.example.com/example-job:1.0",
 						Resources: corev1.ResourceRequirements{
 							Requests: corev1.ResourceList{
-								corev1.ResourceCPU:    resource.MustParse(fmt.Sprintf("%dm", podCPU)),
-								corev1.ResourceMemory: resource.MustParse(fmt.Sprintf("%dMi", podMem)),
+								corev1.ResourceCPU:    resource.MustParse(fmt.Sprintf("%dm", podMilliCPU)),
+								corev1.ResourceMemory: resource.MustParse(fmt.Sprintf("%dMi", podMemMi)),
 								"nvidia.com/gpu":      resource.MustParse(fmt.Sprintf("%d", podGPU)),
 							},
 							Limits: corev1.ResourceList{
-								corev1.ResourceCPU:    resource.MustParse(fmt.Sprintf("%dm", podCPU)),
-								corev1.ResourceMemory: resource.MustParse(fmt.Sprintf("%dMi", podMem)),
+								corev1.ResourceCPU:    resource.MustParse(fmt.Sprintf("%dm", podMilliCPU)),
+								corev1.ResourceMemory: resource.MustParse(fmt.Sprintf("%dMi", podMemMi)),
 								"nvidia.com/gpu":      resource.MustParse(fmt.Sprintf("%d", podGPU)),
 							},
 						},
@@ -115,9 +104,6 @@ func scenarioEvents() []definition.Event {
 		events = append(events, event)
 	}
 
-	/*
-		Create Jobs
-	*/
 	// NOTE: Jobs are immediately marked as Completed by kwok, so use ReplicaSet instead.
 	// Preempted Pods are recreated by the ReplicaSet.
 	for range numJob {
@@ -128,7 +114,6 @@ func scenarioEvents() []definition.Event {
 				Namespace:    "default",
 			},
 			Spec: appsv1.ReplicaSetSpec{
-				// NOTE: A replicaset can only have one Pod. Having multiple Pods is not supported.
 				Replicas: ptr.To[int32](1),
 				Selector: &metav1.LabelSelector{
 					MatchLabels: podLabels,
@@ -148,13 +133,13 @@ func scenarioEvents() []definition.Event {
 								Image: "registry.example.com/example-job:1.0",
 								Resources: corev1.ResourceRequirements{
 									Requests: corev1.ResourceList{
-										corev1.ResourceCPU:    resource.MustParse(fmt.Sprintf("%dm", podCPU)),
-										corev1.ResourceMemory: resource.MustParse(fmt.Sprintf("%dMi", podMem)),
+										corev1.ResourceCPU:    resource.MustParse(fmt.Sprintf("%dm", podMilliCPU)),
+										corev1.ResourceMemory: resource.MustParse(fmt.Sprintf("%dMi", podMemMi)),
 										"nvidia.com/gpu":      resource.MustParse(fmt.Sprintf("%d", podGPU)),
 									},
 									Limits: corev1.ResourceList{
-										corev1.ResourceCPU:    resource.MustParse(fmt.Sprintf("%dm", podCPU)),
-										corev1.ResourceMemory: resource.MustParse(fmt.Sprintf("%dMi", podMem)),
+										corev1.ResourceCPU:    resource.MustParse(fmt.Sprintf("%dm", podMilliCPU)),
+										corev1.ResourceMemory: resource.MustParse(fmt.Sprintf("%dMi", podMemMi)),
 										"nvidia.com/gpu":      resource.MustParse(fmt.Sprintf("%d", podGPU)),
 									},
 								},
@@ -166,7 +151,7 @@ func scenarioEvents() []definition.Event {
 		}
 		job.SetGroupVersionKind(appsv1.SchemeGroupVersion.WithKind("ReplicaSet"))
 		event := definition.NewEvent(
-			definition.EventTypeCreate, // EventTypeCreate, EventTypeDelete
+			definition.EventTypeCreate,
 			job,
 			interval,
 		)

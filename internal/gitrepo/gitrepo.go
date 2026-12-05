@@ -21,8 +21,6 @@ func Init(t *testing.T) (dir, headCommit string) {
 	if err := os.WriteFile(filepath.Join(dir, "tracked.txt"), []byte("first\n"), 0o644); err != nil {
 		t.Fatalf("failed to write tracked.txt: %v", err)
 	}
-	// user.name/user.email and commit.gpgsign are passed per command so the
-	// developer's own git configuration neither matters nor blocks the commit.
 	for _, args := range [][]string{
 		{"-c", "init.defaultBranch=main", "init", "--quiet"},
 		{"add", "tracked.txt"},

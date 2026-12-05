@@ -12,10 +12,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-// The annotations of the two device kinds of the devices scenario. They are written in a
-// way that is nothing like the Alibaba adapter's: a node says how many devices of a kind
-// it has, a Pod says how many devices of a kind it wants (whole ones, never a share),
-// and the devices a bound Pod holds are listed by number, joined by ",".
 const (
 	gpuNodeKey        = "smoke.example.com/gpus"
 	gpuRequestKey     = "smoke.example.com/want-gpus"
@@ -25,8 +21,6 @@ const (
 	fpgaAllocationKey = "smoke.example.com/assigned-fpgas"
 )
 
-// deviceAdapter is the adapter of one kind of whole devices, one unit of capacity each.
-// Its request detail is the number of devices asked for, such as 2.
 type deviceAdapter struct {
 	kind          string
 	nodeKey       string
@@ -65,7 +59,6 @@ func (a deviceAdapter) RequestDetail(p *corev1.Pod) (definition.RequestDetail, e
 	return definition.NewRequestDetail(want)
 }
 
-// wanted is how many devices p asks for, 0 if it asks for none.
 func (a deviceAdapter) wanted(p *corev1.Pod) (int, error) {
 	raw, ok := p.Annotations[a.requestKey]
 	if !ok {
@@ -133,7 +126,6 @@ func (a deviceAdapter) WriteAllocation(b *corev1.Binding, allocation definition.
 	return nil
 }
 
-// Choose takes the lowest-numbered free devices of this kind, as many as detail asks for.
 func (a deviceAdapter) Choose(free definition.Resources, detail definition.RequestDetail) (definition.Resources, bool, error) {
 	if detail.IsZero() {
 		return definition.Resources{}, true, nil
@@ -156,12 +148,8 @@ func (a deviceAdapter) Choose(free definition.Resources, detail definition.Reque
 	return definition.NewResources(chosen), true, nil
 }
 
-// devicesTaskDuration is how long each Pod of the devices scenario runs.
 const devicesTaskDuration = time.Minute
 
-// deviceEvents is a node with four GPUs and two FPGAs, then three Pods that each ask for
-// one GPU and one FPGA at the same time. The node has two FPGAs, so the third Pod waits
-// until one of the first two completes.
 func deviceEvents() []definition.Event {
 	n := node()
 	n.Annotations = map[string]string{gpuNodeKey: "4", fpgaNodeKey: "2"}

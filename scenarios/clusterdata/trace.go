@@ -198,8 +198,6 @@ func ReadPods(podsCSV io.Reader) ([]PodRecord, error) {
 	return records, nil
 }
 
-// parseOptionalIntField parses field like ParseIntField, except an empty
-// value parses as 0 instead of failing.
 func parseOptionalIntField(raw, field string) (int64, error) {
 	if strings.TrimSpace(raw) == "" {
 		return 0, nil

@@ -18,11 +18,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-// nodeShapeKey groups openb nodes for shrinking: by GPU count, GPU model, CPU,
-// and memory. Nodes with the same GPU count and model still differ in
-// CPU/memory in openb (three CPU/memory combinations share 2x P100, for
-// instance), so the shape has to include CPU and memory too, or two differently-sized node
-// types would be shrunk as if they were interchangeable.
 type nodeShapeKey struct {
 	gpuCount  int64
 	model     string
@@ -77,9 +72,6 @@ func Build(
 	return compose(gpuNodes(nodes), pods, seed, targetRho, nodeShrinkRatio)
 }
 
-// gpuNodes keeps the nodes that have at least one GPU. openb publishes one node
-// list covering every node whether or not it has a GPU, and the experiment runs
-// on the GPU nodes only.
 func gpuNodes(nodes []clusterdata.NodeRecord) []clusterdata.NodeRecord {
 	var kept []clusterdata.NodeRecord
 	for _, n := range nodes {
@@ -90,15 +82,6 @@ func gpuNodes(nodes []clusterdata.NodeRecord) []clusterdata.NodeRecord {
 	return kept
 }
 
-// compose turns openb node and pod rows into one input: a sequence of events
-// (node creation, pod creation, and the final node deletion) together with a
-// summary of how it was built. Pending pods are left out, the nodes are shrunk
-// shape by shape, pods are mixed, and submission intervals are scaled to reach
-// targetRho.
-//
-// seed selects which nodes of each shape are kept when the cluster is
-// shrunk by nodeShrinkRatio, and how pods sharing the same creation_time are
-// ordered.
 func compose(
 	nodeRecords []clusterdata.NodeRecord, allPods []clusterdata.PodRecord,
 	seed int64,
@@ -176,25 +159,14 @@ func compose(
 		ExcludedPendingPodCount: len(allPods) - len(eligible),
 		FailedPodCount:          failedCount,
 		Multiplier:              multiplier,
-		// Multiplying by multiplier before converting to a Duration (rather
-		// than converting periodBeforeScaling to a Duration first and then
-		// multiplying) keeps sub-second precision: time.Duration(x) floors
-		// x, so flooring whole seconds first can lose up to a full second
-		// once multiplier makes the scaled period fractional, the same
-		// reason podEvents scales before converting.
-		SubmissionPeriod: time.Duration(periodBeforeScaling * multiplier * float64(time.Second)),
-		RhoBeforeScaling: rhoBeforeScaling,
-		RhoAfterScaling:  rhoAfterScaling,
+		SubmissionPeriod:        time.Duration(periodBeforeScaling * multiplier * float64(time.Second)),
+		RhoBeforeScaling:        rhoBeforeScaling,
+		RhoAfterScaling:         rhoAfterScaling,
 	}
 
 	return events, summary, nil
 }
 
-// shrinkNodesByShape groups nodes by shape (nodeShapeKey) and keeps
-// round(len(shape)*nodeShrinkRatio) of each shape, chosen by rng, with
-// every shape keeping at least one node. Shapes are visited in a fixed order (sorted by key) so
-// that, for a given seed, which nodes are kept does not depend on the CSV's
-// row order.
 func shrinkNodesByShape(nodes []clusterdata.NodeRecord, nodeShrinkRatio float64, rng *rand.Rand) ([]clusterdata.NodeRecord, []NodeShapeSummary) {
 	byShape := map[nodeShapeKey][]clusterdata.NodeRecord{}
 	for _, n := range nodes {
@@ -249,12 +221,6 @@ func shrinkNodesByShape(nodes []clusterdata.NodeRecord, nodeShrinkRatio float64,
 	return selected, shapes
 }
 
-// checkPodsFitSomeNode returns an error naming the first pod whose request
-// (CPU, memory, GPU count) exceeds every node in nodes. It is a defensive
-// check: with every shape keeping at least one node it should not normally
-// trigger, but if it went unchecked the pod would stay pending for the rest
-// of the run and evaluator would fail at the scenario's finish event instead
-// of while the input is built.
 func checkPodsFitSomeNode(pods []clusterdata.PodRecord, nodes []clusterdata.NodeRecord) error {
 	for _, p := range pods {
 		fits := false

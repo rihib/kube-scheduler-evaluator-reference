@@ -68,10 +68,6 @@ func NewReplicaSet(p clusterdata.PodRecord, durationMultiplier float64) *appsv1.
 	return job
 }
 
-// gpuSpecNodeAffinity turns a non-empty gpu_spec field (a "|"-separated list
-// of GPU model names, e.g. "V100M16|V100M32") into a nodeAffinity that only
-// allows scheduling onto nodes whose model label matches one of them. An
-// empty gpu_spec means no constraint, so it returns nil.
 func gpuSpecNodeAffinity(gpuSpec string) *corev1.Affinity {
 	if gpuSpec == "" {
 		return nil

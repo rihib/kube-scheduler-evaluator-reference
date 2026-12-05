@@ -87,8 +87,6 @@ func Custom(description, schedulerName string, newScheduler func() (definition.S
 	}
 }
 
-// lookup finds the builder registered under name, ignoring case, and returns the
-// registered (lower-case) name.
 func (r Registry) lookup(name string) (string, Builder, error) {
 	key := strings.ToLower(name)
 	if b, ok := r[key]; ok {

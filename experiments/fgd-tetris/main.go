@@ -22,19 +22,12 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 )
 
-// traceName is the prefix every --pods file name must start with. It is only used to
-// refuse a pod list of another trace at the entry point; it is not written to the record.
 const traceName = "openb"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stderr, nil, nil))
 }
 
-// run parses args in the same shape as the real command line, builds one input
-// version from the openb CSVs, and runs it with each named scheduler.
-// recordWriterFactory and referenceCommitProvider are injected so tests can pass Fakes
-// for where the record is written and for reference's own commit; nil selects their
-// real implementations.
 func run(
 	args []string, stderr io.Writer,
 	recordWriterFactory evaluator.RecordWriterFactory,
@@ -56,11 +49,6 @@ func run(
 		return 2
 	}
 
-	// ±Inf and NaN are rejected even though strconv.ParseFloat (which the
-	// flag package uses) accepts them: scenario.Build only
-	// rejects NaN and non-positive values, so +Inf would reach
-	// definition.NewScenario by way of the scenario ID and make it panic on an ID
-	// containing "+Inf".
 	if math.IsNaN(*targetRho) || math.IsInf(*targetRho, 0) {
 		fmt.Fprintf(stderr, "run: --rho must be a finite number, got %v\n", *targetRho)
 		return 2
@@ -77,10 +65,6 @@ func run(
 		return 1
 	}
 
-	// The pods CSV's file name (minus extension, e.g. "openb_pod_list_default") is
-	// the input's identifier in the record. This command only supports the openb
-	// trace, so a file name that does not start with traceName is refused instead of
-	// being recorded as the identifier of an input of another trace.
 	inputID := clusterdata.InputID(*podsPath)
 	if !strings.HasPrefix(inputID, traceName) {
 		fmt.Fprintf(stderr, "run: --pods file name %q does not start with the %s trace name; this command only supports the %s trace\n", inputID, traceName, traceName)
@@ -109,10 +93,6 @@ func run(
 	})
 }
 
-// scenarioName builds a scenario name unique to one target rho.
-// definition.NewScenario requires an ID matching ^[a-zA-Z][a-zA-Z0-9-]*$, so
-// rho's decimal point is replaced with "p" (and a leading minus, which rho
-// never has in practice, with "neg" so the name still has only allowed characters).
 func scenarioName(rho float64) string {
 	rhoLabel := strconv.FormatFloat(rho, 'f', -1, 64)
 	rhoLabel = strings.ReplaceAll(rhoLabel, "-", "neg")
