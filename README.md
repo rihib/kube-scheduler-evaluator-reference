@@ -21,7 +21,7 @@ Each experiment has its own directory under `experiments/` with its entry point.
 - `experiments/example`: A simple scenario that includes an explanation of how to create your own scenario.
 - `experiments/gpu2023`: A scenario for replaying trace data from [alibaba/clusterdata](https://github.com/alibaba/clusterdata). `--nodes` and `--pods` take a file path or a URL.
 - `experiments/fgd-tetris`: Runs FGD and Tetris on a shrunk openb input version.
-- `experiments/smoke`: Small scenarios for checking the evaluator's features by hand. `--scenario` chooses `service` (a service the scenario deletes after 100 seconds), `unfinished-service` (a service that is still running when the run ends), `job` (two tasks of one job) or `devices` (Pods that each ask for one GPU and one FPGA, written in a way different from the Alibaba adapter's; run it with `--schedulers=tetris`).
+- `experiments/smoke`: Small scenarios for checking the evaluator's features by hand. `--scenario` chooses `service` (a service the scenario deletes after 100 seconds), `unfinished-service` (a service that is still running when the run ends), `job` (two tasks of one job), `devices` (Pods that each ask for one GPU and one FPGA, written in a way different from the Alibaba adapter's; run it with `--schedulers=tetris`) or `constraint` (a node in zone a, a node in zone b and a Pod whose nodeSelector asks for zone a; run it with `--schedulers=zone-aware,zone-blind`: `zone-aware` places the Pod on the zone a node, and `zone-blind` places it on the zone b node whatever its nodeSelector says, which the evaluator refuses). These two schedulers are offered by `experiments/smoke` only.
 
 ## `externalMode`
 
