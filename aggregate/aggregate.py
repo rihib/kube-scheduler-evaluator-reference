@@ -17,11 +17,12 @@ import csv
 import io
 import itertools
 import json
+import math
 import re
 import statistics
 import sys
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import ClassVar
@@ -496,7 +497,9 @@ def _read_report_text(path: str | None) -> ReportText | None:
         return None
 
 
-def _run_metrics(records: list[tuple[Path, RunRecord]], fragmentation_dir: str | None) -> list[RunMetrics] | None:
+def _run_metrics(
+    records: list[tuple[Path, RunRecord]], fragmentation_dir: str | None, submission_point_percent: float | None
+) -> list[RunMetrics] | None:
     """The metrics of every record, each with the series named after its file; None if a series cannot be read."""
     runs = []
     for path, r in records:
@@ -506,7 +509,11 @@ def _run_metrics(records: list[tuple[Path, RunRecord]], fragmentation_dir: str |
             if read is None:
                 return None
             rows = read
-        runs.append(RunMetrics(r.header.scheduler_profile, r.header.iteration, compute_experiment_metrics(r.transitions, rows)))
+        runs.append(
+            RunMetrics(
+                r.header.scheduler_profile, r.header.iteration, compute_experiment_metrics(r.transitions, rows, submission_point_percent)
+            )
+        )
     return runs
 
 
@@ -554,9 +561,12 @@ def run(
         # Without the series, fragmentation_rate and pending_gpu_request_milli are
         # n/a in the report. Warn the way a skipped record does, so a forgotten flag does
         # not look like a clean run.
-        print("warning: --fragmentation-dir not given; fragmentation_rate and pending_gpu_request_milli will be n/a", file=sys.stderr)
+        unavailable = "fragmentation_rate and pending_gpu_request_milli"
+        if report_text.submission_point_percent is not None:
+            unavailable += " and point_fragmentation_rate"
+        print(f"warning: --fragmentation-dir not given; {unavailable} will be n/a", file=sys.stderr)
 
-    runs = _run_metrics(records, args.fragmentation_dir)
+    runs = _run_metrics(records, args.fragmentation_dir, report_text.submission_point_percent)
     if runs is None:
         return 1
 
@@ -781,6 +791,61 @@ def _time_weighted_average(samples: Sequence[tuple[float, float]], window: tuple
     return total / (end - start)
 
 
+def _fragmentation_rate(row: FragmentationRow) -> float:
+    return row.fragmentation_amount_milli / row.gpu_free_milli if row.gpu_free_milli > 0 else 0.0
+
+
+def _rate_at(samples: Sequence[tuple[float, float]], time: float) -> float | None:
+    earlier = [sample for sample in samples if sample[0] <= time]
+    return max(earlier, key=lambda sample: sample[0])[1] if earlier else None
+
+
+def _requested_gpu_milli(tr: Transition) -> float:
+    detail = (tr.task_immutable or {}).get("request_detail") or {}
+    if "gpu" not in detail:
+        return 0.0
+    gpu = detail["gpu"]
+    shares = gpu.get("shares") if isinstance(gpu, dict) else None
+    if not isinstance(shares, list):
+        raise ValueError(  # noqa: TRY004
+            f"task {tr.task_id}: its gpu request detail {gpu!r} has no list of shares, so the GPUs it asks for cannot be added up"
+        )
+    return sum(parse_quantity(share) for share in shares)
+
+
+@dataclass(frozen=True)
+class PointMetrics:
+    unallocatable_gpu_fraction: float | None
+    used_node_count: float
+    waiting_task_count: float
+    completed_task_count: float
+    fragmentation_rate: float | None = None
+
+
+class _SubmissionPoint:
+    def __init__(self, percent: float | None) -> None:
+        self._percent = percent
+        self._requested_gpu_milli = 0.0
+        self._reached = False
+
+    def is_reached_by(self, tr: Transition, gpu_capacity_milli: float) -> bool:
+        if self._percent is None or self._reached:
+            return False
+        self._requested_gpu_milli += _requested_gpu_milli(tr)
+        self._reached = gpu_capacity_milli > 0 and self._requested_gpu_milli >= gpu_capacity_milli * self._percent / 100
+        return self._reached
+
+
+def _point_metrics_of(world: _World, completed_task_count: int) -> PointMetrics:
+    capacity, allocated = world.gpu_totals()
+    return PointMetrics(
+        unallocatable_gpu_fraction=1.0 - allocated / capacity if capacity > 0 else None,
+        used_node_count=float(world.used_node_count()),
+        waiting_task_count=float(len(world.pending_instances)),
+        completed_task_count=float(completed_task_count),
+    )
+
+
 @dataclass(frozen=True)
 class ExperimentMetrics:
     """One run's metrics: the load metrics of the FGD paper
@@ -808,11 +873,13 @@ class ExperimentMetrics:
     jct_median: float | None
     makespan: float | None
     unplaceable_free: dict[str, float]
+    point: PointMetrics | None = None
 
 
 def compute_experiment_metrics(
     transitions: Sequence[Transition],
     fragmentation_rows: Sequence[FragmentationRow],
+    submission_point_percent: float | None = None,
 ) -> ExperimentMetrics:
     """Computes one run's ExperimentMetrics from its transition record and the
     fragmentation time series fragrate wrote for it.
@@ -858,14 +925,20 @@ def compute_experiment_metrics(
     def on_wait(wait: float) -> None:
         wait_values.append(wait)
 
+    submission_point = _SubmissionPoint(submission_point_percent)
+    point: PointMetrics | None = None
+    point_time: float | None = None
+
     i, n = 0, len(ordered)
     while i < n:
         t_val = parse_time(ordered[i].time)
         j = i
+        point_reached_here = False
         while j < n and ordered[j].time == ordered[i].time:
             tr = ordered[j]
             if tr.operation == OpCreateTask and tr.state == StateInstanceStatus and tr.task_id not in task_submitted:
                 task_submitted[tr.task_id] = t_val
+                point_reached_here = point_reached_here or submission_point.is_reached_by(tr, world.gpu_totals()[0])
             if tr.operation == OpComplete:
                 task_completed[tr.task_id] = t_val
             world.apply(tr, t_val, on_wait=on_wait)
@@ -874,6 +947,9 @@ def compute_experiment_metrics(
         capacity, allocated = world.gpu_totals()
         if capacity > 0:
             gpu_fraction_samples.append((t_val, 1.0 - allocated / capacity))
+        if point_reached_here:
+            point_time = t_val
+            point = _point_metrics_of(world, len(task_completed))
         used_node_samples.append((t_val, float(world.used_node_count())))
 
         pending_requests = world.pending_task_requests()
@@ -898,14 +974,10 @@ def compute_experiment_metrics(
     # fragmentation_amount_milli is 0 there too), and dropping the row would instead
     # leave the previous rate standing for that whole stretch of the window (see
     # _time_weighted_average's step function), inflating 断片化率.
-    fragmentation_samples = [
-        (
-            parse_time(row.time),
-            row.fragmentation_amount_milli / row.gpu_free_milli if row.gpu_free_milli > 0 else 0.0,
-        )
-        for row in fragmentation_rows
-    ]
+    fragmentation_samples = [(parse_time(row.time), _fragmentation_rate(row)) for row in fragmentation_rows]
     fragmentation_rate = _time_weighted_average(fragmentation_samples, window) if window and fragmentation_samples else None
+    if point is not None and point_time is not None:
+        point = replace(point, fragmentation_rate=_rate_at(fragmentation_samples, point_time))
     pending_samples = [(parse_time(row.time), row.pending_gpu_request_milli) for row in fragmentation_rows]
     pending_gpu_request_milli = _time_weighted_average(pending_samples, window) if window and pending_samples else None
 
@@ -926,6 +998,7 @@ def compute_experiment_metrics(
         jct_median=jct_median,
         makespan=makespan,
         unplaceable_free=unplaceable_free,
+        point=point,
     )
 
 
@@ -955,6 +1028,22 @@ _SCALAR_METRICS: list[tuple[str, str, Callable[[ExperimentMetrics], float | None
     ("wait_time_mean", "待機時間(秒)", lambda m: m.wait_time_mean),
 ]
 
+_POINT_METRICS: list[tuple[str, str, Callable[[ExperimentMetrics], float | None]]] = [
+    (
+        "point_unallocatable_gpu_fraction",
+        "投入量 {percent}% の時点の割り当てられないGPUの割合",
+        lambda m: m.point.unallocatable_gpu_fraction if m.point else None,
+    ),
+    ("point_used_node_count", "投入量 {percent}% の時点の使われたノードの数", lambda m: m.point.used_node_count if m.point else None),
+    ("point_waiting_task_count", "投入量 {percent}% の時点の待っているタスクの数", lambda m: m.point.waiting_task_count if m.point else None),
+    ("point_fragmentation_rate", "投入量 {percent}% の時点の断片化率", lambda m: m.point.fragmentation_rate if m.point else None),
+    (
+        "point_completed_task_count",
+        "投入量 {percent}% の時点までに完了したタスクの数",
+        lambda m: m.point.completed_task_count if m.point else None,
+    ),
+]
+
 _UNPLACEABLE_FREE = "unplaceable_free"
 
 
@@ -969,8 +1058,11 @@ class MetricRow:
         return self.key.split(":")[0]
 
 
-def _metric_rows(runs: Sequence[RunMetrics]) -> list[MetricRow]:
-    rows = [MetricRow(key, label, getter) for key, label, getter in _SCALAR_METRICS]
+def _metric_rows(runs: Sequence[RunMetrics], submission_point_percent: float | None) -> list[MetricRow]:
+    rows = []
+    if submission_point_percent is not None:
+        rows += [MetricRow(key, label.format(percent=f"{submission_point_percent:g}"), getter) for key, label, getter in _POINT_METRICS]
+    rows += [MetricRow(key, label, getter) for key, label, getter in _SCALAR_METRICS]
     resources = sorted({r for run in runs for r in run.metrics.unplaceable_free})
     rows += [
         MetricRow(f"{_UNPLACEABLE_FREE}:{r}", f"置けない空き資源の量:{r}(資源の量×秒)", lambda m, r=r: m.unplaceable_free.get(r))
@@ -1001,6 +1093,8 @@ class ReportText:
     predictions: tuple[Prediction, ...]
     predictions_note: str
     limitations: tuple[str, ...]
+    submission_point_percent: float | None = None
+    metrics: tuple[str, ...] | None = None
 
     @classmethod
     def neutral(cls) -> ReportText:
@@ -1008,7 +1102,7 @@ class ReportText:
 
 
 def _is_scalar_metric_key(key: str) -> bool:
-    return any(key == k for k, _, _ in _SCALAR_METRICS)
+    return any(key == k for k, _, _ in [*_SCALAR_METRICS, *_POINT_METRICS])
 
 
 def _is_origin_key(key: str) -> bool:
@@ -1041,7 +1135,8 @@ def _text_field(obj: dict, name: str, where: str) -> str:
 
 def parse_report_text(text: str) -> ReportText:
     """Parses the JSON text of a report: {"title", "metric_origins", "predictions":
-    {"intro", "items": [{"id", "metric", "left", "right", "claim"}], "note"}, "limitations"}.
+    {"intro", "items": [{"id", "metric", "left", "right", "claim"}], "note"}, "limitations",
+    "submission_point_percent", "metrics"}.
     Only the title is required. Raises ValueError for anything else the report cannot use."""
     doc = json.loads(text)
     if not isinstance(doc, dict):
@@ -1062,7 +1157,19 @@ def parse_report_text(text: str) -> ReportText:
     for name in ("intro", "note"):
         if not isinstance(predictions_doc.get(name, ""), str):
             raise ValueError(f"'predictions.{name}' is not a string")  # noqa: TRY004
-    unknown = [m for m in origins if not _is_origin_key(m)] + [p.metric for p in predictions if not _is_prediction_metric_key(p.metric)]
+    percent = doc.get("submission_point_percent")
+    if percent is not None and (
+        isinstance(percent, bool) or not isinstance(percent, int | float) or not math.isfinite(percent) or percent <= 0
+    ):
+        raise ValueError("'submission_point_percent' is not a positive finite number")
+    listed = doc.get("metrics")
+    if listed is not None and (not isinstance(listed, list) or not all(isinstance(item, str) for item in listed)):
+        raise ValueError("'metrics' is not a list of strings")
+    unknown = (
+        [m for m in origins if not _is_origin_key(m)]
+        + [p.metric for p in predictions if not _is_prediction_metric_key(p.metric)]
+        + [m for m in listed or [] if not _is_origin_key(m)]
+    )
     if unknown:
         raise ValueError(f"not a metric of the report: {', '.join(sorted(set(unknown)))}")
     limitations = doc.get("limitations", [])
@@ -1075,6 +1182,8 @@ def parse_report_text(text: str) -> ReportText:
         predictions=predictions,
         predictions_note=predictions_doc.get("note", ""),
         limitations=tuple(limitations),
+        submission_point_percent=percent,
+        metrics=None if listed is None else tuple(listed),
     )
 
 
@@ -1151,6 +1260,12 @@ def _diff_direction(diff: DiffResult, left: str, right: str) -> str:
     return "差が無い"
 
 
+def _missing_row_reason(metric: str) -> str:
+    if any(metric == key for key, _, _ in _POINT_METRICS):
+        return "報告の文章に submission_point_percent が無いので、この指標は求めていない"
+    return f"{_unplaceable_free_resource(metric)} がどの記録にも無い"
+
+
 def _render_predictions(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], text: ReportText, *, seed: int) -> list[str]:
     by_scheduler = _by_scheduler(runs)
     row_by_key = {row.key: row for row in rows}
@@ -1164,9 +1279,7 @@ def _render_predictions(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], t
             lines.append(f"- {prediction.id}: {prediction.claim} — n/a（{', '.join(missing)} の記録が無い）")
             continue
         if row is None:
-            # The key passed parse_report_text, so it is one resource of unplaceable_free
-            # that no record has (every scalar metric has a row).
-            lines.append(f"- {prediction.id}: {prediction.claim} — n/a（{_unplaceable_free_resource(prediction.metric)} がどの記録にも無い）")
+            lines.append(f"- {prediction.id}: {prediction.claim} — n/a（{_missing_row_reason(prediction.metric)}）")
             continue
         diff = _difference(row, by_scheduler[prediction.left], by_scheduler[prediction.right], seed=seed)
         if diff is None:
@@ -1185,10 +1298,11 @@ def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int) ->
     metrics, the difference between each pair of schedulers, and the predictions and
     limitations the experiment wrote."""
     ordered = sorted(runs, key=lambda run: (run.scheduler, run.iteration))
-    rows = _metric_rows(ordered)
+    rows = _metric_rows(ordered, text.submission_point_percent)
+    shown = [row for row in rows if text.metrics is None or row.origin_key in text.metrics]
     lines = [f"# {text.title}", ""]
-    lines += _render_metrics_table(ordered, rows, text)
-    lines += _render_differences(ordered, rows, seed=seed)
+    lines += _render_metrics_table(ordered, shown, text)
+    lines += _render_differences(ordered, shown, seed=seed)
     if text.predictions:
         lines += _render_predictions(ordered, rows, text, seed=seed)
     if text.limitations:

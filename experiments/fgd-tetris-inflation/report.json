@@ -1,0 +1,60 @@
+{
+  "title": "膨張投入で FGD と Tetris を比べる報告",
+  "metric_origins": {
+    "point_unallocatable_gpu_fraction": "FGDの論文",
+    "point_used_node_count": "FGDの論文",
+    "point_waiting_task_count": "FGDの論文",
+    "point_fragmentation_rate": "FGDの論文",
+    "point_completed_task_count": "今回の確かめ",
+    "jct_mean": "Tetrisの論文",
+    "jct_median": "Tetrisの論文",
+    "makespan": "Tetrisの論文",
+    "wait_time_mean": "共通"
+  },
+  "submission_point_percent": 100,
+  "metrics": [
+    "point_unallocatable_gpu_fraction",
+    "point_used_node_count",
+    "point_waiting_task_count",
+    "point_fragmentation_rate",
+    "point_completed_task_count",
+    "jct_mean",
+    "jct_median",
+    "makespan",
+    "wait_time_mean"
+  ],
+  "predictions": {
+    "intro": "流す前に書いた3つの予測と、結果の差（FGD − Tetris）の向きと大きさ。",
+    "items": [
+      {
+        "id": "P1",
+        "metric": "point_unallocatable_gpu_fraction",
+        "left": "FGD",
+        "right": "Tetris",
+        "claim": "投入量100%の時点で、割り当てられないGPUの割合は、FGDの方が小さい（FGDの主張）"
+      },
+      {
+        "id": "P2",
+        "metric": "point_fragmentation_rate",
+        "left": "FGD",
+        "right": "Tetris",
+        "claim": "投入量100%の時点で、断片化率は、FGDの方が小さい（FGDの主張）"
+      },
+      {
+        "id": "P3",
+        "metric": "jct_mean",
+        "left": "FGD",
+        "right": "Tetris",
+        "claim": "JCTの平均は、Tetrisの方が小さい（残りの仕事量の少ないPodを先に選ぶため）"
+      }
+    ],
+    "note": "種が1つでは信頼区間を出せないため、当たり外れは判定しない。向きと大きさを並べるだけにする。予測していない違いが出た場合も、それは成果として扱う。"
+  },
+  "limitations": [
+    "入力は、openbのPodのうち、実行時間のあるものだけを使う。Pendingで実行時間の無いPodは除いている。",
+    "置けないPodを拒否せず、置けるようになるまで待たせる。FGDの論文は置けないPodを拒否するので、待っているタスクの数や投入量100%の時点の指標は、論文の値とそのまま比べられない。",
+    "種が1つで、統計的な判定をしていない。向きと大きさを並べるだけで、当たり外れは判定しない。",
+    "投入量100%の時点は、GPUの要求の累計がクラスタのGPUの容量の合計に届いた最初のタスクの作成の時刻で決める。その時刻のすべての遷移を当てたあとの状態から指標を取る。",
+    "投入期間の時間平均の指標は載せない。投入期間が約1秒と短く、論文の指標に当たらないため。"
+  ]
+}

@@ -293,7 +293,9 @@ class RecordBuilder:
         self._write(time, "register_node", node_id, state="resource_capacity", after=capacity)
         return self
 
-    def create_task(self, time, task_id, instance_id, cpu="1", memory="0", gpu="0") -> RecordBuilder:
+    def create_task(
+        self, time, task_id, instance_id, cpu="1", memory="0", gpu="0", gpu_shares: list[str] | None = None, request_detail: dict | None = None
+    ) -> RecordBuilder:
         immutable = {
             "owner": "u1",
             "group": "g1",
@@ -302,6 +304,10 @@ class RecordBuilder:
             "resource_limit": {"cpu": cpu, "memory": memory, "nvidia.com/gpu": gpu},
             "priority": 0,
         }
+        if gpu_shares is not None:
+            immutable["request_detail"] = {"gpu": {"shares": gpu_shares}}
+        if request_detail is not None:
+            immutable["request_detail"] = request_detail
         self._write(time, "create_task", instance_id, task_id=task_id, state="instance_status", after="pending", task_immutable=immutable)
         self._write(time, "create_task", instance_id, task_id=task_id, state="assigned_node", after=None)
         return self
@@ -999,6 +1005,182 @@ def test_compute_experiment_metrics_used_node_count_is_not_stuck_by_floating_poi
     assert metrics.used_node_count == pytest.approx(0.5)
 
 
+# --- compute_experiment_metrics: the metrics at the point where the requested GPUs reach X% of the capacity ---
+
+
+def _two_gpu_cluster() -> RecordBuilder:
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"gpu#0": "1000"})
+    b.register_node(0, "node-2", {"gpu#0": "1000"})
+    return b
+
+
+def test_compute_experiment_metrics_reads_the_unallocatable_gpu_fraction_at_the_time_the_requested_gpus_reach_the_percent() -> None:
+    b = _two_gpu_cluster()
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["500"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "500"})
+    b.create_task(5, "task-2", "instance-2", gpu_shares=["1000"])
+    b.bind(5, "task-2", "instance-2", "node-2", {"gpu#0": "1000"})
+    b.create_task(10, "task-3", "instance-3", gpu_shares=["500"])
+    b.bind(20, "task-3", "instance-3", "node-1", {"gpu#0": "500"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point.unallocatable_gpu_fraction == pytest.approx(0.25)
+
+
+def test_compute_experiment_metrics_sums_the_shares_of_a_task_that_asks_for_several_gpus() -> None:
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"gpu#0": "1000", "gpu#1": "1000"})
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["500", "500"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "500", "gpu#1": "500"})
+    b.create_task(10, "task-2", "instance-2", gpu_shares=["1000"])
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point.unallocatable_gpu_fraction == pytest.approx(0.5)
+
+
+def test_compute_experiment_metrics_takes_the_point_from_the_percent_of_the_capacity() -> None:
+    b = _two_gpu_cluster()
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["500"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "500"})
+    b.create_task(5, "task-2", "instance-2", gpu_shares=["500"])
+    b.bind(7, "task-2", "instance-2", "node-2", {"gpu#0": "500"})
+    b.create_task(10, "task-3", "instance-3", gpu_shares=["1000"])
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=50)
+
+    assert metrics.point.unallocatable_gpu_fraction == pytest.approx(0.75)
+
+
+def test_compute_experiment_metrics_counts_the_used_nodes_after_every_transition_of_the_time_of_the_point() -> None:
+    b = _two_gpu_cluster()
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+    b.create_task(5, "task-2", "instance-2", gpu_shares=["1000"])
+    b.bind(5, "task-2", "instance-2", "node-2", {"gpu#0": "1000"})
+    b.complete(20, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point.used_node_count == 2
+
+
+def test_compute_experiment_metrics_counts_the_tasks_waiting_at_the_point() -> None:
+    b = _two_gpu_cluster()
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+    b.create_task(3, "task-2", "instance-2", gpu_shares=["500"])
+    b.create_task(5, "task-3", "instance-3", gpu_shares=["500"])
+    b.bind(8, "task-2", "instance-2", "node-2", {"gpu#0": "500"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point.waiting_task_count == 2
+
+
+def test_compute_experiment_metrics_counts_the_tasks_completed_up_to_and_including_the_time_of_the_point() -> None:
+    b = _two_gpu_cluster()
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+    b.complete(2, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+    b.create_task(5, "task-2", "instance-2", gpu_shares=["1000"])
+    b.bind(5, "task-2", "instance-2", "node-2", {"gpu#0": "1000"})
+    b.complete(5, "task-2", "instance-2", "node-2", {"gpu#0": "1000"})
+    b.create_task(6, "task-3", "instance-3", gpu_shares=["500"])
+    b.bind(6, "task-3", "instance-3", "node-1", {"gpu#0": "500"})
+    b.complete(8, "task-3", "instance-3", "node-1", {"gpu#0": "500"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point.completed_task_count == 2
+
+
+def _point_at_five_seconds() -> RecordBuilder:
+    b = _two_gpu_cluster()
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
+    b.create_task(5, "task-2", "instance-2", gpu_shares=["1000"])
+    return b
+
+
+def test_compute_experiment_metrics_reads_the_fragmentation_rate_from_the_row_of_the_time_of_the_point() -> None:
+    rows = [_frag_row(0, 500, 1000, 0), _frag_row(5, 100, 400, 0), _frag_row(9, 300, 300, 0)]
+
+    metrics = aggregate.compute_experiment_metrics(_point_at_five_seconds().transitions, rows, submission_point_percent=100)
+
+    assert metrics.point.fragmentation_rate == pytest.approx(0.25)
+
+
+def test_compute_experiment_metrics_reads_the_fragmentation_rate_from_the_nearest_row_before_the_point_when_the_time_has_none() -> None:
+    rows = [_frag_row(0, 500, 1000, 0), _frag_row(3, 200, 800, 0), _frag_row(9, 300, 300, 0)]
+
+    metrics = aggregate.compute_experiment_metrics(_point_at_five_seconds().transitions, rows, submission_point_percent=100)
+
+    assert metrics.point.fragmentation_rate == pytest.approx(0.25)
+
+
+def test_compute_experiment_metrics_counts_the_fragmentation_rate_at_the_point_as_zero_when_no_gpu_is_free() -> None:
+    rows = [_frag_row(0, 500, 1000, 0), _frag_row(5, 0, 0, 0)]
+
+    metrics = aggregate.compute_experiment_metrics(_point_at_five_seconds().transitions, rows, submission_point_percent=100)
+
+    assert metrics.point.fragmentation_rate == 0.0
+
+
+def test_compute_experiment_metrics_has_no_point_metric_when_the_requested_gpus_never_reach_the_percent() -> None:
+    b = _two_gpu_cluster()
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [_frag_row(0, 0, 1000, 0)], submission_point_percent=100)
+
+    assert metrics.point is None
+
+
+def test_compute_experiment_metrics_has_no_point_metric_without_a_percent() -> None:
+    metrics = aggregate.compute_experiment_metrics(_point_at_five_seconds().transitions, [_frag_row(5, 0, 1000, 0)])
+
+    assert metrics.point is None
+
+
+def test_compute_experiment_metrics_has_no_point_fragmentation_rate_without_a_row_at_or_before_the_point() -> None:
+    metrics = aggregate.compute_experiment_metrics(
+        _point_at_five_seconds().transitions, [_frag_row(9, 300, 300, 0)], submission_point_percent=100
+    )
+
+    assert metrics.point.fragmentation_rate is None
+    assert metrics.point.used_node_count == 0
+
+
+def test_compute_experiment_metrics_has_no_point_metric_when_no_node_has_a_gpu() -> None:
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"cpu": "10"})
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["500"])
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point is None
+
+
+def _devices_cluster_record() -> RecordBuilder:
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"gpu#0": "1000"})
+    b.create_task(0, "task-1", "instance-1", request_detail={"gpu": 1, "fpga": 1})
+    return b
+
+
+def test_compute_experiment_metrics_reads_a_record_whose_gpu_request_detail_is_a_device_count_when_no_percent_is_given() -> None:
+    metrics = aggregate.compute_experiment_metrics(_devices_cluster_record().transitions, [])
+
+    assert metrics.point is None
+
+
+def test_compute_experiment_metrics_fails_naming_the_task_whose_gpu_request_detail_has_no_shares_when_a_percent_is_given() -> None:
+    with pytest.raises(ValueError, match="task-1"):
+        aggregate.compute_experiment_metrics(_devices_cluster_record().transitions, [], submission_point_percent=100)
+
+
 # --- run: schedulers and iterations of any number, the report ---
 
 
@@ -1281,6 +1463,207 @@ def test_run_fails_when_the_report_text_does_not_exist(tmp_path: Path) -> None:
     )
 
     assert code == 1
+
+
+# --- run: the metrics at the time the requested GPUs reach X% of the capacity ---
+
+
+def _point_run_text(profile: str, *, second_task_placed: bool) -> tuple[Path, str]:
+    b = _two_gpu_cluster()
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+    b.create_task(5, "task-2", "instance-2", gpu_shares=["1000"])
+    if second_task_placed:
+        b.bind(5, "task-2", "instance-2", "node-2", {"gpu#0": "1000"})
+    return Path(f"{profile}-0.jsonl"), _run_record_text(profile, 1.0, b)
+
+
+def _point_run_texts() -> list[tuple[Path, str]]:
+    return [_point_run_text("FGD", second_task_placed=True), _point_run_text("Tetris", second_task_placed=False)]
+
+
+def _write_point_report_text(path: Path, **overrides) -> Path:
+    text = {
+        "title": "時点の試験",
+        "metric_origins": {"point_unallocatable_gpu_fraction": "試験の論文", "wait_time_mean": "共通"},
+        "submission_point_percent": 100,
+    }
+    text.update(overrides)
+    path.write_text(json.dumps(text, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def _table_row(report: str, label: str) -> list[str]:
+    line = next(line for line in report.split("## スケジューラの間の差")[0].splitlines() if line.startswith(f"| {label} |"))
+    return [c.strip() for c in line.strip("|").split("|")]
+
+
+def test_run_puts_the_metrics_at_the_point_of_the_percent_the_report_text_names_in_the_table(tmp_path: Path) -> None:
+    report_text = _write_point_report_text(tmp_path / "report.json")
+
+    report = _report_of(_point_run_texts(), "--report-text", str(report_text))
+
+    assert _table_row(report, "投入量 100% の時点の割り当てられないGPUの割合") == [
+        "投入量 100% の時点の割り当てられないGPUの割合",
+        "試験の論文",
+        "0.0000",
+        "0.5000",
+    ]
+    assert _table_row(report, "投入量 100% の時点の使われたノードの数")[2:] == ["2.0000", "1.0000"]
+    assert _table_row(report, "投入量 100% の時点の待っているタスクの数")[2:] == ["0.0000", "1.0000"]
+    assert _table_row(report, "投入量 100% の時点までに完了したタスクの数")[2:] == ["0.0000", "0.0000"]
+
+
+def test_run_gives_the_difference_of_the_metrics_at_the_point_between_the_schedulers(tmp_path: Path) -> None:
+    report_text = _write_point_report_text(tmp_path / "report.json")
+
+    report = _report_of(_point_run_texts(), "--report-text", str(report_text))
+
+    differences = report.split("## スケジューラの間の差")[1]
+    row = next(line for line in differences.splitlines() if line.startswith("| 投入量 100% の時点の割り当てられないGPUの割合 |"))
+    assert row == "| 投入量 100% の時点の割り当てられないGPUの割合 | -0.5000 |"
+
+
+def test_run_says_the_direction_of_a_prediction_on_a_metric_at_the_point(tmp_path: Path) -> None:
+    report_text = _write_point_report_text(
+        tmp_path / "report.json",
+        predictions={"items": [_prediction(metric="point_unallocatable_gpu_fraction", claim="割り当てられないGPUの割合はFGDの方が小さい")]},
+    )
+
+    report = _report_of(_point_run_texts(), "--report-text", str(report_text))
+
+    assert "- P1: 割り当てられないGPUの割合はFGDの方が小さい — 差 -0.5000（FGDの方が小さい）" in report
+
+
+def test_run_leaves_the_metrics_at_the_point_out_of_a_report_whose_text_names_no_percent(tmp_path: Path) -> None:
+    report_text = _write_point_report_text(tmp_path / "report.json")
+    text = json.loads(report_text.read_text(encoding="utf-8"))
+    del text["submission_point_percent"]
+    report_text.write_text(json.dumps(text, ensure_ascii=False), encoding="utf-8")
+
+    report = _report_of(_point_run_texts(), "--report-text", str(report_text))
+
+    assert "投入量" not in report
+
+
+def test_run_says_a_prediction_on_a_metric_at_the_point_is_not_available_when_the_report_text_names_no_percent(tmp_path: Path) -> None:
+    path = tmp_path / "report.json"
+    path.write_text(
+        json.dumps({"title": "t", "predictions": {"items": [_prediction(metric="point_used_node_count")]}}),
+        encoding="utf-8",
+    )
+
+    report = _report_of(_point_run_texts(), "--report-text", str(path))
+
+    assert "- P1: c — n/a（報告の文章に submission_point_percent が無いので、この指標は求めていない）" in report
+
+
+def test_run_puts_only_the_metrics_the_report_text_lists_in_the_table_and_the_differences(tmp_path: Path) -> None:
+    report_text = _write_point_report_text(tmp_path / "report.json", metrics=["point_used_node_count", "wait_time_mean"])
+
+    report = _report_of(_point_run_texts(), "--report-text", str(report_text))
+
+    shown = [line.split("|")[1].strip() for line in report.splitlines() if line.startswith("| ") and not line.startswith(("| 指標", "| ---"))]
+    assert shown == [
+        "投入量 100% の時点の使われたノードの数",
+        "待機時間(秒)",
+        "投入量 100% の時点の使われたノードの数",
+        "待機時間(秒)",
+    ]
+
+
+def test_run_puts_every_resource_of_unplaceable_free_in_the_report_when_the_list_names_it(tmp_path: Path) -> None:
+    report_text = _write_point_report_text(tmp_path / "report.json", metrics=["unplaceable_free"])
+
+    report = _report_of(_point_run_texts(), "--report-text", str(report_text))
+
+    assert "| 置けない空き資源の量:cpu(資源の量×秒) |" in report
+    assert "| 待機時間(秒) |" not in report
+
+
+def test_run_still_gives_the_difference_of_a_prediction_on_a_metric_the_list_leaves_out(tmp_path: Path) -> None:
+    report_text = _write_point_report_text(
+        tmp_path / "report.json",
+        metrics=["point_used_node_count"],
+        predictions={"items": [_prediction(metric="point_waiting_task_count", claim="待つタスクはFGDの方が少ない")]},
+    )
+
+    report = _report_of(_point_run_texts(), "--report-text", str(report_text))
+
+    assert "- P1: 待つタスクはFGDの方が少ない — 差 -1.0000（FGDの方が小さい）" in report
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"metrics": ["point_used_node_count", "wait_time"]},
+        {"metrics": "point_used_node_count"},
+        {"metrics": [3]},
+        {"submission_point_percent": "100"},
+        {"submission_point_percent": True},
+        {"submission_point_percent": 0},
+        {"submission_point_percent": -50},
+        {"submission_point_percent": float("inf")},
+    ],
+    ids=[
+        "a metric the report does not have",
+        "metrics is not a list",
+        "metrics has a number",
+        "the percent is a string",
+        "the percent is a boolean",
+        "the percent is zero",
+        "the percent is negative",
+        "the percent is infinite",
+    ],
+)
+def test_run_fails_when_the_report_text_has_a_list_of_metrics_or_a_percent_the_report_cannot_use(
+    tmp_path: Path, overrides: dict, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _write_point_report_text(tmp_path / "report.json", **overrides)
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--report-text", str(path)],
+        read_record_texts=lambda _: _point_run_texts(),
+        writer_factory=lambda _: FakeReportWriter(),
+    )
+
+    assert code == 1
+    assert str(path) in capsys.readouterr().err
+
+
+def test_run_warns_that_the_fragmentation_rate_at_the_point_is_not_available_without_a_series_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    report_text = _write_point_report_text(tmp_path / "report.json")
+
+    _report_of(_point_run_texts(), "--report-text", str(report_text))
+
+    assert "point_fragmentation_rate" in capsys.readouterr().err
+
+
+def test_compute_experiment_metrics_counts_only_the_capacity_of_the_nodes_registered_by_the_time_of_the_point() -> None:
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"gpu#0": "1000"})
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+    b.register_node(5, "node-2", {"gpu#0": "1000"})
+    b.create_task(10, "task-2", "instance-2", gpu_shares=["1000"])
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point.unallocatable_gpu_fraction == pytest.approx(0.0)
+
+
+def test_compute_experiment_metrics_does_not_move_the_point_for_a_task_that_asks_for_no_gpu() -> None:
+    b = _two_gpu_cluster()
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
+    b.create_task(3, "task-2", "instance-2")
+    b.create_task(4, "task-3", "instance-3", request_detail={})
+    b.create_task(10, "task-4", "instance-4", gpu_shares=["1000"])
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point.waiting_task_count == 4
 
 
 # --- run: the fragmentation series of each record ---
