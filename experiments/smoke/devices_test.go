@@ -29,8 +29,6 @@ func detailOfCount(t *testing.T, n int) definition.RequestDetail {
 	return d
 }
 
-// The two adapters of this experiment keep the promises the evaluator relies on, though
-// they write devices in a way different from the Alibaba adapter's.
 func TestDeviceAdapters_KeepTheEvaluatorsPromisesOfAnAdapter(t *testing.T) {
 	adaptertest.Check(t, gpuAdapter,
 		adaptertest.Case{
@@ -137,8 +135,6 @@ func TestDeviceEvents_CreateANodeWithManyOfBothKindsAndPodsAskingForOneOfEach(t 
 	}
 }
 
-// Allocation says what is wrong: a request that cannot be read is reported as that, and a
-// Pod that asks for devices but holds none is reported as that, without a stray error value.
 func TestDeviceAdapters_AllocationNamesTheRealProblemOfAPod(t *testing.T) {
 	_, err := gpuAdapter.Allocation(podOfDevices(map[string]string{gpuRequestKey: "many"}))
 	if err == nil || !strings.Contains(err.Error(), gpuRequestKey) || strings.Contains(err.Error(), gpuAllocationKey) {

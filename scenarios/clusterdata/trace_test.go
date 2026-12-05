@@ -10,7 +10,6 @@ import (
 const nodesHeader = "sn,cpu_milli,memory_mib,gpu,model\n"
 const podsHeader = "name,cpu_milli,memory_mib,num_gpu,gpu_milli,gpu_spec,qos,pod_phase,creation_time,deletion_time,scheduled_time\n"
 
-// ノードの CSV の行は、列の名前どおりの型付きの行になる（ヘッダーは読み飛ばす）。
 func TestReadNodes_ReturnsTypedRows(t *testing.T) {
 	nodes, err := ReadNodes(strings.NewReader(nodesHeader + "openb-node-0229,96000,786432,8,V100M32\n"))
 
@@ -23,7 +22,6 @@ func TestReadNodes_ReturnsTypedRows(t *testing.T) {
 	}
 }
 
-// 数字でない列や、列の足りない行は、エラーで返す。
 func TestReadNodes_ErrorsOnMalformedRows(t *testing.T) {
 	for name, csv := range map[string]string{
 		"not a number":    nodesHeader + "openb-node-0000,many,1,1,\n",
@@ -37,7 +35,6 @@ func TestReadNodes_ErrorsOnMalformedRows(t *testing.T) {
 	}
 }
 
-// Pod の CSV の行は、列の名前どおりの型付きの行になる。
 func TestReadPods_ReturnsTypedRows(t *testing.T) {
 	pods, err := ReadPods(strings.NewReader(podsHeader +
 		"openb-pod-0035,16000,32768,1,1000,V100M16|V100M32,LS,Running,9967058,9968575,9967063\n"))
@@ -55,7 +52,6 @@ func TestReadPods_ReturnsTypedRows(t *testing.T) {
 	}
 }
 
-// Pending の Pod は scheduled_time が空でもよく、0 として読む。
 func TestReadPods_PendingPodMayHaveEmptyScheduledTime(t *testing.T) {
 	pods, err := ReadPods(strings.NewReader(podsHeader + "openb-pod-0000,1000,1024,0,0,,LS,Pending,5,100,\n"))
 
@@ -67,7 +63,6 @@ func TestReadPods_PendingPodMayHaveEmptyScheduledTime(t *testing.T) {
 	}
 }
 
-// Pending 以外の Pod で scheduled_time が空なのは、想定外のデータなのでエラーにする。
 func TestReadPods_ErrorsOnEmptyScheduledTimeOfANonPendingPod(t *testing.T) {
 	_, err := ReadPods(strings.NewReader(podsHeader + "openb-pod-0000,1000,1024,0,0,,LS,Running,5,100,\n"))
 
@@ -76,7 +71,6 @@ func TestReadPods_ErrorsOnEmptyScheduledTimeOfANonPendingPod(t *testing.T) {
 	}
 }
 
-// 数値であるべき列（cpu_milli、gpu_milli）が数字でない Pod の行は、エラーで返す。
 func TestReadPods_ErrorsOnNonNumericField(t *testing.T) {
 	for name, row := range map[string]string{
 		"cpu_milli": "openb-pod-0000,not-a-number,1024,0,0,,LS,Running,0,100,10\n",
@@ -90,7 +84,6 @@ func TestReadPods_ErrorsOnNonNumericField(t *testing.T) {
 	}
 }
 
-// 実行時間（deletion_time - scheduled_time）が負の行は、エラーで返す。
 func TestReadPods_ErrorsOnNegativeExecutionDuration(t *testing.T) {
 	_, err := ReadPods(strings.NewReader(podsHeader + "openb-pod-0000,1000,1024,0,0,,LS,Running,5,10,20\n"))
 
@@ -115,7 +108,6 @@ func names(pods []PodRecord) string {
 	return b.String()
 }
 
-// 混ぜたあとの Pod は creation_time の昇順に並ぶ。
 func TestMixPods_OrdersByCreationTime(t *testing.T) {
 	mixed := MixPods(podsCreatedAt(30, 10, 20), rand.New(rand.NewSource(1)))
 
@@ -124,7 +116,6 @@ func TestMixPods_OrdersByCreationTime(t *testing.T) {
 	}
 }
 
-// 同じシードなら同じ順になる。
 func TestMixPods_SameSeedGivesSameOrder(t *testing.T) {
 	pods := podsCreatedAt(5, 5, 5, 5, 5, 5)
 
@@ -136,7 +127,6 @@ func TestMixPods_SameSeedGivesSameOrder(t *testing.T) {
 	}
 }
 
-// creation_time が同じ Pod の順は、シードによって入れ替わる。
 func TestMixPods_ShufflesPodsSharingACreationTime(t *testing.T) {
 	pods := podsCreatedAt(5, 5, 5, 5, 5, 5)
 	orders := map[string]bool{}
@@ -149,7 +139,6 @@ func TestMixPods_ShufflesPodsSharingACreationTime(t *testing.T) {
 	}
 }
 
-// 混ぜても、元のスライスは変わらない。
 func TestMixPods_DoesNotChangeItsInput(t *testing.T) {
 	pods := podsCreatedAt(30, 10, 20)
 

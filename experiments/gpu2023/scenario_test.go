@@ -28,8 +28,6 @@ func jobsOf(t *testing.T, events []definition.Event) []*appsv1.ReplicaSet {
 	return jobs
 }
 
-// GPU を求める Pod は nvidia.com/gpu を整数で要求し、GPU を求めない Pod は
-// nvidia.com/gpu を 0 でも要求しない。
 func TestGPU2023Events_RequestsNvidiaGPUOnlyForPodsThatWantGPUs(t *testing.T) {
 	pods := gpu2023PodsHeader +
 		"openb-pod-gpu,1000,1024,2,1000,,LS,Running,0,100,0\n" +
@@ -53,7 +51,6 @@ func TestGPU2023Events_RequestsNvidiaGPUOnlyForPodsThatWantGPUs(t *testing.T) {
 	}
 }
 
-// ノードは Pod がすべて終わったあとに消える（最初の削除だけが長い間隔を持つ）。
 func TestGPU2023Events_DeletesNodesAfterEveryPod(t *testing.T) {
 	pods := gpu2023PodsHeader + "openb-pod-cpu,1000,1024,0,0,,LS,Running,0,100,0\n"
 
@@ -71,7 +68,6 @@ func TestGPU2023Events_DeletesNodesAfterEveryPod(t *testing.T) {
 	}
 }
 
-// 不正な行は、panic ではなくエラーで返る。
 func TestGPU2023Events_ReturnsAnErrorForAMalformedPodList(t *testing.T) {
 	for name, pods := range map[string]string{
 		"too few columns":             gpu2023PodsHeader + "openb-pod-0,1000,1024\n",

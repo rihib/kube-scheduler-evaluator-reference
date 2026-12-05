@@ -2,8 +2,6 @@ package fragmentation
 
 import "testing"
 
-// repeatRequest returns n copies of r, the shape BuildDistribution's caller passes: one
-// Request per Pod the run submits.
 func repeatRequest(r Request, n int) []Request {
 	out := make([]Request, n)
 	for i := range out {
@@ -21,10 +19,6 @@ func approxEqual(a, b float64) bool {
 	return diff < eps
 }
 
-// クラスは出現の多い順に並び、累積が95%に達したクラスまでを使う。4クラスの
-// 出現数が50・30・15・5（累積比50%・80%・95%・100%）なら、95%にちょうど達する
-// 3番目のクラスまでを残し、5件だけの最少のクラスは落とす。残したクラスの重みは、
-// 残した95件に対する比で正規化する。
 func TestBuildDistribution_KeepsClassesUpToCumulative95Percent(t *testing.T) {
 	cpuOnly := Request{MilliCPU: 1000}
 	sharedGPU := Request{MilliCPU: 2000, MilliGPU: 500, GPUCount: 1}
@@ -72,8 +66,6 @@ func TestBuildDistribution_KeepsClassesUpToCumulative95Percent(t *testing.T) {
 	}
 }
 
-// 重みは出現した Pod の件数だけで決まり、GPU の枚数で重みをつけない。1 枚要求のクラスと 4 枚要求の
-// クラスが同数（10件ずつ）出現したら、重みは等しくなる。
 func TestBuildDistribution_DoesNotWeightByGPUCount(t *testing.T) {
 	oneGPU := Request{MilliCPU: 1000, MilliGPU: 1000, GPUCount: 1}
 	fourGPU := Request{MilliCPU: 1000, MilliGPU: 1000, GPUCount: 4}
@@ -93,7 +85,6 @@ func TestBuildDistribution_DoesNotWeightByGPUCount(t *testing.T) {
 	}
 }
 
-// CPU だけの Pod（GPUCount が 0）も、ほかのクラスと同じようにクラスの一つになる。
 func TestBuildDistribution_IncludesCPUOnlyPods(t *testing.T) {
 	cpuOnly := Request{MilliCPU: 500}
 	dist := BuildDistribution(repeatRequest(cpuOnly, 3))

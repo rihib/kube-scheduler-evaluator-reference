@@ -14,12 +14,6 @@ import (
 	"testing"
 )
 
-// runTestNodesCSV, runTestPodsFile, runTestPodsCSV and writeTempCSV are also
-// defined, identically, in main_test.go: that file has no build tag, so it
-// is compiled together with this one whenever -tags integration is passed,
-// and redeclaring them here would be a build error.
-
-// repoRoot is this repository's root, resolved before any test changes directory.
 var repoRoot = func() string {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -28,10 +22,6 @@ var repoRoot = func() string {
 	return root
 }()
 
-// 本物の記録の出力先（一時フォルダ）に向けて動かすと、記録のファイルが2つ
-// できる（FGD と Tetris の2本を1つのコマンドで流すと、同じ形の記録が2つ残る）。
-// どちらの1行目も input.params.rho が指定した値を
-// 持ち、scheduler.profile でどちらのスケジューラで動かしたかが区別できる。
 func TestRun_WritesOneRecordFilePerSchedulerToRealOutputDir(t *testing.T) {
 	gitrepo.Init(t)
 	nodesPath := writeTempCSV(t, "nodes.csv", runTestNodesCSV)
@@ -76,11 +66,6 @@ func TestRun_WritesOneRecordFilePerSchedulerToRealOutputDir(t *testing.T) {
 	}
 }
 
-// このコマンドが書いた記録を、集計のコマンド（aggregate/aggregate.py）が、この実験の
-// ディレクトリの報告の文章（report.json）と一緒に読んで報告にできる。記録を書く側と
-// 読む側は別の言語なので、ヘッダの項目の名前（input.*・execution.*・scheduler.profile・
-// iteration）が食い違っても、どちらかのテストだけでは落ちない。報告の題と予測の節が
-// 実験の文章から出ていることまで確かめる。
 func TestRun_WritesRecordAggregateCanTurnIntoReport(t *testing.T) {
 	gitrepo.Init(t)
 	nodesPath := writeTempCSV(t, "nodes.csv", runTestNodesCSV)
@@ -102,9 +87,6 @@ func TestRun_WritesRecordAggregateCanTurnIntoReport(t *testing.T) {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}
 
-	// aggregate.py は PEP723 のインラインスクリプトなので、uv が依存を解決
-	// して流す。uv が無ければこの境目の検査が静かに消えるので、飛ばさずに
-	// 落とす。
 	aggregate := filepath.Join(repoRoot, "aggregate", "aggregate.py")
 	cmd := exec.Command("uv", "run", aggregate,
 		"--records-dir="+recordsDir, "--output-dir="+reportDir,
@@ -125,10 +107,6 @@ func TestRun_WritesRecordAggregateCanTurnIntoReport(t *testing.T) {
 	}
 }
 
-// FGD と Tetris を反復 2 回ずつ流して書いた 4 つの記録を、計測のコマンド（cmd/fragrate）に
-// 記録だけを渡して 4 つの時系列にし、集計のコマンドに記録と時系列と報告の文章を渡すと、
-// スケジューラごと・反復の番号ごとの列と、スケジューラの間の差の信頼区間が出る。入力の
-// トレースも流したときの引数も、計測と集計には渡さない。
 func TestRun_FourRecordsAreMeasuredFromTheRecordsAloneAndAggregated(t *testing.T) {
 	gitrepo.Init(t)
 	nodesPath := writeTempCSV(t, "nodes.csv", runTestNodesCSV)
@@ -158,8 +136,6 @@ func TestRun_FourRecordsAreMeasuredFromTheRecordsAloneAndAggregated(t *testing.T
 		t.Fatalf("record file count = %d, want 4 (two schedulers, two iterations): %v", len(entries), entries)
 	}
 
-	// fragrate は別のコマンド（別の main パッケージ）なので、本番と同じ形で動かす。毎回
-	// go run で作り直さないよう、一度だけ作る。
 	fragrate := filepath.Join(t.TempDir(), "fragrate")
 	build := exec.Command("go", "build", "-o", fragrate, "./cmd/fragrate")
 	build.Dir = repoRoot
@@ -274,8 +250,6 @@ func TestRun_CountsTheFreeGPUOfAnotherModelAsFragmentationInTheSeries(t *testing
 	}
 }
 
-// Pod の CSV のパスが存在しないときは、終了コードが0でなく、記録のファイルは
-// 1つもできない。
 func TestRun_FailsWhenPodsPathDoesNotExist(t *testing.T) {
 	gitrepo.Init(t)
 	nodesPath := writeTempCSV(t, "nodes.csv", runTestNodesCSV)
@@ -296,8 +270,6 @@ func TestRun_FailsWhenPodsPathDoesNotExist(t *testing.T) {
 	}
 }
 
-// ノードの CSV のパスが存在しないときも、終了コードが0でなく、記録のファイルは
-// 1つもできない。
 func TestRun_FailsWhenNodesPathDoesNotExist(t *testing.T) {
 	gitrepo.Init(t)
 	podsPath := writeTempCSV(t, runTestPodsFile, runTestPodsCSV)
@@ -318,10 +290,6 @@ func TestRun_FailsWhenNodesPathDoesNotExist(t *testing.T) {
 	}
 }
 
-// runWithSchedulers runs the entry on the openb-shaped CSVs checked into the
-// repository, passing schedulers to --schedulers, and returns the record file
-// names in the order the records were created (each name ends with the
-// creation time in nanoseconds, "...-iteration1-<ns>.jsonl") and their headers.
 func runWithSchedulers(t *testing.T, schedulers string) (names []string, headers []recordheader.Header) {
 	t.Helper()
 	gitrepo.Init(t)
@@ -356,7 +324,6 @@ func runWithSchedulers(t *testing.T, schedulers string) (names []string, headers
 	return names, headers
 }
 
-// スケジューラに Tetris だけを指定すると、Tetris の記録が 1 つだけできる。
 func TestRun_WritesOnlyTetrisRecordWhenOnlyTetrisIsSelected(t *testing.T) {
 	names, headers := runWithSchedulers(t, "tetris")
 	if len(names) != 1 {
@@ -370,8 +337,6 @@ func TestRun_WritesOnlyTetrisRecordWhenOnlyTetrisIsSelected(t *testing.T) {
 	}
 }
 
-// Tetris と FGD の順に指定すると、その順で 2 つの記録ができ、ファイル名でどちらの
-// スケジューラの記録かがわかる。
 func TestRun_WritesRecordsInTheOrderOfTheSelectedSchedulers(t *testing.T) {
 	names, headers := runWithSchedulers(t, "tetris,fgd")
 	if len(names) != 2 {

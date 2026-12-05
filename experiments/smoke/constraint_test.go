@@ -11,8 +11,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-// stateOfTwoZones is a cluster of one node in zone a and one in zone b, with one pending
-// Pod whose nodeSelector is zone=a.
 func stateOfTwoZones() definition.ClusterState {
 	capacity := definition.NewResources(map[string]int64{"cpu": 4000})
 	nodeA := definition.NewNode("node-a", capacity, 10, nil)
@@ -27,8 +25,6 @@ func stateOfTwoZones() definition.ClusterState {
 	return definition.NewClusterState(nil, []definition.Node{nodeA, nodeB}, []definition.PendingPod{pod})
 }
 
-// 配置の制約のシナリオは、zone=a と zone=b のノードを 1 台ずつ作り、nodeSelector
-// zone=a を持つ Pod の ReplicaSet を 1 つ作る。
 func TestConstraintEvents_CreateOneNodePerZoneAndAPodThatWantsZoneA(t *testing.T) {
 	zones := map[string]bool{}
 	var sets []*appsv1.ReplicaSet
@@ -55,7 +51,6 @@ func TestConstraintEvents_CreateOneNodePerZoneAndAPodThatWantsZoneA(t *testing.T
 	}
 }
 
-// 制約を見るスケジューラは、nodeSelector に合う zone=a のノードに Pod を置く。
 func TestZoneAwareScheduler_BindsThePodToTheNodeItsSelectorMatches(t *testing.T) {
 	state := stateOfTwoZones()
 
@@ -70,7 +65,6 @@ func TestZoneAwareScheduler_BindsThePodToTheNodeItsSelectorMatches(t *testing.T)
 	}
 }
 
-// 制約を見るスケジューラは、合うノードが無い Pod を置かずに待たせる。
 func TestZoneAwareScheduler_LeavesAPodPendingWhenNoNodeMatches(t *testing.T) {
 	state := stateOfTwoZones()
 	state.Pending[0].NodeSelector = map[string]string{"zone": "c"}
@@ -82,8 +76,6 @@ func TestZoneAwareScheduler_LeavesAPodPendingWhenNoNodeMatches(t *testing.T) {
 	}
 }
 
-// 制約を無視するスケジューラは、zone=b のノードに置く決定を返す。その決定は Apply が
-// 制約違反として断り、どの Pod のどの nodeSelector を破ったかがエラーでわかる。
 func TestZoneBlindScheduler_BindsToZoneBAndApplyRefusesTheDecision(t *testing.T) {
 	state := stateOfTwoZones()
 

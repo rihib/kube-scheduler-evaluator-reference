@@ -34,8 +34,6 @@ func isNodeObject(o any) bool {
 	return ok
 }
 
-// jobCreateByName returns the ReplicaSet created by events whose name is
-// name, or nil if there is no such Create event.
 func jobCreateByName(events []definition.Event, name string) *appsv1.ReplicaSet {
 	for _, e := range events {
 		if e.EventType() != definition.EventTypeCreate {
@@ -50,8 +48,6 @@ func jobCreateByName(events []definition.Event, name string) *appsv1.ReplicaSet 
 	return nil
 }
 
-// jobCreateNames returns the names of the ReplicaSets created by events, in
-// event order.
 func jobCreateNames(events []definition.Event) []string {
 	var names []string
 	for _, e := range events {
@@ -67,8 +63,6 @@ func jobCreateNames(events []definition.Event) []string {
 	return names
 }
 
-// nodeCreateByName returns the Node created by events whose name is name,
-// or nil if there is no such Create event.
 func nodeCreateByName(events []definition.Event, name string) *corev1.Node {
 	for _, e := range events {
 		if e.EventType() != definition.EventTypeCreate {
@@ -83,8 +77,6 @@ func nodeCreateByName(events []definition.Event, name string) *corev1.Node {
 	return nil
 }
 
-// nodeCreateNames returns the names of the Nodes created by events, in
-// event order.
 func nodeCreateNames(events []definition.Event) []string {
 	var names []string
 	for _, e := range events {
@@ -108,9 +100,6 @@ func approxEqual(a, b, epsilon float64) bool {
 	return diff <= epsilon
 }
 
-// ===== ノードの形ごとの縮め方 =====
-
-// 複数の形があるとき、形ごとに独立して縮める割合が適用される。
 func TestBuild_ShrinksEachShapeIndependently(t *testing.T) {
 	var nodesCSV strings.Builder
 	nodesCSV.WriteString(nodesCSVHeader)
@@ -148,7 +137,6 @@ func TestBuild_ShrinksEachShapeIndependently(t *testing.T) {
 	}
 }
 
-// 縮める割合をかけると0台になる形でも、最低1台は残す。
 func TestBuild_KeepsAtLeastOneNodePerShape(t *testing.T) {
 	var nodesCSV strings.Builder
 	nodesCSV.WriteString(nodesCSVHeader)
@@ -167,7 +155,6 @@ func TestBuild_KeepsAtLeastOneNodePerShape(t *testing.T) {
 	}
 }
 
-// 同じ GPU の枚数と型でも、CPU やメモリが違うノードは別の形として縮められる。
 func TestBuild_SameGPUDifferentCPUMemoryAreDifferentShapes(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader +
 		"node-small,16000,131072,2,P100\n" +
@@ -184,7 +171,6 @@ func TestBuild_SameGPUDifferentCPUMemoryAreDifferentShapes(t *testing.T) {
 	}
 }
 
-// 同じシードなら、縮めたときに残るノードの集合が同じになる。
 func TestBuild_SameSeedProducesSameNodeSelection(t *testing.T) {
 	var nodesCSV strings.Builder
 	nodesCSV.WriteString(nodesCSVHeader)
@@ -209,7 +195,6 @@ func TestBuild_SameSeedProducesSameNodeSelection(t *testing.T) {
 	}
 }
 
-// シードが違うと、縮めたときに残るノードの集合が違う。
 func TestBuild_DifferentSeedsProduceDifferentNodeSelection(t *testing.T) {
 	var nodesCSV strings.Builder
 	nodesCSV.WriteString(nodesCSVHeader)
@@ -233,9 +218,6 @@ func TestBuild_DifferentSeedsProduceDifferentNodeSelection(t *testing.T) {
 	}
 }
 
-// ===== Pod の扱い（Pending・Failed・使った件数） =====
-
-// 入力の版は、ノードの CSV にある行をすべて使う。
 func TestBuild_UsesAllNodes(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader +
 		"openb-node-0000,32000,262144,1,\n" +
@@ -258,7 +240,6 @@ func TestBuild_UsesAllNodes(t *testing.T) {
 	}
 }
 
-// pod_phase が Pending の Pod は入力の版から除く。
 func TestBuild_ExcludesPendingPods(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
@@ -283,8 +264,6 @@ func TestBuild_ExcludesPendingPods(t *testing.T) {
 	}
 }
 
-// pod_phase が Failed の Pod は、ほかの Pod と同じく入力の版に残り、実行時間が
-// 経ったら完了する対象として数える。
 func TestBuild_KeepsFailedPods(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
@@ -309,7 +288,6 @@ func TestBuild_KeepsFailedPods(t *testing.T) {
 	}
 }
 
-// 実行時間は、deletion_time から scheduled_time を引いた値にする。
 func TestBuild_ExecutionDurationIsDeletionMinusScheduled(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
@@ -409,11 +387,6 @@ func TestBuild_PodWithoutModelHasNoModelKey(t *testing.T) {
 	}
 }
 
-// ===== GPU の annotation =====
-
-// Pod の GPU 要求は、CSV の num_gpu と gpu_milli の値どおりに
-// alibabacloud.com/gpu-count と alibabacloud.com/gpu-milli の注釈になる
-// （FGD の公開の実装と同じ形）。
 func TestBuild_PodGPUAnnotationsMatchCSV(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,2,V100M16\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
@@ -438,8 +411,6 @@ func TestBuild_PodGPUAnnotationsMatchCSV(t *testing.T) {
 	}
 }
 
-// GPU を要求する Pod の資源の要求には、nvidia.com/gpu のような拡張リソースは
-// 無い（GPU は annotation だけで表す）。
 func TestBuild_PodHasNoGPUExtendedResourceRequest(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,2,V100M16\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
@@ -461,10 +432,6 @@ func TestBuild_PodHasNoGPUExtendedResourceRequest(t *testing.T) {
 	}
 }
 
-// CPU だけの Pod（gpu_milli が 0）には、alibabacloud.com/gpu-milli・gpu-count の
-// annotation を一切付けない。"0" を付けると、evaluator の
-// Alibaba のアダプターが「annotation はあるのに gpu-index が無い」を bind 後の
-// エラーとして扱い、GPU を要求しない Pod が bind されるたびに実行が失敗する。
 func TestBuild_CPUOnlyPodHasNoGPUAnnotation(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,2,V100M16\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
@@ -489,10 +456,6 @@ func TestBuild_CPUOnlyPodHasNoGPUAnnotation(t *testing.T) {
 	}
 }
 
-// ノードの GPU の枚数は、node の annotation（alibabacloud.com/gpu-count）の 1 か所だけに
-// 書く。Alibaba のアダプターがそこから 1 個ごとのキーを作る。資源の容量には、GPU を
-// 表すものを置かない（nvidia.com/gpu の拡張リソースも、gpu-count・gpu-milli の
-// 容量も無い）。
 func TestBuild_NodeGPUCountIsOnTheNodesAnnotationOnly(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,4,V100M16\n")
 	podsCSV := strings.NewReader(podsCSVHeader)
@@ -519,8 +482,6 @@ func TestBuild_NodeGPUCountIsOnTheNodesAnnotationOnly(t *testing.T) {
 	}
 }
 
-// gpu_spec が空でない Pod には、GPU の型のラベルが指定された型のどれかに
-// 一致するノードにだけ置けるよう nodeAffinity を付ける。
 func TestBuild_AddsNodeAffinityFromGPUSpec(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,V100M16\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
@@ -559,7 +520,6 @@ func TestBuild_AddsNodeAffinityFromGPUSpec(t *testing.T) {
 	}
 }
 
-// gpu_spec が空の Pod には nodeAffinity を付けない。
 func TestBuild_NoNodeAffinityWithoutGPUSpec(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
@@ -580,8 +540,6 @@ func TestBuild_NoNodeAffinityWithoutGPUSpec(t *testing.T) {
 	}
 }
 
-// ===== Pod の順序 =====
-
 func tenEligiblePodsCSV() *strings.Reader {
 	var b strings.Builder
 	b.WriteString(podsCSVHeader)
@@ -601,7 +559,6 @@ func sixPodsAtTheSameCreationTimeCSV() *strings.Reader {
 	return strings.NewReader(b.String())
 }
 
-// 同じシードなら、使う Pod の順が同じになる。
 func TestBuild_SameSeedProducesSameOrder(t *testing.T) {
 	nodesCSV1 := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 	nodesCSV2 := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
@@ -622,8 +579,6 @@ func TestBuild_SameSeedProducesSameOrder(t *testing.T) {
 	}
 }
 
-// 同じ creation_time の Pod は、間隔0で同じ時刻に投入されるが、シードで
-// 投入の順が並べ替えられる。
 func TestBuild_ShufflesOrderOfSameCreationTime(t *testing.T) {
 	nodesCSV1 := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 	nodesCSV2 := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
@@ -654,14 +609,6 @@ func TestBuild_ShufflesOrderOfSameCreationTime(t *testing.T) {
 	}
 }
 
-// Pod は creation_time の間隔で投入される。evaluator はイベントに付けた
-// interval をそのイベント自身の発火の前に足す（イベント自身の待ち時間であり、
-// 次のイベントまでの待ち時間ではない）ので、最初の Pod の interval は0、
-// それ以降は直前の Pod との creation_time の差になる。この CSV は、実行時間
-// 10sが投入期間[0,100]への重なり（pod0は100、pod1は70、pod2は0）より短い
-// ので重なりが実行時間で飽和し、cpuのρ(倍率1)=1000*(10+10)/(32000*100)=
-// 0.00625になる。targetRho に同じ値を渡せば倍率が1になり、間隔はそのまま
-// creation_time の差になる。
 func TestBuild_SubmissionIntervalIsCreationTimeGap(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
@@ -694,15 +641,6 @@ func TestBuild_SubmissionIntervalIsCreationTimeGap(t *testing.T) {
 	}
 }
 
-// ===== 定義 A の ρ と倍率 =====
-
-// ρ の需要は、各Podの実行時間そのものではなく、投入の時刻から実行時間だけ
-// 続く区間のうち投入期間に重なる長さを使う（glossary の定義A）。この CSV
-// では pod0 の実行時間は1000sだが、投入期間は[0,100]で、pod0 の creation_time
-// (0) から投入期間の終わり(100)までは100sしかないので、重なりは実行時間
-// 1000sではなく100sになる。もし重なりを考えず実行時間そのものを使うと
-// cpuのρは1000*1000/(1000*100)=10.0になってしまうが、重なりを使うと
-// 1000*100/(1000*100)=1.0になる。
 func TestBuild_DemandIsClampedToOverlapWithSubmissionPeriod(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,1000,0,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
@@ -719,11 +657,6 @@ func TestBuild_DemandIsClampedToOverlapWithSubmissionPeriod(t *testing.T) {
 	}
 }
 
-// ρ は資源ごとに求め、最大の値をとる。この CSV では、cpu・メモリの比は
-// 無視できるほど小さく、GPU の比（割合での要求を切り上げずに使う。pod0・pod1
-// はどちらも num_gpu=2, gpu_milli=1000 なので実効GPUは2.0で、実行時間10sが
-// 投入期間[0,100]に完全に重なる）が最大になる: gpuのρ = 2.0*(10+10) /
-// (2*100) = 0.2。
 func TestBuild_RhoIsDrivenByGPUWhenItIsTheBottleneck(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,2,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
@@ -746,11 +679,6 @@ func TestBuild_RhoIsDrivenByGPUWhenItIsTheBottleneck(t *testing.T) {
 	}
 }
 
-// 倍率をかけた後のρは、目標のρに一致する（重なりが実行時間で飽和している、
-// つまり倍率で圧縮しても実行時間のほうが先に効いてこない範囲での単純な例）。
-// pod0・pod1はどちらもcpu=1000, 実行時間10sで、投入期間[0,100]のうち
-// pod0の重なりは100、pod1は50（実行時間10sより大きいので実行時間10sで
-// 飽和）。cpuのρ(倍率1) = 1000*(10+10) / (10000*100) = 0.02。
 func TestBuild_RhoBeforeAndAfterScaling(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,10000,0,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
@@ -772,15 +700,11 @@ func TestBuild_RhoBeforeAndAfterScaling(t *testing.T) {
 	if !approxEqual(summary.Multiplier, 0.4, 1e-6) {
 		t.Errorf("Multiplier = %v, want 0.4", summary.Multiplier)
 	}
-	// 投入期間は、倍率をかける前の100sではなく、倍率(0.4)をかけた後の
-	// 40sになる。入力の版が実際に投入される期間はこちら。二分探索で求めた
-	// 倍率はぴったり0.4ではないので、1ミリ秒の許容誤差で比べる。
 	if diff := summary.SubmissionPeriod - 40*time.Second; diff > time.Millisecond || diff < -time.Millisecond {
 		t.Errorf("SubmissionPeriod = %v, want ~40s (period 100s scaled by the multiplier 0.4)", summary.SubmissionPeriod)
 	}
 }
 
-// ρ を求める容量は、すべてのノードの容量の合計である。
 func TestBuild_RhoUsesCapacitySummedAcrossNodes(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader +
 		"openb-node-0000,5000,0,1,\n" +
@@ -799,11 +723,6 @@ func TestBuild_RhoUsesCapacitySummedAcrossNodes(t *testing.T) {
 	}
 }
 
-// 資源ごとのρはメモリでも同じ式で求まる。cpuとgpuの容量は十分大きくして
-// 比を無視できるほど小さくし、メモリだけを逼迫させる。pod0・pod1はどちらも
-// memory=1000, 実行時間10sで、投入期間[0,100]のうちpod0の重なりは100、
-// pod1は50（実行時間10sより大きいので実行時間10sで飽和）。メモリのρ
-// (倍率1) = 1000*(10+10) / (10000*100) = 0.02。
 func TestBuild_RhoBeforeAndAfterScaling_Memory(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,1000000,10000,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
@@ -824,10 +743,6 @@ func TestBuild_RhoBeforeAndAfterScaling_Memory(t *testing.T) {
 	}
 }
 
-// 目標のρが今のρより低いときは、倍率を1より大きくして投入期間を伸ばす
-// 側に探索する。TestBuild_RhoBeforeAndAfterScalingと同じCSV
-// (cpuのρ(倍率1)=0.02)に、それより低い目標(0.01)を渡すと、飽和した重なり
-// のまま期間だけが伸びるので、倍率は0.02/0.01=2.0になる。
 func TestBuild_MultiplierCanExceedOneWhenTargetIsBelowCurrentRho(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,10000,0,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
@@ -848,9 +763,6 @@ func TestBuild_MultiplierCanExceedOneWhenTargetIsBelowCurrentRho(t *testing.T) {
 	}
 }
 
-// 目標のρが極端に低いと、理屈のうえでは届く倍率があっても、探索の上限
-// (findMultiplierのmaxHigh)を超えてしまう。この安全装置が働いて、無限に
-// 倍率を伸ばし続けずにエラーで返す。
 func TestBuild_ErrorsWhenMultiplierWouldExceedSearchLimit(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,10000,0,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
@@ -867,11 +779,6 @@ func TestBuild_ErrorsWhenMultiplierWouldExceedSearchLimit(t *testing.T) {
 	}
 }
 
-// 縮めたクラスタでも目標のρに届かないときは、定義Aの重なりによる頭打ち
-// （1213台の全クラスタのρについても起きる、同じ現象）が起きて
-// いることが伝わるエラーで返す。このCSVでは、重なりが実行時間で飽和しない
-// 倍率の範囲（倍率が小さいほど重なりが小さくなる）で頭打ちの値（0.15）が
-// 目標(1.0)より低い。
 func TestBuild_ErrorsOnUnreachableTargetRho(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,10000,0,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
@@ -888,8 +795,6 @@ func TestBuild_ErrorsOnUnreachableTargetRho(t *testing.T) {
 	}
 }
 
-// すべての Pod が Pending だと使う Pod が0件になるが、これは正当な入力
-// なのでエラーにはせず、件数とρがすべて0になる。
 func TestBuild_AllPodsPendingUsesNoPods(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
@@ -915,8 +820,6 @@ func TestBuild_AllPodsPendingUsesNoPods(t *testing.T) {
 	}
 }
 
-// 複数の Pod があっても creation_time がすべて同じだと投入期間が0になり、
-// ρ を求められない。根拠の無い0ではなく、エラーとして返す。
 func TestBuild_ErrorsOnZeroSubmissionPeriod(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
@@ -929,8 +832,6 @@ func TestBuild_ErrorsOnZeroSubmissionPeriod(t *testing.T) {
 	}
 }
 
-// GPU のあるノードが1台も残らないと、使う Pod はどのノードにも置けないので、
-// エラーで返す（GPU の無いノードは縮める前に落ちる）。
 func TestBuild_ErrorsWhenNoGPUNodeRemains(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader +
 		"openb-node-0000,32000,262144,0,\n" +
@@ -945,12 +846,8 @@ func TestBuild_ErrorsWhenNoGPUNodeRemains(t *testing.T) {
 	}
 }
 
-// 使う Pod があるのに要求量×重なりの合計がどの資源でも0だと、ρ が
-// 根拠無く0になり、倍率0で投入の間隔がすべて0の入力の版が目標の ρ を
-// 満たしたように見えてしまう。これはエラーで返す。
 func TestBuild_ErrorsOnZeroDemand(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
-	// deletion_time と scheduled_time が同じなので、どの Pod も実行時間0。
 	podsCSV := strings.NewReader(podsCSVHeader +
 		"openb-pod-0000,1000,1024,0,0,,LS,Running,0,10,10\n" +
 		"openb-pod-0001,1000,1024,0,0,,LS,Running,50,60,60\n")
@@ -961,10 +858,6 @@ func TestBuild_ErrorsOnZeroDemand(t *testing.T) {
 	}
 }
 
-// ===== 置けない Pod =====
-
-// 縮めたクラスタのどのノードの容量も超える要求のPodがあれば、入力の版を
-// 作る時点でエラーにする。
 func TestBuild_ErrorsOnPodExceedingEveryNodeCapacity(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,1000,1024,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader + "openb-pod-0000,2000,1024,0,0,,LS,Running,0,100,10\n")
@@ -978,8 +871,6 @@ func TestBuild_ErrorsOnPodExceedingEveryNodeCapacity(t *testing.T) {
 	}
 }
 
-// 容量不足はメモリだけでも検査する。CPU・GPUが収まっても、メモリが
-// どのノードの容量も超えればエラーにする。
 func TestBuild_ErrorsOnPodExceedingEveryNodeMemory(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,2000,1024,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader + "openb-pod-0000,1000,2048,0,0,,LS,Running,0,100,10\n")
@@ -993,8 +884,6 @@ func TestBuild_ErrorsOnPodExceedingEveryNodeMemory(t *testing.T) {
 	}
 }
 
-// 容量不足はGPUの枚数でも検査する。CPU・メモリが収まっても、GPUの枚数が
-// どのノードの容量も超えればエラーにする。
 func TestBuild_ErrorsOnPodExceedingEveryNodeGPUCount(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,V100M16\n")
 	podsCSV := strings.NewReader(podsCSVHeader + "openb-pod-0000,1000,1024,2,1000,,LS,Running,0,100,10\n")
@@ -1005,9 +894,6 @@ func TestBuild_ErrorsOnPodExceedingEveryNodeGPUCount(t *testing.T) {
 	}
 }
 
-// ===== パラメータの検証 =====
-
-// nodeShrinkRatio が0〜1の範囲を外れると、不正な入力としてエラーを返す。
 func TestBuild_ErrorsOnNodeShrinkRatioOutOfRange(t *testing.T) {
 	for _, ratio := range []float64{-0.5, 1.5} {
 		nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
@@ -1021,8 +907,6 @@ func TestBuild_ErrorsOnNodeShrinkRatioOutOfRange(t *testing.T) {
 	}
 }
 
-// 目標の ρ が0以下だと、倍率が無視されたことが研究者に伝わらないまま
-// 成功してしまうので、不正な入力としてエラーを返す。
 func TestBuild_ErrorsOnNonPositiveTargetRho(t *testing.T) {
 	for _, targetRho := range []float64{0, -1} {
 		nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
@@ -1036,8 +920,6 @@ func TestBuild_ErrorsOnNonPositiveTargetRho(t *testing.T) {
 	}
 }
 
-// nodeShrinkRatio が NaN だと、どの比較も偽になって範囲の検査をすり抜けて
-// しまう。NaN は範囲を外れた値として、エラーで返す。
 func TestBuild_ErrorsOnNaNNodeShrinkRatio(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
@@ -1050,7 +932,6 @@ func TestBuild_ErrorsOnNaNNodeShrinkRatio(t *testing.T) {
 	}
 }
 
-// 目標の ρ が NaN だと、不正な値として、エラーで返す。
 func TestBuild_ErrorsOnNaNTargetRho(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,1,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
@@ -1063,10 +944,6 @@ func TestBuild_ErrorsOnNaNTargetRho(t *testing.T) {
 	}
 }
 
-// ===== CSV のパース =====
-
-// Build が作る ReplicaSet の cpu・メモリの要求は、CSV の値どおりに
-// なる。
 func TestBuild_JobCPUMemoryRequestsMatchCSV(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader + "openb-node-0000,32000,262144,3,\n")
 	podsCSV := strings.NewReader(podsCSVHeader +
@@ -1091,10 +968,6 @@ func TestBuild_JobCPUMemoryRequestsMatchCSV(t *testing.T) {
 	}
 }
 
-// ===== Build =====
-
-// Build は、GPU のあるノードだけを残して入力を作る。GPU の無いノードは、
-// 縮める前に落ちる。
 func TestBuild_KeepsOnlyNodesWithGPUs(t *testing.T) {
 	nodesCSV := strings.NewReader(nodesCSVHeader +
 		"openb-node-cpu-only,32000,262144,0,\n" +
@@ -1113,9 +986,6 @@ func TestBuild_KeepsOnlyNodesWithGPUs(t *testing.T) {
 	}
 }
 
-// ===== 入力の事象の並び全体 =====
-
-// eventsAsJSON renders each event as one line: its type, its interval, and the object as JSON.
 func eventsAsJSON(t *testing.T, events []definition.Event) string {
 	t.Helper()
 	var b strings.Builder
@@ -1129,7 +999,6 @@ func eventsAsJSON(t *testing.T, events []definition.Event) string {
 	return b.String()
 }
 
-// 小さなopenbのCSVから作った事象の並び全体（ノードとReplicaSetの中身と間隔）が、期待どおりになる。
 func TestBuild_ProducesTheWholeEventSequenceOfASmallTrace(t *testing.T) {
 	nodesCSV := nodesCSVHeader +
 		"node-a,32000,262144,2,V100M16\n" +
