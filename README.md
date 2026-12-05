@@ -25,7 +25,9 @@ Each experiment has its own directory under `experiments/` with its entry point.
 
 ## `externalMode`
 
-To enable `externalMode`, pass `true` as the 5th argument to the `evaluator.WithConfig` function (in `runner/runner.go`).
+Every experiment's entry point takes `--external` to run against a real cluster's kube-scheduler (external execution mode) instead of one inside the evaluator. `make ext` starts the kwok cluster and runs `experiments/example` with `--external`.
+
+Only schedulers that are kube-scheduler without added plugins can run this way (`default`). `fgd`, `tetris` and the schedulers `experiments/smoke` adds are refused, with their names, before anything runs.
 
 ```bash
 make ext  # Up and run evaluation in externalMode
