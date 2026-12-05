@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 	corev1 "k8s.io/api/core/v1"
@@ -160,7 +161,7 @@ func compose(
 
 	selectedCoreNodes := make([]*corev1.Node, 0, len(selectedNodes))
 	for _, n := range selectedNodes {
-		selectedCoreNodes = append(selectedCoreNodes, buildNode(n))
+		selectedCoreNodes = append(selectedCoreNodes, alibaba.NewNode(n))
 	}
 
 	events := make([]definition.Event, 0, len(selectedCoreNodes)*2+len(used))
