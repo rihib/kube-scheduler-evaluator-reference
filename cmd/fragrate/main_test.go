@@ -462,6 +462,18 @@ func TestRun_LosesTheFreeGPUToARequestOfAnotherModel(t *testing.T) {
 	wantRows(t, rows, row(0, 500, 1000, 1000))
 }
 
+func TestRun_KeepsTheFreeGPUForARequestThatListsTheModelOfTheNode(t *testing.T) {
+	record := newRecord().
+		registerNode(0, "n0", `{"cpu":"10","gpu#0":"1000"}`).
+		labelNode(0, "n0", `{"alibabacloud.com/gpu-card-model":"V100M32"}`).
+		createTask(0, "i1", "t1", noCPU, fmt.Sprintf(halfGPUOf, "V100M16|V100M32")).
+		createTask(0, "i2", "t2", noCPU, fmt.Sprintf(halfGPUOf, "V100M32|A100"))
+
+	rows := mustRun(t, record)
+
+	wantRows(t, rows, row(0, 0, 1000, 1000))
+}
+
 // A node whose record names no model is of none, so no Pod that names a model can use it.
 func TestRun_LosesTheFreeGPUOfANodeWithoutAModelToARequestThatNamesOne(t *testing.T) {
 	record := newRecord().

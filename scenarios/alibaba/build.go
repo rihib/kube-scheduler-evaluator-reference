@@ -22,8 +22,23 @@ func NewNode(n clusterdata.NodeRecord) *corev1.Node {
 		}
 		node.Annotations[CountKey] = fmt.Sprintf("%d", n.GPUCount)
 	}
+	setNodeModel(node, n.Model)
 	clusterdata.FinalizeNodeCapacity(node)
 	return node
+}
+
+func setNodeModel(node *corev1.Node, model string) {
+	if model == "" {
+		return
+	}
+	node.Labels[ModelKey] = model
+}
+
+func setPodModel(job *appsv1.ReplicaSet, gpuSpec string) {
+	if gpuSpec == "" {
+		return
+	}
+	job.Spec.Template.Annotations[ModelKey] = gpuSpec
 }
 
 // NewReplicaSet builds the ReplicaSet for one openb pod row, representing its GPU request the
@@ -43,6 +58,8 @@ func NewReplicaSet(p clusterdata.PodRecord, durationMultiplier float64) *appsv1.
 		job.Spec.Template.Annotations[MilliKey] = fmt.Sprintf("%d", p.GPUMilli)
 		job.Spec.Template.Annotations[CountKey] = fmt.Sprintf("%d", p.GPUCount)
 	}
+
+	setPodModel(job, p.GPUSpec)
 
 	if affinity := gpuSpecNodeAffinity(p.GPUSpec); affinity != nil {
 		job.Spec.Template.Spec.Affinity = affinity
