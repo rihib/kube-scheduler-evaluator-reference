@@ -11,7 +11,6 @@ const openbTraceName = "openb"
 // IDPart writes v so that it can be part of an evaluator scenario ID.
 func IDPart(v float64) string {
 	label := strconv.FormatFloat(v, 'f', -1, 64)
-	label = strings.ReplaceAll(label, "-", "neg")
 	return strings.ReplaceAll(label, ".", "p")
 }
 
