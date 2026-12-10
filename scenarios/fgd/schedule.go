@@ -12,6 +12,7 @@ import (
 	"k8s.io/kubernetes/pkg/scheduler/framework"
 	"k8s.io/kubernetes/pkg/scheduler/framework/plugins/names"
 	frameworkruntime "k8s.io/kubernetes/pkg/scheduler/framework/runtime"
+	"k8s.io/utils/ptr"
 )
 
 const (
@@ -36,7 +37,7 @@ func Registry(dist fragmentation.Distribution, opts Options) frameworkruntime.Re
 	}
 }
 
-func profile(schedulerName string) (schedulerapi.KubeSchedulerProfile, error) {
+func profile(schedulerName string, opts Options) (schedulerapi.KubeSchedulerProfile, error) {
 	// kube-scheduler's fully-defaulted default profile (schedulerlatest.Default, the same
 	// defaulting cmd/kube-scheduler applies to a KubeSchedulerConfiguration file —
 	// including the typed PluginConfig.Args every in-tree plugin that needs one
@@ -60,6 +61,9 @@ func profile(schedulerName string) (schedulerapi.KubeSchedulerProfile, error) {
 		Disabled: []schedulerapi.Plugin{{Name: names.DefaultBinder}},
 		Enabled:  []schedulerapi.Plugin{{Name: GPUShareName}},
 	}
+	if opts.ScoreAllNodes {
+		p.PercentageOfNodesToScore = ptr.To[int32](100)
+	}
 	return p, nil
 }
 
@@ -67,7 +71,7 @@ func profile(schedulerName string) (schedulerapi.KubeSchedulerProfile, error) {
 // kube-scheduler on schedulerName, for the registry and options of a
 // definition.KubeSchedulerSpec.
 func SchedulerOptions(schedulerName string, dist fragmentation.Distribution, opts Options) (frameworkruntime.Registry, []scheduler.Option, error) {
-	p, err := profile(schedulerName)
+	p, err := profile(schedulerName, opts)
 	if err != nil {
 		return nil, nil, err
 	}
