@@ -20,14 +20,22 @@ const (
 	FGDScoreName = "FGDScore"
 )
 
-// Registry registers this port's two out-of-tree plugins (public FGD implementation's
-// GpuSharePlugin and FGDScorePlugin) for scheduler.WithFrameworkOutOfTreeRegistry.
+// Registry registers this port's out-of-tree plugins (public FGD implementation's
+// GpuSharePlugin and FGDScorePlugin, and the two rank scores of Options.RankTieBreak)
+// for scheduler.WithFrameworkOutOfTreeRegistry.
 // dist is shared by both: GPUShareName's Reserve step and FGDScoreName's Score step
 // must choose the same GPU indexes for the same (node, request), which only holds if
 // they consult the same arrival task distribution.
 func Registry(dist fragmentation.Distribution, opts Options) frameworkruntime.Registry {
 	pending := newPendingGPUAllocations()
+	keys := newRankKeys(opts.Seed)
 	return frameworkruntime.Registry{
+		RankHighName: func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
+			return newRankScorePlugin(RankHighName, h, keys, func(key int64) int64 { return key / rankDigitBase }), nil
+		},
+		RankLowName: func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
+			return newRankScorePlugin(RankLowName, h, keys, func(key int64) int64 { return key % rankDigitBase }), nil
+		},
 		GPUShareName: func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
 			return &gpuSharePlugin{handle: h, dist: dist, pending: pending}, nil
 		},
@@ -60,6 +68,13 @@ func profile(schedulerName string, opts Options) (schedulerapi.KubeSchedulerProf
 	p.Plugins.Bind = schedulerapi.PluginSet{
 		Disabled: []schedulerapi.Plugin{{Name: names.DefaultBinder}},
 		Enabled:  []schedulerapi.Plugin{{Name: GPUShareName}},
+	}
+	if opts.RankTieBreak {
+		p.Plugins.Score.Enabled = []schedulerapi.Plugin{
+			{Name: FGDScoreName, Weight: fgdScoreWeight},
+			{Name: RankHighName, Weight: rankHighWeight},
+			{Name: RankLowName, Weight: rankLowWeight},
+		}
 	}
 	if opts.ScoreAllNodes {
 		p.PercentageOfNodesToScore = ptr.To[int32](100)
