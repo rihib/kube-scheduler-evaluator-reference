@@ -95,3 +95,31 @@ func TestScoreAndGPUIndexes_WholeGPURequest_MilliGPUExactly1000WithGPUCountOne(t
 		t.Errorf("gpuIndexes = %v, want [1] (the first fully-idle GPU, index 1; index 0 has only 500 free)", gpuIndexes)
 	}
 }
+
+func TestScoreAndGPUIndexes_RequestWithoutGPU_ScoresByTheFragmentationChangeFromTheCPUItTakes(t *testing.T) {
+	dist := fragmentation.Distribution{
+		{Request: fragmentation.Request{MilliCPU: 3000, MilliGPU: 500, GPUCount: 1}, Weight: 1.0},
+	}
+	req := fragmentation.Request{MilliCPU: 3000}
+	tight := fragmentation.NodeState{MilliCPUFree: 4000, GPUFreeMilli: []int64{1000}}
+	roomy := fragmentation.NodeState{MilliCPUFree: 100000, GPUFreeMilli: []int64{1000}}
+
+	tightScore, tightIndexes, err := ScoreAndGPUIndexes(tight, req, dist)
+	if err != nil {
+		t.Fatalf("ScoreAndGPUIndexes(tight) error = %v", err)
+	}
+	roomyScore, roomyIndexes, err := ScoreAndGPUIndexes(roomy, req, dist)
+	if err != nil {
+		t.Fatalf("ScoreAndGPUIndexes(roomy) error = %v", err)
+	}
+
+	if len(tightIndexes) != 0 || len(roomyIndexes) != 0 {
+		t.Errorf("gpuIndexes = %v and %v, want none: the request takes no GPU", tightIndexes, roomyIndexes)
+	}
+	if roomyScore != 50 {
+		t.Errorf("roomy score = %d, want 50 (sigmoid(0)*100: the 3000 CPU it takes changes nothing for the 500-milli class)", roomyScore)
+	}
+	if tightScore != 26 {
+		t.Errorf("tight score = %d, want 26 (sigmoid(-1000/1000)*100 cut to an integer: taking 3000 of 4000 CPU leaves the 500-milli class unable to fit, so all 1000 milli of free GPU become wasted)", tightScore)
+	}
+}
