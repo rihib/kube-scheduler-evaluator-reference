@@ -16,6 +16,7 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 )
 
@@ -42,7 +43,7 @@ func run(
 	outDir := fs.String("out", "records", "directory each run's transition record is written to")
 	metricsURL := fs.String("metrics-url", "", "where to send metrics (empty: none are sent)")
 	external := fs.Bool("external", false, "run against a real cluster's kube-scheduler (external execution mode); only schedulers that are kube-scheduler without added plugins can run")
-	_ = fs.String("fgd-original", "", "")
+	fgdOriginal := fs.String("fgd-original", "", "comma-separated points at which FGD does what the public implementation (hkust-adsl/kubernetes-scheduler-simulator) does instead of what this port does: tie-break, cpu-only-score, all-nodes, or all")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -57,6 +58,12 @@ func run(
 	}
 	if *interval <= 0 {
 		fmt.Fprintf(stderr, "run: --interval must be greater than 0, got %v: every pod would be created at the same time\n", *interval)
+		return 2
+	}
+
+	fgdOptions, err := fgd.ParseOriginal(*fgdOriginal, *seed)
+	if err != nil {
+		fmt.Fprintf(stderr, "run: --fgd-original: %v\n", err)
 		return 2
 	}
 
@@ -89,7 +96,7 @@ func run(
 	}
 
 	return runner.Run(context.Background(), runner.Params{
-		Scenario:            runner.Scenario{Name: scenarioName(*inflation), Events: events},
+		Scenario:            runner.Scenario{Name: scenarioName(*inflation, fgdOptions), Events: events},
 		Schedulers:          runner.ParseSchedulers(*schedulers),
 		Iterations:          *iterations,
 		OutDir:              *outDir,
@@ -97,6 +104,7 @@ func run(
 		Adapters:            []adapter.Adapter{alibaba.Adapter{}},
 		MetricsURL:          *metricsURL,
 		External:            *external,
+		FGD:                 fgdOptions,
 		RecordWriterFactory: recordWriterFactory,
 		ReferenceCommit:     referenceCommitProvider,
 		Stderr:              stderr,
@@ -107,6 +115,10 @@ func isPositiveFinite(v float64) bool {
 	return v > 0 && !math.IsInf(v, 0)
 }
 
-func scenarioName(inflation float64) string {
-	return "fgd-tetris-inflation-" + clusterdata.IDPart(inflation)
+func scenarioName(inflation float64, fgdOptions fgd.Options) string {
+	name := "fgd-tetris-inflation-" + clusterdata.IDPart(inflation)
+	if matched := fgdOptions.OriginalNames(); len(matched) > 0 {
+		name += "-orig-" + strings.Join(matched, "-")
+	}
+	return name
 }

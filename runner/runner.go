@@ -172,7 +172,7 @@ func (p Params) selectSchedulers() (selected []selectedScheduler, code int, err 
 		if err != nil {
 			return nil, 2, err
 		}
-		assembly, err := build(p.Scenario.Events, p.Adapters)
+		assembly, err := build(p.Scenario.Events, p.Adapters, p.FGD)
 		if err != nil {
 			return nil, 1, err
 		}
