@@ -204,7 +204,7 @@ func TestRun_SchedulersAnExperimentAddsAreChosenByNameAlongsideTheCommonOnes(t *
 	var stderr bytes.Buffer
 	p := baseParams(store, &stderr, "my-tetris", "tetris")
 	p.ExtraSchedulers = Registry{
-		"my-tetris": func([]definition.Event, []adapter.Adapter, fgd.Options) (Assembly, error) {
+		"my-tetris": func([]definition.Event, []adapter.Adapter) (Assembly, error) {
 			return Custom("My Tetris", "my-tetris", tetris.New()), nil
 		},
 	}
@@ -226,7 +226,7 @@ func TestRun_SchedulersAnExperimentAddsAreChosenByNameAlongsideTheCommonOnes(t *
 }
 
 func TestRun_RefusesAnAddedSchedulerWhoseNameCannotBeChosenOrShadowsACommonOne(t *testing.T) {
-	build := func([]definition.Event, []adapter.Adapter, fgd.Options) (Assembly, error) {
+	build := func([]definition.Event, []adapter.Adapter) (Assembly, error) {
 		return Custom("Mine", "mine", tetris.New()), nil
 	}
 	for _, name := range []string{"fgd", "My-Tetris"} {
@@ -578,7 +578,7 @@ func TestRun_ExternalModeRefusesASchedulerAnExperimentAdds(t *testing.T) {
 	p := baseParams(store, &stderr, "added")
 	p.External = true
 	p.ExtraSchedulers = Registry{
-		"added": func([]definition.Event, []adapter.Adapter, fgd.Options) (Assembly, error) {
+		"added": func([]definition.Event, []adapter.Adapter) (Assembly, error) {
 			return Custom("Added", "added", func() (definition.Scheduler, error) { return nil, nil }), nil
 		},
 	}
