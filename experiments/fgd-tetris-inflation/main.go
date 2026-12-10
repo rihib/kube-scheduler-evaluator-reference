@@ -42,6 +42,7 @@ func run(
 	outDir := fs.String("out", "records", "directory each run's transition record is written to")
 	metricsURL := fs.String("metrics-url", "", "where to send metrics (empty: none are sent)")
 	external := fs.Bool("external", false, "run against a real cluster's kube-scheduler (external execution mode); only schedulers that are kube-scheduler without added plugins can run")
+	_ = fs.String("fgd-original", "", "")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
