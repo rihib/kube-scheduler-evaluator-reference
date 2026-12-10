@@ -31,7 +31,7 @@ func Registry(dist fragmentation.Distribution, opts Options) frameworkruntime.Re
 			return &gpuSharePlugin{handle: h, dist: dist, pending: pending}, nil
 		},
 		FGDScoreName: func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
-			return &fgdScorePlugin{handle: h, dist: dist, pending: pending}, nil
+			return &fgdScorePlugin{handle: h, dist: dist, pending: pending, cpuOnlyFragmentationScore: opts.CPUOnlyFragmentationScore}, nil
 		},
 	}
 }
