@@ -181,6 +181,22 @@ func TestRun_CPUOnlyScoreMatchedToOriginal_ACPUOnlyPodGoesToTheNodeWhereItFragme
 	}
 }
 
+func TestRun_AllPointsMatchedToOriginal_ACPUOnlyPodStillGoesToTheNodeWhereItFragmentsLess(t *testing.T) {
+	nodes := nodesHeader +
+		"openb-node-0000,4000,262144,1,V100M16\n" +
+		"openb-node-0001,100000,262144,1,V100M16\n"
+	pods := podsHeader +
+		"openb-pod-0000,3000,1024,1,500,,LS,Running,0,1000,0\n" +
+		"openb-pod-0001,3000,1024,0,0,,LS,Running,0,1000,0\n"
+
+	for i := 0; i < 3; i++ {
+		got := nodeOfThePodWithoutAGPU(t, runFGD(t, nodes, pods, "--fgd-original=all", cpuOnlySeed))
+		if want := "openb-node-0001"; got != want {
+			t.Fatalf("run %d: the CPU-only pod was placed on %s, want %s", i+1, got, want)
+		}
+	}
+}
+
 func TestRun_RefusesWithoutRunningWhenAnOriginalNameIsUnknown(t *testing.T) {
 	store := &fakeRecordStore{}
 	var stderr bytes.Buffer
