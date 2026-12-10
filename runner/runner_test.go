@@ -248,6 +248,31 @@ func TestRun_RefusesAnAddedSchedulerWhoseNameCannotBeChosenOrShadowsACommonOne(t
 	}
 }
 
+func TestRun_DoesNotRefuseFGDMatchedToTheOriginalAtEveryPoint(t *testing.T) {
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+	p := baseParams(store, &stderr, "fgd")
+	p.FGD = fgd.Options{RankTieBreak: true, CPUOnlyFragmentationScore: true, ScoreAllNodes: true, Seed: 7}
+
+	code := Run(context.Background(), p)
+
+	if code != 0 || len(store.runs) != 1 {
+		t.Fatalf("exit code = %d, runs = %d, want 0 and 1 (stderr: %s)", code, len(store.runs), stderr.String())
+	}
+	if got := profileOf(store.runs[0]); got != "FGD" {
+		t.Errorf("profile = %q, want FGD", got)
+	}
+	assigned := 0
+	for _, tr := range store.runs[0].transitions {
+		if tr["operation"] == "assign_node" && tr["state"] == "assigned_node" && tr["after"] == "node-0" {
+			assigned++
+		}
+	}
+	if assigned != 1 {
+		t.Errorf("pods assigned to node-0 = %d, want 1", assigned)
+	}
+}
+
 func TestRun_FailsWhenNoSchedulerIsNamed(t *testing.T) {
 	store := &fakeRecordStore{}
 	var stderr bytes.Buffer
