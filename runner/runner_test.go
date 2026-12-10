@@ -273,6 +273,48 @@ func TestRun_DoesNotRefuseFGDMatchedToTheOriginalAtEveryPoint(t *testing.T) {
 	}
 }
 
+func TestRun_FGDMatchedToTheOriginalDoesNotPlaceAPodAfterANodeAppearsOnceTheNodesWereRanked(t *testing.T) {
+	base := oneNodeOnePodScenario()
+	node := func(name string) definition.Event {
+		n := base.Events[0].Object().(*corev1.Node).DeepCopy()
+		n.Name = name
+		return definition.NewEvent(definition.EventTypeCreate, n, time.Second)
+	}
+	job := func(name string) definition.Event {
+		j := base.Events[1].Object().(*appsv1.ReplicaSet).DeepCopy()
+		j.Name = name
+		return definition.NewEvent(definition.EventTypeCreate, j, time.Second)
+	}
+	scenario := Scenario{Name: "test-input", Events: []definition.Event{
+		node("node-0"), node("node-1"), job("job-0"), node("node-2"), job("job-1"),
+	}}
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+	p := baseParams(store, &stderr, "fgd")
+	p.Scenario = scenario
+	p.FGD = fgd.Options{RankTieBreak: true, Seed: 7}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	done := make(chan int, 1)
+	go func() { done <- Run(ctx, p) }()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("Run did not return in 30s after its context ended (stderr: %s)", stderr.String())
+	}
+
+	assigned := 0
+	for _, tr := range store.runs[0].transitions {
+		if tr["operation"] == "assign_node" && tr["state"] == "assigned_node" {
+			assigned++
+		}
+	}
+	if assigned != 1 {
+		t.Errorf("pods assigned to a node = %d, want 1: the pod after the new node appeared must not be placed, because the ranks fixed by the seed would change mid-run", assigned)
+	}
+}
+
 func TestRun_FailsWhenNoSchedulerIsNamed(t *testing.T) {
 	store := &fakeRecordStore{}
 	var stderr bytes.Buffer
