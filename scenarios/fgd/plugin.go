@@ -144,9 +144,10 @@ func (p *gpuSharePlugin) Bind(ctx context.Context, state *framework.CycleState, 
 }
 
 type fgdScorePlugin struct {
-	handle  framework.Handle
-	dist    fragmentation.Distribution
-	pending *pendingGPUAllocations
+	handle                    framework.Handle
+	dist                      fragmentation.Distribution
+	pending                   *pendingGPUAllocations
+	cpuOnlyFragmentationScore bool
 }
 
 var _ framework.ScorePlugin = &fgdScorePlugin{}
@@ -158,7 +159,7 @@ func (p *fgdScorePlugin) Score(_ context.Context, _ *framework.CycleState, pod *
 	if err != nil {
 		return 0, framework.AsStatus(err)
 	}
-	if req.GPUCount == 0 {
+	if req.GPUCount == 0 && !p.cpuOnlyFragmentationScore {
 		return maxScore, nil
 	}
 	nodeInfo, err := p.handle.SnapshotSharedLister().NodeInfos().Get(nodeName)

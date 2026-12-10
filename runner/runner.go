@@ -13,6 +13,7 @@ import (
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/consts"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 	appsv1 "k8s.io/api/apps/v1"
@@ -49,6 +50,8 @@ type Params struct {
 	// External runs against a real cluster's kube-scheduler (external execution mode)
 	// instead of one inside the evaluator.
 	External bool
+
+	FGD fgd.Options
 
 	// MetricsURL is where metrics are sent. Empty means no metrics are sent.
 	MetricsURL string
@@ -169,7 +172,7 @@ func (p Params) selectSchedulers() (selected []selectedScheduler, code int, err 
 		if err != nil {
 			return nil, 2, err
 		}
-		assembly, err := build(p.Scenario.Events, p.Adapters)
+		assembly, err := build(p.Scenario.Events, p.Adapters, p.FGD)
 		if err != nil {
 			return nil, 1, err
 		}

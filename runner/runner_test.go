@@ -12,6 +12,7 @@ import (
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/consts"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tetris"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
@@ -203,7 +204,7 @@ func TestRun_SchedulersAnExperimentAddsAreChosenByNameAlongsideTheCommonOnes(t *
 	var stderr bytes.Buffer
 	p := baseParams(store, &stderr, "my-tetris", "tetris")
 	p.ExtraSchedulers = Registry{
-		"my-tetris": func([]definition.Event, []adapter.Adapter) (Assembly, error) {
+		"my-tetris": func([]definition.Event, []adapter.Adapter, fgd.Options) (Assembly, error) {
 			return Custom("My Tetris", "my-tetris", tetris.New()), nil
 		},
 	}
@@ -225,7 +226,7 @@ func TestRun_SchedulersAnExperimentAddsAreChosenByNameAlongsideTheCommonOnes(t *
 }
 
 func TestRun_RefusesAnAddedSchedulerWhoseNameCannotBeChosenOrShadowsACommonOne(t *testing.T) {
-	build := func([]definition.Event, []adapter.Adapter) (Assembly, error) {
+	build := func([]definition.Event, []adapter.Adapter, fgd.Options) (Assembly, error) {
 		return Custom("Mine", "mine", tetris.New()), nil
 	}
 	for _, name := range []string{"fgd", "My-Tetris"} {
@@ -244,6 +245,73 @@ func TestRun_RefusesAnAddedSchedulerWhoseNameCannotBeChosenOrShadowsACommonOne(t
 				t.Errorf("stderr = %q, want it to name %q", stderr.String(), name)
 			}
 		})
+	}
+}
+
+func TestRun_DoesNotRefuseFGDMatchedToTheOriginalAtEveryPoint(t *testing.T) {
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+	p := baseParams(store, &stderr, "fgd")
+	p.FGD = fgd.Options{RankTieBreak: true, CPUOnlyFragmentationScore: true, ScoreAllNodes: true, Seed: 7}
+
+	code := Run(context.Background(), p)
+
+	if code != 0 || len(store.runs) != 1 {
+		t.Fatalf("exit code = %d, runs = %d, want 0 and 1 (stderr: %s)", code, len(store.runs), stderr.String())
+	}
+	if got := profileOf(store.runs[0]); got != "FGD" {
+		t.Errorf("profile = %q, want FGD", got)
+	}
+	assigned := 0
+	for _, tr := range store.runs[0].transitions {
+		if tr["operation"] == "assign_node" && tr["state"] == "assigned_node" && tr["after"] == "node-0" {
+			assigned++
+		}
+	}
+	if assigned != 1 {
+		t.Errorf("pods assigned to node-0 = %d, want 1", assigned)
+	}
+}
+
+func TestRun_FGDMatchedToTheOriginalDoesNotPlaceAPodAfterANodeAppearsOnceTheNodesWereRanked(t *testing.T) {
+	base := oneNodeOnePodScenario()
+	node := func(name string) definition.Event {
+		n := base.Events[0].Object().(*corev1.Node).DeepCopy()
+		n.Name = name
+		return definition.NewEvent(definition.EventTypeCreate, n, time.Second)
+	}
+	job := func(name string) definition.Event {
+		j := base.Events[1].Object().(*appsv1.ReplicaSet).DeepCopy()
+		j.Name = name
+		return definition.NewEvent(definition.EventTypeCreate, j, time.Second)
+	}
+	scenario := Scenario{Name: "test-input", Events: []definition.Event{
+		node("node-0"), node("node-1"), job("job-0"), node("node-2"), job("job-1"),
+	}}
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+	p := baseParams(store, &stderr, "fgd")
+	p.Scenario = scenario
+	p.FGD = fgd.Options{RankTieBreak: true, Seed: 7}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	done := make(chan int, 1)
+	go func() { done <- Run(ctx, p) }()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("Run did not return in 30s after its context ended (stderr: %s)", stderr.String())
+	}
+
+	assigned := 0
+	for _, tr := range store.runs[0].transitions {
+		if tr["operation"] == "assign_node" && tr["state"] == "assigned_node" {
+			assigned++
+		}
+	}
+	if assigned != 1 {
+		t.Errorf("pods assigned to a node = %d, want 1: the pod after the new node appeared must not be placed, because the ranks fixed by the seed would change mid-run", assigned)
 	}
 }
 
@@ -510,7 +578,7 @@ func TestRun_ExternalModeRefusesASchedulerAnExperimentAdds(t *testing.T) {
 	p := baseParams(store, &stderr, "added")
 	p.External = true
 	p.ExtraSchedulers = Registry{
-		"added": func([]definition.Event, []adapter.Adapter) (Assembly, error) {
+		"added": func([]definition.Event, []adapter.Adapter, fgd.Options) (Assembly, error) {
 			return Custom("Added", "added", func() (definition.Scheduler, error) { return nil, nil }), nil
 		},
 	}

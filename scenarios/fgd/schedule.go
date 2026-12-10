@@ -12,6 +12,7 @@ import (
 	"k8s.io/kubernetes/pkg/scheduler/framework"
 	"k8s.io/kubernetes/pkg/scheduler/framework/plugins/names"
 	frameworkruntime "k8s.io/kubernetes/pkg/scheduler/framework/runtime"
+	"k8s.io/utils/ptr"
 )
 
 const (
@@ -19,24 +20,32 @@ const (
 	FGDScoreName = "FGDScore"
 )
 
-// Registry registers this port's two out-of-tree plugins (public FGD implementation's
-// GpuSharePlugin and FGDScorePlugin) for scheduler.WithFrameworkOutOfTreeRegistry.
+// Registry registers this port's out-of-tree plugins (public FGD implementation's
+// GpuSharePlugin and FGDScorePlugin, and the two rank scores of Options.RankTieBreak)
+// for scheduler.WithFrameworkOutOfTreeRegistry.
 // dist is shared by both: GPUShareName's Reserve step and FGDScoreName's Score step
 // must choose the same GPU indexes for the same (node, request), which only holds if
 // they consult the same arrival task distribution.
-func Registry(dist fragmentation.Distribution) frameworkruntime.Registry {
+func Registry(dist fragmentation.Distribution, opts Options) frameworkruntime.Registry {
 	pending := newPendingGPUAllocations()
+	keys := newRankKeys(opts.Seed)
 	return frameworkruntime.Registry{
+		RankHighName: func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
+			return newRankScorePlugin(RankHighName, h, keys, func(key int64) int64 { return key / rankDigitBase }), nil
+		},
+		RankLowName: func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
+			return newRankScorePlugin(RankLowName, h, keys, func(key int64) int64 { return key % rankDigitBase }), nil
+		},
 		GPUShareName: func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
 			return &gpuSharePlugin{handle: h, dist: dist, pending: pending}, nil
 		},
 		FGDScoreName: func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
-			return &fgdScorePlugin{handle: h, dist: dist, pending: pending}, nil
+			return &fgdScorePlugin{handle: h, dist: dist, pending: pending, cpuOnlyFragmentationScore: opts.CPUOnlyFragmentationScore}, nil
 		},
 	}
 }
 
-func profile(schedulerName string) (schedulerapi.KubeSchedulerProfile, error) {
+func profile(schedulerName string, opts Options) (schedulerapi.KubeSchedulerProfile, error) {
 	// kube-scheduler's fully-defaulted default profile (schedulerlatest.Default, the same
 	// defaulting cmd/kube-scheduler applies to a KubeSchedulerConfiguration file —
 	// including the typed PluginConfig.Args every in-tree plugin that needs one
@@ -60,16 +69,26 @@ func profile(schedulerName string) (schedulerapi.KubeSchedulerProfile, error) {
 		Disabled: []schedulerapi.Plugin{{Name: names.DefaultBinder}},
 		Enabled:  []schedulerapi.Plugin{{Name: GPUShareName}},
 	}
+	if opts.RankTieBreak {
+		p.Plugins.Score.Enabled = []schedulerapi.Plugin{
+			{Name: FGDScoreName, Weight: fgdScoreWeight},
+			{Name: RankHighName, Weight: rankHighWeight},
+			{Name: RankLowName, Weight: rankLowWeight},
+		}
+	}
+	if opts.ScoreAllNodes {
+		p.PercentageOfNodesToScore = ptr.To[int32](100)
+	}
 	return p, nil
 }
 
 // SchedulerOptions returns the registry and scheduler.Options that run FGD under
 // kube-scheduler on schedulerName, for the registry and options of a
 // definition.KubeSchedulerSpec.
-func SchedulerOptions(schedulerName string, dist fragmentation.Distribution) (frameworkruntime.Registry, []scheduler.Option, error) {
-	p, err := profile(schedulerName)
+func SchedulerOptions(schedulerName string, dist fragmentation.Distribution, opts Options) (frameworkruntime.Registry, []scheduler.Option, error) {
+	p, err := profile(schedulerName, opts)
 	if err != nil {
 		return nil, nil, err
 	}
-	return Registry(dist), []scheduler.Option{scheduler.WithProfiles(p)}, nil
+	return Registry(dist, opts), []scheduler.Option{scheduler.WithProfiles(p)}, nil
 }
