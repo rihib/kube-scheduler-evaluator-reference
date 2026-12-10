@@ -157,7 +157,7 @@ func (p Params) selectSchedulers() (selected []selectedScheduler, code int, err 
 	if len(p.Schedulers) == 0 {
 		return nil, 2, errors.New("no scheduler was named")
 	}
-	registry := DefaultRegistry()
+	registry := DefaultRegistry(p.FGD)
 	for name, build := range p.ExtraSchedulers {
 		if name != strings.ToLower(name) {
 			return nil, 2, fmt.Errorf("the added scheduler %q cannot be chosen: names must be lower-case", name)
@@ -172,7 +172,7 @@ func (p Params) selectSchedulers() (selected []selectedScheduler, code int, err 
 		if err != nil {
 			return nil, 2, err
 		}
-		assembly, err := build(p.Scenario.Events, p.Adapters, p.FGD)
+		assembly, err := build(p.Scenario.Events, p.Adapters)
 		if err != nil {
 			return nil, 1, err
 		}

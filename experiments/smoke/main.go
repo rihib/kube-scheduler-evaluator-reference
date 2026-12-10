@@ -17,7 +17,6 @@ import (
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/runner"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
-	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 )
 
@@ -73,10 +72,10 @@ func run(args []string, stderr io.Writer) int {
 
 func schedulersOfThisExperiment() runner.Registry {
 	return runner.Registry{
-		"zone-aware": func([]definition.Event, []adapter.Adapter, fgd.Options) (runner.Assembly, error) {
+		"zone-aware": func([]definition.Event, []adapter.Adapter) (runner.Assembly, error) {
 			return runner.Custom("Zone-aware", "zone-aware", func() (definition.Scheduler, error) { return zoneAwareScheduler{}, nil }), nil
 		},
-		"zone-blind": func([]definition.Event, []adapter.Adapter, fgd.Options) (runner.Assembly, error) {
+		"zone-blind": func([]definition.Event, []adapter.Adapter) (runner.Assembly, error) {
 			return runner.Custom("Zone-blind", "zone-blind", func() (definition.Scheduler, error) { return zoneBlindScheduler{}, nil }), nil
 		},
 	}
