@@ -66,7 +66,7 @@ func profile(schedulerName string) (schedulerapi.KubeSchedulerProfile, error) {
 // SchedulerOptions returns the registry and scheduler.Options that run FGD under
 // kube-scheduler on schedulerName, for the registry and options of a
 // definition.KubeSchedulerSpec.
-func SchedulerOptions(schedulerName string, dist fragmentation.Distribution) (frameworkruntime.Registry, []scheduler.Option, error) {
+func SchedulerOptions(schedulerName string, dist fragmentation.Distribution, _ Options) (frameworkruntime.Registry, []scheduler.Option, error) {
 	p, err := profile(schedulerName)
 	if err != nil {
 		return nil, nil, err
