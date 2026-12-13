@@ -50,7 +50,7 @@ func runEvaluator(
 	}
 
 	return runner.Run(context.Background(), runner.Params{
-		Scenario:             runner.Scenario{Name: "fgd-sim-crosscheck", Events: events},
+		Scenario:             runner.Scenario{Name: scenarioName, Events: events},
 		Schedulers:           runner.ParseSchedulers(*schedulers),
 		Iterations:           1,
 		OutDir:               *outDir,
