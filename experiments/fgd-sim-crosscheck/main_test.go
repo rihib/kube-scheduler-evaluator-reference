@@ -421,9 +421,39 @@ func TestCompare_FailsWhenARecordHasNoCounterpartOfTheSameScheduler(t *testing.T
 	evaluatorDir := t.TempDir()
 	writeRecord(t, evaluatorDir, "evaluator-fgd.jsonl", store.runs[0])
 
-	code, _, stderr := compareDirs(evaluatorDir, t.TempDir())
+	otherDir := t.TempDir()
+	other := *store.runs[0]
+	other.header = map[string]any{
+		"evaluation_id": "other", "scheduler": map[string]any{"kind": "kube-scheduler", "profile": "OtherScheduler"},
+	}
+	writeRecord(t, otherDir, "other.jsonl", &other)
+
+	code, _, stderr := compareDirs(evaluatorDir, otherDir)
 
 	if code != 1 || !strings.Contains(stderr, "FGD") {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and a message naming FGD as unpaired", code, stderr)
+	}
+}
+
+func TestCompare_FailsWhenADirectoryHasNoRecordsInsteadOfReportingEverythingMatched(t *testing.T) {
+	store, _, _ := runOnSmallInput(t)
+	withRecord := t.TempDir()
+	writeRecord(t, withRecord, "evaluator-fgd.jsonl", store.runs[0])
+	empty := t.TempDir()
+	missing := filepath.Join(t.TempDir(), "no-such-dir")
+
+	for name, dirs := range map[string][2]string{
+		"both empty":            {empty, empty},
+		"original empty":        {withRecord, empty},
+		"evaluator dir missing": {missing, withRecord},
+	} {
+		code, stdout, stderr := compareDirs(dirs[0], dirs[1])
+
+		if code == 0 || stdout != "" {
+			t.Errorf("%s: exit code = %d, stdout = %q, want a failure that compared nothing", name, code, stdout)
+		}
+		if !strings.Contains(stderr, "compare:") {
+			t.Errorf("%s: stderr = %q, want a message", name, stderr)
+		}
 	}
 }
