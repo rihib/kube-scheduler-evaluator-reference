@@ -1057,6 +1057,23 @@ def test_compute_experiment_metrics_averages_the_unallocatable_gpu_fraction_over
     assert metrics.point.unallocatable_gpu_fraction == pytest.approx(0.255)
 
 
+def test_compute_experiment_metrics_averages_over_the_neighbouring_percents_when_no_time_rounds_to_the_percent() -> None:
+    # Nothing rounds to 100: the requested GPUs jump from 98% to 99%, 101% and 102%. The times at 99% and 101%
+    # (0.8 and 0.4 unallocatable) are used, as the original simulator's merge script does; 98% and 102% are not.
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"gpu#0": "1000"})
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["980"])
+    b.create_task(5, "task-2", "instance-2", gpu_shares=["10"])
+    b.create_task(10, "task-3", "instance-3", gpu_shares=["20"])
+    b.create_task(15, "task-4", "instance-4", gpu_shares=["10"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "200"})
+    b.bind(10, "task-3", "instance-3", "node-1", {"gpu#0": "400"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point.unallocatable_gpu_fraction == pytest.approx(0.6)
+
+
 def test_compute_experiment_metrics_sums_the_shares_of_a_task_that_asks_for_several_gpus() -> None:
     b = RecordBuilder()
     b.register_node(0, "node-1", {"gpu#0": "1000", "gpu#1": "1000"})

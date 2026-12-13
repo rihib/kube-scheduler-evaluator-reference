@@ -128,4 +128,8 @@ func TestRun_FlowsFGDAndNameOrderInTheEvaluatorConvertsTheOriginalSimulatorsOutp
 			t.Errorf("the report has no section %q:\n%s", heading, report)
 		}
 	}
+	const unallocatableRow = "| 投入量 100% の時点の割り当てられないGPUの割合 | FGDの論文 | 0.0369 | 0.0369 | 0.0369 | 0.0369 |"
+	if !strings.Contains(string(report), unallocatableRow) {
+		t.Errorf("the report has no row %q (0.0369 is 1 - 0.9631, the allocation the simulator's merge rule reads from testdata/original/fgd/analysis_allo.csv):\n%s", unallocatableRow, report)
+	}
 }
