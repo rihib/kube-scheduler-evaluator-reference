@@ -141,7 +141,7 @@ func (w *lineWriter) pod(rs *appsv1.ReplicaSet, outcomes logOutcomes, indexes ma
 	if alibaba.IsAdded(rs) {
 		jobID = string(alibaba.AddedJobUID)
 	}
-	immutable := taskImmutable{Group: "default", JobID: jobID, ResourceRequest: request, ResourceLimit: limit}
+	immutable := taskImmutable{Group: rs.Namespace, JobID: jobID, ResourceRequest: request, ResourceLimit: limit}
 	if count > 0 {
 		shares := make([]string, count)
 		for i := range shares {

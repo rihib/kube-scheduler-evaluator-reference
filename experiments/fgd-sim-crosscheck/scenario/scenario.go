@@ -65,6 +65,7 @@ func Build(nodesYAML, podsYAML io.Reader, p Params) ([]definition.Event, error) 
 			interval = 0
 		}
 		job := alibaba.NewReplicaSet(pod, 1)
+		job.Namespace = pod.Name
 		delete(job.Spec.Template.Annotations, definition.ExecutionDurationAnnotationKey(consts.UserID))
 		if i >= len(pods) {
 			alibaba.MarkAdded(job)

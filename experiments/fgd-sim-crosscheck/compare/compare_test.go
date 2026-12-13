@@ -16,6 +16,7 @@ type fakeTask struct {
 	allocation map[string]string
 	rejected   bool
 	request    map[string]string
+	group      string
 }
 
 func jsonl(t *testing.T, profile string, idPrefix string, timeOffset int, nodes map[string]map[string]string, tasks []fakeTask) string {
@@ -56,10 +57,14 @@ func jsonl(t *testing.T, profile string, idPrefix string, timeOffset int, nodes 
 		if request == nil {
 			request = map[string]string{"cpu": "2", "memory": "8Gi"}
 		}
+		group := task.group
+		if group == "" {
+			group = "default"
+		}
 		add(map[string]any{
 			"operation": "create_task", "component_id": instance, "task_id": taskID, "state": "instance_status", "after": "pending",
 			"task_immutable": map[string]any{
-				"owner": "", "group": "default", "job_id": task.jobID, "priority": 0,
+				"owner": "", "group": group, "job_id": task.jobID, "priority": 0,
 				"resource_request": request, "resource_limit": request,
 			},
 		})
@@ -234,5 +239,18 @@ func TestParse_RefusesATransitionOfATaskThatWasNeverCreated(t *testing.T) {
 
 	if err == nil || !strings.Contains(err.Error(), "ghost-task") {
 		t.Errorf("error = %v, want one naming the task ghost-task that has no create_task", err)
+	}
+}
+
+func TestCompare_ReportsATaskWhoseGroupIsAnotherPodsName(t *testing.T) {
+	tasks := smallTasks()
+	tasks[0].group, tasks[1].group, tasks[2].group = "pod-a", "pod-b", "pod-c"
+	swapped := smallTasks()
+	swapped[0].group, swapped[1].group, swapped[2].group = "pod-a", "pod-c", "pod-b"
+
+	got := Compare(parse(t, jsonl(t, "FGD", "ev", 0, smallNodes, tasks)), parse(t, jsonl(t, "FGD", "orig", 0, smallNodes, swapped)))
+
+	if got.Matched != 3 || !strings.Contains(got.First, "task 1") || !strings.Contains(got.First, "group") {
+		t.Errorf("Compare = %+v, want task 1's group reported (pod-b against pod-c)", got)
 	}
 }
