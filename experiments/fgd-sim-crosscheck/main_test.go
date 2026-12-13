@@ -91,16 +91,15 @@ func nested(m map[string]any, keys ...string) any {
 	return current
 }
 
-func TestRun_RunWritesOneFGDRecordWhoseHeaderNamesTheEnvironmentTheInputAndTheSettings(t *testing.T) {
+func TestRun_RunWritesAnFGDAndANameOrderRecordWhoseHeadersNameTheEnvironmentTheInputAndTheSettings(t *testing.T) {
 	store, code, stderr := runOnSmallInput(t)
 
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
 	}
-	if len(store.runs) != 1 {
-		t.Fatalf("run count = %d, want 1 (FGD)", len(store.runs))
+	if len(store.runs) != 2 {
+		t.Fatalf("run count = %d, want 2 (FGD, then the name-order scheduler)", len(store.runs))
 	}
-	header := store.runs[0].header
 	wantInput := map[string]any{
 		"id":   "openb_pod_list_small",
 		"seed": "42",
@@ -110,14 +109,17 @@ func TestRun_RunWritesOneFGDRecordWhoseHeaderNamesTheEnvironmentTheInputAndTheSe
 			"delta":       "1s",
 		},
 	}
-	if got := header["input"]; !reflect.DeepEqual(got, wantInput) {
-		t.Errorf("header input = %v, want %v", got, wantInput)
-	}
-	if got := nested(header, "scheduler", "profile"); got != "FGD" {
-		t.Errorf("scheduler profile = %v, want FGD", got)
-	}
-	if got := nested(header, "execution", "caller_commit"); got != "fake-reference-commit" {
-		t.Errorf("caller commit = %v, want the reference commit", got)
+	for i, profile := range []string{"FGD", "NameOrder"} {
+		header := store.runs[i].header
+		if got := header["input"]; !reflect.DeepEqual(got, wantInput) {
+			t.Errorf("run %d: header input = %v, want %v", i, got, wantInput)
+		}
+		if got := nested(header, "scheduler", "profile"); got != profile {
+			t.Errorf("run %d: scheduler profile = %v, want %s", i, got, profile)
+		}
+		if got := nested(header, "execution", "caller_commit"); got != "fake-reference-commit" {
+			t.Errorf("run %d: caller commit = %v, want the reference commit", i, got)
+		}
 	}
 }
 
@@ -126,30 +128,32 @@ func TestRun_RunRejectsEveryPodNoNodeCanHoldAndLeavesNoInstancePending(t *testin
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
 	}
-	if len(store.runs) != 1 {
-		t.Fatalf("run count = %d, want 1", len(store.runs))
+	if len(store.runs) != 2 {
+		t.Fatalf("run count = %d, want 2", len(store.runs))
 	}
 
-	rejected := 0
-	lastStatus := map[string]any{}
-	for _, tr := range store.runs[0].transitions {
-		if tr["state"] != "instance_status" {
-			continue
+	for i, run := range store.runs {
+		rejected := 0
+		lastStatus := map[string]any{}
+		for _, tr := range run.transitions {
+			if tr["state"] != "instance_status" {
+				continue
+			}
+			lastStatus[tr["component_id"].(string)] = tr["after"]
+			if tr["operation"] == "reject" {
+				rejected++
+			}
 		}
-		lastStatus[tr["component_id"].(string)] = tr["after"]
-		if tr["operation"] == "reject" {
-			rejected++
+		if rejected == 0 {
+			t.Errorf("run %d: no instance was rejected, want the pods no node can hold (the input has pods only one node model can hold) to be", i)
 		}
-	}
-	if rejected == 0 {
-		t.Error("no instance was rejected, want the pods no node can hold (the input has pods only one node model can hold) to be")
-	}
-	if len(lastStatus) != 43 {
-		t.Errorf("instances = %d, want 43 (the 28 pods and the 15 added)", len(lastStatus))
-	}
-	for instance, status := range lastStatus {
-		if status != "running" && status != "rejected" {
-			t.Errorf("instance %s ends %v, want running or rejected", instance, status)
+		if len(lastStatus) != 43 {
+			t.Errorf("run %d: instances = %d, want 43 (the 28 pods and the 15 added)", i, len(lastStatus))
+		}
+		for instance, status := range lastStatus {
+			if status != "running" && status != "rejected" {
+				t.Errorf("run %d: instance %s ends %v, want running or rejected", i, instance, status)
+			}
 		}
 	}
 }
