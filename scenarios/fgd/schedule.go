@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fragmentation"
-	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tiebreak"
 
 	apiruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/kubernetes/pkg/scheduler"
@@ -57,7 +56,7 @@ func profile(schedulerName string, opts Options) (schedulerapi.KubeSchedulerProf
 	p.Plugins.Reserve.Enabled = append(p.Plugins.Reserve.Enabled, schedulerapi.Plugin{Name: GPUShareName})
 	p.Plugins.Score = schedulerapi.PluginSet{
 		Disabled: []schedulerapi.Plugin{{Name: "*"}},
-		Enabled:  []schedulerapi.Plugin{{Name: FGDScoreName, Weight: 1}},
+		Enabled:  opts.TieBreak.ScorePlugins(FGDScoreName),
 	}
 	// DefaultBinder is enabled via MultiPoint, so it must be named here to keep it out of
 	// the expanded Bind list, or both binders would run (the first one to succeed wins,
@@ -65,9 +64,6 @@ func profile(schedulerName string, opts Options) (schedulerapi.KubeSchedulerProf
 	p.Plugins.Bind = schedulerapi.PluginSet{
 		Disabled: []schedulerapi.Plugin{{Name: names.DefaultBinder}},
 		Enabled:  []schedulerapi.Plugin{{Name: GPUShareName}},
-	}
-	if opts.TieBreak.IsSet() {
-		p.Plugins.Score.Enabled = append([]schedulerapi.Plugin{{Name: FGDScoreName, Weight: tiebreak.PrimaryWeight}}, opts.TieBreak.Plugins()...)
 	}
 	return p, nil
 }

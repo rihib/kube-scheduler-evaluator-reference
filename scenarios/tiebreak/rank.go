@@ -16,16 +16,16 @@ import (
 )
 
 const (
-	HighName = "TieBreakRankHigh"
-	LowName  = "TieBreakRankLow"
+	highName = "TieBreakRankHigh"
+	lowName  = "TieBreakRankLow"
 
 	maxPrimaryScore = 100
 
 	digitBase          = 100
 	lowWeight          = 1
 	highWeight         = digitBase * lowWeight
-	PrimaryWeight      = digitBase * highWeight
-	maxRankedNodeCount = PrimaryWeight / lowWeight
+	primaryWeight      = digitBase * highWeight
+	maxRankedNodeCount = primaryWeight / lowWeight
 )
 
 type kind int
@@ -53,22 +53,23 @@ func (r Rule) Registry() frameworkruntime.Registry {
 	}
 	keys := &rankKeys{rule: r}
 	return frameworkruntime.Registry{
-		HighName: func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
-			return &rankScorePlugin{name: HighName, handle: h, keys: keys, digit: func(key int64) int64 { return key / digitBase }}, nil
+		highName: func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
+			return &rankScorePlugin{name: highName, handle: h, keys: keys, digit: func(key int64) int64 { return key / digitBase }}, nil
 		},
-		LowName: func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
-			return &rankScorePlugin{name: LowName, handle: h, keys: keys, digit: func(key int64) int64 { return key % digitBase }}, nil
+		lowName: func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
+			return &rankScorePlugin{name: lowName, handle: h, keys: keys, digit: func(key int64) int64 { return key % digitBase }}, nil
 		},
 	}
 }
 
-func (r Rule) Plugins() []schedulerapi.Plugin {
+func (r Rule) ScorePlugins(primary string) []schedulerapi.Plugin {
 	if !r.IsSet() {
-		return nil
+		return []schedulerapi.Plugin{{Name: primary, Weight: 1}}
 	}
 	return []schedulerapi.Plugin{
-		{Name: HighName, Weight: highWeight},
-		{Name: LowName, Weight: lowWeight},
+		{Name: primary, Weight: primaryWeight},
+		{Name: highName, Weight: highWeight},
+		{Name: lowName, Weight: lowWeight},
 	}
 }
 
@@ -144,10 +145,6 @@ type rankScorePlugin struct {
 }
 
 var _ framework.ScorePlugin = &rankScorePlugin{}
-
-func newRankScorePlugin(name string, handle framework.Handle, keys *rankKeys, digit func(key int64) int64) *rankScorePlugin {
-	return &rankScorePlugin{name: name, handle: handle, keys: keys, digit: digit}
-}
 
 func (p *rankScorePlugin) Name() string { return p.name }
 
