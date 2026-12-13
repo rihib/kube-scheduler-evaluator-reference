@@ -14,10 +14,10 @@ const (
 	RankHighName = "FGDRankHigh"
 	RankLowName  = "FGDRankLow"
 
-	fgdScoreWeight     = 10000
-	rankHighWeight     = 100
-	rankLowWeight      = 1
 	rankDigitBase      = 100
+	rankLowWeight      = 1
+	rankHighWeight     = rankDigitBase * rankLowWeight
+	fgdScoreWeight     = rankDigitBase * rankHighWeight
 	maxRankedNodeCount = fgdScoreWeight / rankLowWeight
 )
 
