@@ -20,39 +20,64 @@ import (
 func FragmentationAmount(node NodeState, dist Distribution) float64 {
 	gpuFreeTotal := sumMilli(node.GPUFreeMilli)
 
-	var amount float64
+	var byType [fragTypeCount]float64
 	for _, cw := range dist {
-		switch fragTypeOf(node, cw.Request) {
-		case fragQ3Satisfied:
-			amount += cw.Weight * float64(tooSmallGPUFreeMilli(node, cw.Request))
-		default:
-			amount += cw.Weight * float64(gpuFreeTotal)
+		if t := fragTypeOf(node, cw.Request); t == fragQ3Satisfied {
+			tooSmall := tooSmallGPUFreeMilli(node, cw.Request)
+			byType[fragQ2LackGPU] += roundedProduct(cw.Weight, float64(tooSmall))
+			byType[fragQ3Satisfied] += roundedProduct(cw.Weight, float64(gpuFreeTotal-tooSmall))
+		} else {
+			byType[t] += roundedProduct(cw.Weight, float64(gpuFreeTotal))
+		}
+	}
+
+	var amount float64
+	for t, v := range byType {
+		if fragType(t) != fragQ3Satisfied {
+			amount += v
 		}
 	}
 	return amount
 }
 
+func roundedProduct(a, b float64) float64 {
+	return float64(a * b)
+}
+
 type fragType int
 
 const (
-	fragWasted fragType = iota
+	fragQ1LackBoth fragType = iota
+	fragQ2LackGPU
 	fragQ3Satisfied
+	fragQ4LackCPU
+	fragCPUOnlyFits
+	fragCPUOnlyLacksCPU
+	fragNoAccess
+	fragTypeCount
 )
 
 func fragTypeOf(node NodeState, req Request) fragType {
+	cpuEnough := node.MilliCPUFree >= req.MilliCPU
 	if req.GPUCount == 0 {
-		return fragWasted
+		if cpuEnough {
+			return fragCPUOnlyFits
+		}
+		return fragCPUOnlyLacksCPU
 	}
 	if !gpuTypeMatches(req.GPUType, node.GPUType) {
-		return fragWasted
+		return fragNoAccess
 	}
-	if !canHostOnGPU(node, req) {
-		return fragWasted
+	if canHostOnGPU(node, req) {
+		if cpuEnough {
+			return fragQ3Satisfied
+		}
+		return fragQ4LackCPU
 	}
-	if node.MilliCPUFree < req.MilliCPU {
-		return fragWasted
+	if cpuEnough {
+		return fragQ2LackGPU
 	}
-	return fragQ3Satisfied
+	return fragQ1LackBoth
 }
 
 func gpuTypeMatches(requested, nodeType string) bool {

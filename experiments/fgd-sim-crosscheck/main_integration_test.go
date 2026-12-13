@@ -93,8 +93,15 @@ func TestRun_FlowsFGDInTheEvaluatorConvertsTheOriginalSimulatorsOutputAndMatches
 				t.Fatalf("fragrate could not read the record %s: %v (output: %s)", recordPath, err, out)
 			}
 		}
-		aggregate := exec.Command("uv", "run", filepath.Join(repoRoot, "aggregate", "aggregate.py"),
-			"--records-dir="+dir, "--fragmentation-dir="+seriesDir, "--output-dir="+reportDir)
+		aggregateArgs := []string{
+			"run", filepath.Join(repoRoot, "aggregate", "aggregate.py"),
+			"--records-dir=" + dir, "--fragmentation-dir=" + seriesDir, "--output-dir=" + reportDir,
+			"--report-text=" + filepath.Join(repoRoot, "experiments", "fgd-sim-crosscheck", "report.json"),
+		}
+		if dir == originalDir {
+			aggregateArgs = append(aggregateArgs, "--allocation-table="+filepath.Join(original, "analysis_allo.csv"))
+		}
+		aggregate := exec.Command("uv", aggregateArgs...)
 		if out, err := aggregate.CombinedOutput(); err != nil {
 			t.Fatalf("aggregate.py could not aggregate the records in %s: %v (output: %s)", dir, err, out)
 		}
@@ -104,6 +111,13 @@ func TestRun_FlowsFGDInTheEvaluatorConvertsTheOriginalSimulatorsOutputAndMatches
 		}
 		if !strings.Contains(string(report), "FGD #0") {
 			t.Errorf("the report of %s has no column %q:\n%s", dir, "FGD #0", report)
+		}
+		if !strings.Contains(string(report), "投入量 100% の時点の割り当てられないGPUの割合") {
+			t.Errorf("the report of %s has no row of the unallocatable GPU fraction at 100%% arrival:\n%s", dir, report)
+		}
+		hasAllocation := strings.Contains(string(report), "- 投入量 100% の点の割り当て率の平均: 96.31%")
+		if (dir == originalDir) != hasAllocation {
+			t.Errorf("the report of %s: allocation line present = %v, want %v (96.31 is what the simulator's merge rule reads from testdata/original/fgd/analysis_allo.csv):\n%s", dir, hasAllocation, dir == originalDir, report)
 		}
 	}
 }

@@ -28,7 +28,7 @@ func BuildDistribution(requests []Request) Distribution {
 		if counts[classes[i]] != counts[classes[j]] {
 			return counts[classes[i]] > counts[classes[j]]
 		}
-		return requestLess(classes[i], classes[j])
+		return requestLess(classes[j], classes[i])
 	})
 
 	total := len(requests)
@@ -46,9 +46,10 @@ func BuildDistribution(requests []Request) Distribution {
 	for _, r := range kept {
 		keptTotal += counts[r]
 	}
+	keptShare := float64(keptTotal) / float64(total)
 	dist := make(Distribution, 0, len(kept))
 	for _, r := range kept {
-		dist = append(dist, ClassWeight{Request: r, Weight: float64(counts[r]) / float64(keptTotal)})
+		dist = append(dist, ClassWeight{Request: r, Weight: float64(counts[r]) / float64(total) / keptShare})
 	}
 	return dist
 }
