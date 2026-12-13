@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 )
 
@@ -306,5 +307,62 @@ func TestRun_TellsThatOnlyTheOpenbTraceIsSupportedWhenPodsFileDoesNotStartWithTr
 	want := "run: --pods file name \"pods\" does not start with the openb trace name; this command only supports the openb trace\n"
 	if stderr.String() != want {
 		t.Errorf("stderr = %q, want %q", stderr.String(), want)
+	}
+}
+
+func TestRun_RecordsWhichTasksWereAddedByInflationAsTheJobTheyBelongTo(t *testing.T) {
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+
+	code := run([]string{
+		"--nodes=" + writeTempCSV(t, "nodes.csv", runTestNodesCSV),
+		"--pods=" + writeTempCSV(t, runTestPodsFile, runTestPodsCSV),
+		"--schedulers=fgd",
+	}, &stderr, store.factory, fakeCommit)
+
+	if code != 0 || len(store.runs) != 1 {
+		t.Fatalf("exit code = %d, runs = %d, want 0 and 1 (stderr: %s)", code, len(store.runs), stderr.String())
+	}
+	created, added := 0, 0
+	for _, tr := range store.runs[0].transitions {
+		if tr["operation"] != "create_task" || tr["state"] != "instance_status" {
+			continue
+		}
+		created++
+		immutable, _ := tr["task_immutable"].(map[string]any)
+		if immutable["job_id"] == alibaba.AddedJobUID {
+			added++
+		}
+	}
+	if created <= 2 || added != created-2 {
+		t.Errorf("tasks created = %d, in the added job = %d, want every task but the 2 pods of the input in it (the input has 2 pods and inflation 1.3 adds more)", created, added)
+	}
+}
+
+func TestRun_AddedTasksAskForTheSameRequestDetailAsThePodsTheyCopy(t *testing.T) {
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+
+	code := run([]string{
+		"--nodes=" + writeTempCSV(t, "nodes.csv", runTestNodesCSV),
+		"--pods=" + writeTempCSV(t, runTestPodsFile, runTestPodsCSV),
+		"--schedulers=fgd,tetris",
+	}, &stderr, store.factory, fakeCommit)
+
+	if code != 0 || len(store.runs) != 2 {
+		t.Fatalf("exit code = %d, runs = %d, want 0 and 2 (stderr: %s)", code, len(store.runs), stderr.String())
+	}
+	want := map[string]any{"gpu": map[string]any{"shares": []any{"500"}}}
+	for _, r := range store.runs {
+		for _, tr := range r.transitions {
+			if tr["operation"] != "create_task" || tr["state"] != "instance_status" {
+				continue
+			}
+			immutable, _ := tr["task_immutable"].(map[string]any)
+			if !reflect.DeepEqual(immutable["request_detail"], want) {
+				t.Errorf("%s: request_detail = %v, want %v for every task, copies included (Tetris keys on it)", schedulerProfile(r), immutable["request_detail"], want)
+				return
+			}
+		}
 	}
 }
