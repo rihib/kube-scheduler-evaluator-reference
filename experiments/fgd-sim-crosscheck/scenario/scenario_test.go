@@ -159,3 +159,41 @@ func TestBuild_GivesNoPodAnExecutionDuration(t *testing.T) {
 		}
 	}
 }
+
+func TestBuild_SubmitsEachPodDeltaAfterThePreviousOneAndTheFirstWithTheNodes(t *testing.T) {
+	events := buildSmall(t, Params{Seed: 42, Inflation: 1.3, Delta: 7 * time.Second})
+	if len(nodesOf(events)) == 0 || len(jobsOf(events)) == 0 {
+		t.Fatalf("Build gave %d node events and %d pod events, want both to be at least 1", len(nodesOf(events)), len(jobsOf(events)))
+	}
+
+	var intervals []time.Duration
+	for _, e := range events {
+		intervals = append(intervals, e.Interval())
+	}
+	nodeCount := len(nodesOf(events))
+	for i, interval := range intervals {
+		want := 7 * time.Second
+		if i <= nodeCount {
+			want = 0
+		}
+		if interval != want {
+			t.Errorf("event %d: interval = %v, want %v", i, interval, want)
+		}
+	}
+}
+
+func TestBuild_GivesEachNodeTheNumberOfPodsItsFileGives(t *testing.T) {
+	events := buildSmall(t, testParams)
+	if len(nodesOf(events)) == 0 {
+		t.Fatal("Build gave no node events, want at least 1")
+	}
+
+	for _, n := range nodesOf(events) {
+		if got := n.Status.Capacity.Pods().Value(); got != 1001 {
+			t.Errorf("node %s: pod capacity = %d, want 1001 (the file's)", n.Name, got)
+		}
+		if got := n.Status.Allocatable.Pods().Value(); got != 1001 {
+			t.Errorf("node %s: allocatable pods = %d, want 1001 (the file's)", n.Name, got)
+		}
+	}
+}
