@@ -31,19 +31,19 @@ type Assembly struct {
 
 // Builder assembles a scheduler for a scenario. It receives the scenario's events
 // because a scheduler may be configured from the input it will face (FGD's
-// distribution of arriving tasks), the adapters the run is given because a scheduler
-// may choose devices with them, and the points the run matches FGD to the public
-// implementation at.
-type Builder func(events []definition.Event, adapters []adapter.Adapter, fgdOptions fgd.Options) (Assembly, error)
+// distribution of arriving tasks), and the adapters the run is given because a scheduler
+// may choose devices with them.
+type Builder func(events []definition.Event, adapters []adapter.Adapter) (Assembly, error)
 
 // Registry maps a scheduler's name to how it is assembled.
 type Registry map[string]Builder
 
 // DefaultRegistry returns the schedulers every experiment can choose from: "fgd",
-// "tetris", and "default" (kube-scheduler's own default profile).
-func DefaultRegistry() Registry {
+// "tetris", and "default" (kube-scheduler's own default profile). fgdOptions are the
+// points the run matches FGD to the public implementation at; only "fgd" uses them.
+func DefaultRegistry(fgdOptions fgd.Options) Registry {
 	return Registry{
-		"fgd": func(events []definition.Event, _ []adapter.Adapter, fgdOptions fgd.Options) (Assembly, error) {
+		"fgd": func(events []definition.Event, _ []adapter.Adapter) (Assembly, error) {
 			requests, err := fgd.RequestsFromEvents(events)
 			if err != nil {
 				return Assembly{}, err
@@ -55,10 +55,10 @@ func DefaultRegistry() Registry {
 			}
 			return KubeScheduler("FGD", name, registry, opts...), nil
 		},
-		"tetris": func(_ []definition.Event, adapters []adapter.Adapter, _ fgd.Options) (Assembly, error) {
+		"tetris": func(_ []definition.Event, adapters []adapter.Adapter) (Assembly, error) {
 			return Custom("Tetris", "tetris", tetris.New(adapters...)), nil
 		},
-		"default": func([]definition.Event, []adapter.Adapter, fgd.Options) (Assembly, error) {
+		"default": func([]definition.Event, []adapter.Adapter) (Assembly, error) {
 			return KubeScheduler("kube-scheduler default profile", "default-scheduler", nil), nil
 		},
 	}
