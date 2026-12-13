@@ -311,6 +311,18 @@ func TestRun_NameOrderPutsASharedGPUPodOnTheGPUWithTheLeastFreeShareThatStillFit
 	}
 }
 
+func TestRun_NameOrderPutsASharedGPUPodOnAGPUWhoseFreeShareIsExactlyWhatItAsksFor(t *testing.T) {
+	allocations := nameOrderAllocationsOnOneNode(t, 2, []gpuPod{{"p700", 1, 700}, {"p300", 1, 300}}, "2", "0.5")
+
+	want := []any{
+		map[string]any{"cpu": "1", "gpu#0": "700", "memory": "1Gi"},
+		map[string]any{"cpu": "1", "gpu#0": "300", "memory": "1Gi"},
+	}
+	if !reflect.DeepEqual(allocations, want) {
+		t.Errorf("allocations in the order the pods were tried (700, then 300 milli) = %v, want %v (the 300 milli pod takes GPU 0, whose 300 milli free is exactly what it asks for, not the idle GPU 1)", allocations, want)
+	}
+}
+
 func TestRun_NameOrderPutsAPodAskingForSeveralGPUsOnGPUsNobodyUses(t *testing.T) {
 	allocations := nameOrderAllocationsOnOneNode(t, 3, []gpuPod{{"p300", 1, 300}, {"pair", 2, 600}}, "1", "0.5")
 
