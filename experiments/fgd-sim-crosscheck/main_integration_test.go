@@ -35,10 +35,14 @@ func recordFiles(t *testing.T, dir string) []string {
 	return files
 }
 
-func TestRun_FlowsFGDInTheEvaluatorConvertsTheOriginalSimulatorsOutputAndMatchesThemAllThroughToAggregation(t *testing.T) {
+func TestRun_FlowsFGDAndNameOrderInTheEvaluatorConvertsTheOriginalSimulatorsOutputAndMatchesThemAllThroughToAggregation(t *testing.T) {
 	repoRoot := absolute(t, filepath.Join("..", ".."))
 	input := absolute(t, filepath.Join("testdata", "openb_pod_list_small"))
 	original := absolute(t, filepath.Join("testdata", "original", "fgd"))
+	schedulers := []struct{ name, profile, original string }{
+		{"fgd", "FGD", original},
+		{"name-order", "NameOrder", absolute(t, filepath.Join("testdata", "original", "name-order"))},
+	}
 	nodesPath := filepath.Join(input, "openb_node_list_gpu_node.yaml")
 	podsPath := filepath.Join(input, "openb_pod_list_small.yaml")
 	gitrepo.Init(t)
@@ -49,18 +53,20 @@ func TestRun_FlowsFGDInTheEvaluatorConvertsTheOriginalSimulatorsOutputAndMatches
 	if code := run([]string{"run", "--nodes=" + nodesPath, "--pods=" + podsPath, "--out=" + evaluatorDir}, &stdout, &stderr, nil, nil); code != 0 {
 		t.Fatalf("run: exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}
-	if code := run([]string{
-		"convert", "--nodes=" + nodesPath, "--pods=" + podsPath,
-		"--log=" + filepath.Join(original, "log.txt"), "--snapshot=" + filepath.Join(original, "pod-snapshot.yaml"),
-		"--scheduler=fgd", "--original-commit=" + originalSimulatorCommit, "--out=" + originalDir,
-	}, &stdout, &stderr, nil, nil); code != 0 {
-		t.Fatalf("convert: exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	for _, sch := range schedulers {
+		if code := run([]string{
+			"convert", "--nodes=" + nodesPath, "--pods=" + podsPath,
+			"--log=" + filepath.Join(sch.original, "log.txt"), "--snapshot=" + filepath.Join(sch.original, "pod-snapshot.yaml"),
+			"--scheduler=" + sch.name, "--original-commit=" + originalSimulatorCommit, "--out=" + originalDir,
+		}, &stdout, &stderr, nil, nil); code != 0 {
+			t.Fatalf("convert %s: exit code = %d, want 0 (stderr: %s)", sch.name, code, stderr.String())
+		}
 	}
-	if got := len(recordFiles(t, evaluatorDir)); got != 1 {
-		t.Fatalf("the evaluator's records = %d, want 1", got)
+	if got := len(recordFiles(t, evaluatorDir)); got != len(schedulers) {
+		t.Fatalf("the evaluator's records = %d, want %d (one per scheduler)", got, len(schedulers))
 	}
-	if got := len(recordFiles(t, originalDir)); got != 1 {
-		t.Fatalf("the original simulator's records = %d, want 1", got)
+	if got := len(recordFiles(t, originalDir)); got != len(schedulers) {
+		t.Fatalf("the original simulator's records = %d, want %d (one per scheduler)", got, len(schedulers))
 	}
 
 	stdout.Reset()
@@ -68,14 +74,16 @@ func TestRun_FlowsFGDInTheEvaluatorConvertsTheOriginalSimulatorsOutputAndMatches
 	if code != 0 {
 		t.Errorf("compare: exit code = %d, want 0 (the records match) (stdout: %s)", code, stdout.String())
 	}
-	summary := regexp.MustCompile(`FGD: compared (\d+) records, (\d+) matched`).FindStringSubmatch(stdout.String())
-	if summary == nil {
-		t.Fatalf("compare printed no summary of FGD: %s", stdout.String())
-	}
-	compared, _ := strconv.Atoi(summary[1])
-	matched, _ := strconv.Atoi(summary[2])
-	if compared == 0 || matched != compared {
-		t.Errorf("FGD: compared %d, matched %d, want all of a non-zero number matched (stdout: %s)", compared, matched, stdout.String())
+	for _, sch := range schedulers {
+		summary := regexp.MustCompile(sch.profile + `: compared (\d+) records, (\d+) matched`).FindStringSubmatch(stdout.String())
+		if summary == nil {
+			t.Fatalf("compare printed no summary of %s: %s", sch.profile, stdout.String())
+		}
+		compared, _ := strconv.Atoi(summary[1])
+		matched, _ := strconv.Atoi(summary[2])
+		if compared == 0 || matched != compared {
+			t.Errorf("%s: compared %d, matched %d, want all of a non-zero number matched (stdout: %s)", sch.profile, compared, matched, stdout.String())
+		}
 	}
 
 	fragrate := filepath.Join(t.TempDir(), "fragrate")
