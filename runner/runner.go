@@ -51,6 +51,12 @@ type Params struct {
 	// instead of one inside the evaluator.
 	External bool
 
+	// ConfiguredSchedulers are common schedulers an experiment assembles itself, each
+	// replacing the common one of the same name (FGD matched to the public
+	// implementation, for example). A name that is not a common scheduler's, or one with
+	// capitals, is refused.
+	ConfiguredSchedulers Registry
+
 	FGD fgd.Options
 
 	// MetricsURL is where metrics are sent. Empty means no metrics are sent.

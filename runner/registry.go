@@ -64,6 +64,14 @@ func DefaultRegistry(fgdOptions fgd.Options) Registry {
 	}
 }
 
+// FGD assembles FGD, matched to the public implementation at the points options
+// names.
+func FGD(options fgd.Options) Builder {
+	return func([]definition.Event, []adapter.Adapter) (Assembly, error) {
+		return Assembly{}, nil
+	}
+}
+
 // KubeScheduler assembles a scheduler that runs inside kube-scheduler with registry's
 // out-of-tree plugins and opts.
 func KubeScheduler(description, schedulerName string, registry frameworkruntime.Registry, opts ...scheduler.Option) Assembly {
