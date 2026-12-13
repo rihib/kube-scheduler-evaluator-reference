@@ -96,18 +96,18 @@ func run(
 	}
 
 	return runner.Run(context.Background(), runner.Params{
-		Scenario:            runner.Scenario{Name: scenarioName(*inflation, fgdOptions), Events: events},
-		Schedulers:          runner.ParseSchedulers(*schedulers),
-		Iterations:          *iterations,
-		OutDir:              *outDir,
-		Identity:            scenario.Identity(inputID, params),
-		Adapters:            []adapter.Adapter{alibaba.Adapter{}},
-		MetricsURL:          *metricsURL,
-		External:            *external,
-		FGD:                 fgdOptions,
-		RecordWriterFactory: recordWriterFactory,
-		ReferenceCommit:     referenceCommitProvider,
-		Stderr:              stderr,
+		Scenario:             runner.Scenario{Name: scenarioName(*inflation, fgdOptions), Events: events},
+		Schedulers:           runner.ParseSchedulers(*schedulers),
+		Iterations:           *iterations,
+		OutDir:               *outDir,
+		Identity:             scenario.Identity(inputID, params),
+		Adapters:             []adapter.Adapter{alibaba.Adapter{}},
+		MetricsURL:           *metricsURL,
+		External:             *external,
+		ConfiguredSchedulers: runner.Registry{"fgd": runner.FGD(fgdOptions)},
+		RecordWriterFactory:  recordWriterFactory,
+		ReferenceCommit:      referenceCommitProvider,
+		Stderr:               stderr,
 	})
 }
 

@@ -13,7 +13,6 @@ import (
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/consts"
-	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 	appsv1 "k8s.io/api/apps/v1"
@@ -56,8 +55,6 @@ type Params struct {
 	// implementation, for example). A name that is not a common scheduler's, or one with
 	// capitals, is refused.
 	ConfiguredSchedulers Registry
-
-	FGD fgd.Options
 
 	// MetricsURL is where metrics are sent. Empty means no metrics are sent.
 	MetricsURL string
@@ -163,7 +160,13 @@ func (p Params) selectSchedulers() (selected []selectedScheduler, code int, err 
 	if len(p.Schedulers) == 0 {
 		return nil, 2, errors.New("no scheduler was named")
 	}
-	registry := DefaultRegistry(p.FGD)
+	registry := DefaultRegistry()
+	for name, build := range p.ConfiguredSchedulers {
+		if _, common := registry[name]; !common {
+			return nil, 2, fmt.Errorf("the configured scheduler %q is not a common scheduler (known: %s)", name, strings.Join(registry.names(), ", "))
+		}
+		registry[name] = build
+	}
 	for name, build := range p.ExtraSchedulers {
 		if name != strings.ToLower(name) {
 			return nil, 2, fmt.Errorf("the added scheduler %q cannot be chosen: names must be lower-case", name)
