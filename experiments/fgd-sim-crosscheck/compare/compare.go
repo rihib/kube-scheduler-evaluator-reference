@@ -76,9 +76,10 @@ func Parse(r io.Reader) (Record, error) {
 		default:
 			i, ok := taskIndex[l.TaskID]
 			if !ok {
-				continue
+				return Record{}, fmt.Errorf("compare.Parse: line %d: operation %s of task %q, which has no create_task before it", n, l.Operation, l.TaskID)
 			}
 			switch {
+			case l.Operation == "create_task" && l.State == "assigned_node":
 			case l.Operation == "assign_node" && l.State == "assigned_node":
 				rec.tasks[i]["node"] = l.After
 			case l.Operation == "assign_node" && l.State == "allocated_resource":
@@ -87,6 +88,8 @@ func Parse(r io.Reader) (Record, error) {
 				rec.tasks[i]["final"] = l.After
 			case l.Operation == "reject":
 				rec.tasks[i]["final"] = l.After
+			default:
+				return Record{}, fmt.Errorf("compare.Parse: line %d: operation %s on state %s is not one this comparison knows", n, l.Operation, l.State)
 			}
 		}
 	}
