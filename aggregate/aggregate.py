@@ -429,7 +429,13 @@ def _parse_args(argv: list[str]):
         "where each metric comes from, the predictions and the limitations. Without it, the report has "
         "a neutral title and neither predictions nor limitations.",
     )
-    parser.add_argument("--allocation-table", default=None)
+    parser.add_argument(
+        "--allocation-table",
+        default=None,
+        help="analysis_allo.csv, the allocation table the original simulator's analysis script (scripts/analysis.py) "
+        "wrote from a log. The report then gives the allocation ratio it holds at 100% arrival, read the way the "
+        "simulator's own merge script reads it.",
+    )
     return parser.parse_args(argv)
 
 
@@ -495,6 +501,40 @@ def _read_fragmentation_rows(path: Path) -> list[FragmentationRow] | None:
         # that is not a number. The error names the file instead of leaving a traceback.
         print(f"error: failed to parse the fragmentation series from {path}: {e}", file=sys.stderr)
     return None
+
+
+@dataclass(frozen=True)
+class AllocationSample:
+    """One scheduled pod's row of the original simulator's allocation table."""
+
+    arrived_gpu_milli: int
+    used_gpu_milli: int
+    total_gpus: int
+
+
+def parse_allocation_table(text: str) -> list[AllocationSample]:
+    """Reads analysis_allo.csv the way the original simulator's merge script does: the part of a
+    column name after its last "-" names the quantity, and the first row's total_gpus is the capacity."""
+    rows = csv.DictReader(io.StringIO(text))
+    samples = []
+    for row in rows:
+        by_name = {name.split("-")[-1]: value for name, value in row.items()}
+        samples.append(AllocationSample(int(by_name["arrived_gpu_milli"]), int(by_name["used_gpu_milli"]), int(by_name["total_gpus"])))
+    return samples
+
+
+def allocation_at_arrival(samples: Sequence[AllocationSample], arrival_percent: int) -> float | None:
+    """The mean allocation ratio (percent of the GPU capacity in use) of the samples at which
+    arrived GPU requests, as a percent of the capacity rounded to an integer, are arrival_percent."""
+    capacity = samples[0].total_gpus
+    at_arrival = [
+        round(sample.used_gpu_milli / capacity / 10, 2)
+        for sample in samples
+        if round(sample.arrived_gpu_milli / capacity / 10, 0) == arrival_percent
+    ]
+    if not at_arrival:
+        return None
+    return float(np.round(np.mean(at_arrival), 2))
 
 
 def _read_report_text(path: str | None) -> ReportText | None:
@@ -580,9 +620,13 @@ def run(
     if runs is None:
         return 1
 
+    allocation = None
+    if args.allocation_table:
+        allocation = allocation_at_arrival(parse_allocation_table(Path(args.allocation_table).read_text(encoding="utf-8")), 100)
+
     writer = writer_factory(Path(args.output_dir))
     try:
-        writer.write_text("report.md", render_report(runs, report_text, seed=args.seed))
+        writer.write_text("report.md", render_report(runs, report_text, seed=args.seed, allocation=allocation))
     except OSError as e:
         # Only a failure to write the files themselves is reported as "the report command
         # failed": a bug inside metrics computation propagates and crashes instead of being
@@ -1303,7 +1347,12 @@ def _render_predictions(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], t
     return lines
 
 
-def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int) -> str:
+def _render_allocation(allocation: float | None) -> list[str]:
+    value = "n/a" if allocation is None else f"{allocation:.2f}%"
+    return ["## 付属の結果と照らす値", "", f"- 投入量 100% の点の割り当て率の平均: {value}", ""]
+
+
+def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int, allocation: float | None = None) -> str:
     """Renders the report of runs, in any number of schedulers and iterations: every run's
     metrics, the difference between each pair of schedulers, and the predictions and
     limitations the experiment wrote."""
@@ -1313,6 +1362,8 @@ def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int) ->
     lines = [f"# {text.title}", ""]
     lines += _render_metrics_table(ordered, shown, text)
     lines += _render_differences(ordered, shown, seed=seed)
+    if allocation is not None:
+        lines += _render_allocation(allocation)
     if text.predictions:
         lines += _render_predictions(ordered, rows, text, seed=seed)
     if text.limitations:
