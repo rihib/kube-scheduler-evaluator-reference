@@ -537,15 +537,18 @@ def allocation_at_arrival(samples: Sequence[AllocationSample], arrival_percent: 
     return float(np.round(np.mean(at_arrival), 2))
 
 
-def _read_allocation(path: str) -> AllocationReading | None:
+class AllocationTableError(Exception):
+    pass
+
+
+def _read_allocation(path: str) -> AllocationReading:
     try:
         samples = parse_allocation_table(Path(path).read_text(encoding="utf-8"))
         return AllocationReading(allocation_at_arrival(samples, 100))
     except OSError as e:
-        print(f"error: failed to read the allocation table from {path}: {e}", file=sys.stderr)
+        raise AllocationTableError(f"error: failed to read the allocation table from {path}: {e}") from e
     except (KeyError, ValueError, IndexError) as e:
-        print(f"error: failed to parse the allocation table from {path}: {e!r}", file=sys.stderr)
-    return None
+        raise AllocationTableError(f"error: failed to parse the allocation table from {path}: {e!r}") from e
 
 
 def _read_report_text(path: str | None) -> ReportText | None:
@@ -633,8 +636,10 @@ def run(
 
     allocation: AllocationReading | None = None
     if args.allocation_table:
-        allocation = _read_allocation(args.allocation_table)
-        if allocation is None:
+        try:
+            allocation = _read_allocation(args.allocation_table)
+        except AllocationTableError as e:
+            print(e, file=sys.stderr)
             return 1
 
     writer = writer_factory(Path(args.output_dir))
