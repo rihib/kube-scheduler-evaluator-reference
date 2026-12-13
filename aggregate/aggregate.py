@@ -1237,10 +1237,6 @@ def _by_environment(runs: Sequence[RunMetrics]) -> dict[str, dict[str, dict[int,
     return dict(sorted(by_environment.items()))
 
 
-def _in_environment(environment: str, text: str, *, several: bool) -> str:
-    return f"{environment}: {text}" if several else text
-
-
 def _difference(row: MetricRow, left: dict[int, ExperimentMetrics], right: dict[int, ExperimentMetrics], *, seed: int) -> DiffResult | None:
     """The difference of a metric, left minus right, over the iterations both schedulers
     have: the difference itself for one iteration, a bootstrap confidence interval for more.
@@ -1280,7 +1276,7 @@ def _render_differences(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], *
     ]
     for environment, by_scheduler in by_environment.items():
         for left, right in itertools.combinations(sorted(by_scheduler), 2):
-            lines += [f"### {_in_environment(environment, f'{left} − {right}', several=several)}", "", "| 指標 | 差 |", "| --- | --- |"]
+            lines += [f"### {environment + ': ' if several else ''}{left} − {right}", "", "| 指標 | 差 |", "| --- | --- |"]
             for row in rows:
                 diff = _difference(row, by_scheduler[left], by_scheduler[right], seed=seed)
                 lines.append(f"| {row.label} | {_format_diff(diff) if diff else 'n/a'} |")

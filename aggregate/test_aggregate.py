@@ -1128,7 +1128,6 @@ def _arriving_around_100_percent_with_changing_state() -> RecordBuilder:
 
 
 def test_compute_experiment_metrics_averages_every_point_metric_over_the_times_that_round_to_the_percent() -> None:
-    # 1992, 2000 and 2004 of the 2000 requested milli (99.6%, 100% and 100.2%) are the times that round to 100.
     rows = [_frag_row(0, 500, 1000, 0), _frag_row(7, 100, 1000, 0), _frag_row(12, 400, 1000, 0)]
 
     metrics = aggregate.compute_experiment_metrics(
@@ -1379,7 +1378,6 @@ def test_run_gives_the_metrics_of_every_scheduler_and_iteration_and_the_differen
 
 
 def _environment_texts(*runs: tuple[str, str, int]) -> list[tuple[Path, str]]:
-    """The records of runs, each (environment, scheduler profile, second at which its one Pod is placed)."""
     texts = []
     for environment, profile, placed_at in runs:
         b = RecordBuilder()
