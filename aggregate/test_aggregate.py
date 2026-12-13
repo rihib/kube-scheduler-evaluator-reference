@@ -422,11 +422,12 @@ class FakeReportWriter:
         self.blobs[relpath] = content
 
 
-def _run_record_text(scheduler_profile: str, rho: float, builder: RecordBuilder, iteration: int = 0) -> str:
+def _run_record_text(scheduler_profile: str, rho: float, builder: RecordBuilder, iteration: int = 0, environment: str | None = None) -> str:
+    params = {"rho": str(rho)} if environment is None else {"rho": str(rho), "environment": environment}
     header = sample_header(
         iteration=iteration,
         scheduler={"profile": scheduler_profile},
-        input={**sample_header()["input"], "params": {"rho": str(rho)}},
+        input={**sample_header()["input"], "params": params},
     )
     return record_text(
         header,
@@ -1290,6 +1291,76 @@ def test_run_gives_the_metrics_of_every_scheduler_and_iteration_and_the_differen
     assert "FGD − Tetris" in differences
     # Two iterations give a confidence interval of the difference (here it has no spread).
     assert "[3.0000, 3.0000]" in differences
+
+
+def _environment_texts(*runs: tuple[str, str, int]) -> list[tuple[Path, str]]:
+    """The records of runs, each (environment, scheduler profile, second at which its one Pod is placed)."""
+    texts = []
+    for environment, profile, placed_at in runs:
+        b = RecordBuilder()
+        b.create_task(0, "task-1", "instance-1")
+        b.create_task(10, "task-2", "instance-2")
+        b.bind(placed_at, "task-1", "instance-1", "node-1", {"cpu": "1"})
+        texts.append((Path(f"{environment}-{profile}.jsonl"), _run_record_text(profile, 1.0, b, environment=environment)))
+    return texts
+
+
+def _table_values(report: str, label: str) -> list[str]:
+    line = next(line for line in report.split("## スケジューラの間の差")[0].splitlines() if line.startswith(f"| {label} |"))
+    return [c.strip() for c in line.strip("|").split("|")[2:]]
+
+
+_TWO_ENVIRONMENTS = (
+    ("original-simulator", "FGD", 4),
+    ("original-simulator", "NameOrder", 1),
+    ("evaluator", "FGD", 5),
+    ("evaluator", "NameOrder", 3),
+)
+
+
+def test_run_keeps_the_records_of_the_same_scheduler_and_iteration_apart_when_they_come_from_different_environments() -> None:
+    report = _report_of(_environment_texts(*_TWO_ENVIRONMENTS))
+
+    header = next(line for line in report.splitlines() if line.startswith("| 指標 | 出どころ |"))
+    assert [c.strip() for c in header.strip("|").split("|")[2:]] == [
+        "evaluator FGD #0",
+        "evaluator NameOrder #0",
+        "original-simulator FGD #0",
+        "original-simulator NameOrder #0",
+    ]
+    assert _table_values(report, "待機時間(秒)") == ["5.0000", "3.0000", "4.0000", "1.0000"]
+
+
+def test_run_gives_the_difference_between_the_schedulers_in_each_environment() -> None:
+    report = _report_of(_environment_texts(*_TWO_ENVIRONMENTS))
+
+    differences = report.split("## スケジューラの間の差")[1]
+    evaluator = differences.split("### evaluator: FGD − NameOrder")[1].split("### original-simulator")[0]
+    original = differences.split("### original-simulator: FGD − NameOrder")[1]
+    assert "| 待機時間(秒) | 2.0000 |" in evaluator
+    assert "| 待機時間(秒) | 3.0000 |" in original
+
+
+def test_run_says_a_prediction_in_each_environment(tmp_path: Path) -> None:
+    report_text = _write_report_text(tmp_path / "report.json", predictions={"items": [_prediction(left="FGD", right="NameOrder")]})
+
+    report = _report_of(_environment_texts(*_TWO_ENVIRONMENTS), "--report-text", str(report_text))
+
+    assert "- P1（evaluator）: c — 差 2.0000（NameOrderの方が小さい）" in report
+    assert "- P1（original-simulator）: c — 差 3.0000（NameOrderの方が小さい）" in report
+
+
+def test_run_fails_when_two_records_are_the_same_scheduler_iteration_and_environment(capsys: pytest.CaptureFixture[str]) -> None:
+    texts = _environment_texts(("evaluator", "FGD", 4), ("evaluator", "FGD", 5))
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused"],
+        read_record_texts=lambda _: texts,
+        writer_factory=lambda _: FakeReportWriter(),
+    )
+
+    assert code == 1
+    assert "evaluator" in capsys.readouterr().err
 
 
 def test_run_pairs_the_iterations_by_their_number_whatever_order_the_records_come_in() -> None:
