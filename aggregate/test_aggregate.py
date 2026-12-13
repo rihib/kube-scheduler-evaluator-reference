@@ -1098,6 +1098,20 @@ def test_compute_experiment_metrics_does_not_count_a_rejected_task_as_waiting() 
     assert metrics.point.waiting_task_count == 1
 
 
+def test_compute_experiment_metrics_keeps_a_task_waiting_when_a_reject_line_is_not_about_its_status() -> None:
+    b = _two_gpu_cluster()
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+    b.create_task(3, "task-2", "instance-2", gpu_shares=["500"])
+    b.create_task(5, "task-3", "instance-3", gpu_shares=["500"])
+    b._write(5, "reject", "instance-3", task_id="task-3", state="assigned_node", before=None, after=None)
+    b.bind(8, "task-2", "instance-2", "node-2", {"gpu#0": "500"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point.waiting_task_count == 2
+
+
 def test_compute_experiment_metrics_unplaceable_free_stops_once_the_waiting_task_is_rejected() -> None:
     b = RecordBuilder()
     b.register_node(0, "node-1", {"cpu": "5"})
