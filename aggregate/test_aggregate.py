@@ -325,6 +325,10 @@ class RecordBuilder:
         self._write(time, "release", node_id, task_id=task_id, state="allocated_resource", state_key=instance_id, before=allocated, after=None)
         return self
 
+    def reject(self, time, task_id, instance_id) -> RecordBuilder:
+        self._write(time, "reject", instance_id, task_id=task_id, state="instance_status", before="pending", after="rejected")
+        return self
+
     def deregister_node(self, time, node_id) -> RecordBuilder:
         self._write(time, "deregister_node", node_id, state="node_information", before=True, after=None)
         return self
@@ -1078,6 +1082,47 @@ def test_compute_experiment_metrics_counts_the_tasks_waiting_at_the_point() -> N
     metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
 
     assert metrics.point.waiting_task_count == 2
+
+
+def test_compute_experiment_metrics_does_not_count_a_rejected_task_as_waiting() -> None:
+    b = _two_gpu_cluster()
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+    b.create_task(3, "task-2", "instance-2", gpu_shares=["500"])
+    b.create_task(5, "task-3", "instance-3", gpu_shares=["500"])
+    b.reject(5, "task-3", "instance-3")
+    b.bind(8, "task-2", "instance-2", "node-2", {"gpu#0": "500"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point.waiting_task_count == 1
+
+
+def test_compute_experiment_metrics_keeps_a_task_waiting_when_a_reject_line_is_not_about_its_status() -> None:
+    b = _two_gpu_cluster()
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+    b.create_task(3, "task-2", "instance-2", gpu_shares=["500"])
+    b.create_task(5, "task-3", "instance-3", gpu_shares=["500"])
+    b._write(5, "reject", "instance-3", task_id="task-3", state="assigned_node", before=None, after=None)
+    b.bind(8, "task-2", "instance-2", "node-2", {"gpu#0": "500"})
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point.waiting_task_count == 2
+
+
+def test_compute_experiment_metrics_unplaceable_free_stops_once_the_waiting_task_is_rejected() -> None:
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"cpu": "5"})
+    b.register_node(0, "node-2", {"cpu": "5"})
+    b.create_task(0, "task-1", "instance-1", cpu="8")
+    b.reject(5, "task-1", "instance-1")
+    b.create_task(20, "task-2", "instance-2", cpu="0")  # 投入期間の終わり
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.unplaceable_free["cpu"] == pytest.approx(50.0)
 
 
 def test_compute_experiment_metrics_counts_the_tasks_completed_up_to_and_including_the_time_of_the_point() -> None:
