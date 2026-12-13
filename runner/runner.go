@@ -57,6 +57,10 @@ type Params struct {
 	// capitals, is refused.
 	ConfiguredSchedulers Registry
 
+	// UnschedulablePolicy is what every run does with a Pod no node can hold: keep it
+	// waiting (the zero value) or reject it.
+	UnschedulablePolicy definition.UnschedulablePolicy
+
 	// MetricsURL is where metrics are sent. Empty means no metrics are sent.
 	MetricsURL string
 

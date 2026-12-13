@@ -669,3 +669,59 @@ func TestRun_ExternalModeRefusesASchedulerAnExperimentAdds(t *testing.T) {
 		t.Errorf("stderr = %q, want it to name added", stderr.String())
 	}
 }
+
+func oneNodeOnePodThatDoesNotFitScenario() Scenario {
+	s := oneNodeOnePodScenario()
+	job := s.Events[1].Object().(*appsv1.ReplicaSet)
+	delete(job.Spec.Template.Annotations, definition.ExecutionDurationAnnotationKey(consts.UserID))
+	cpu := resource.MustParse("8000m")
+	job.Spec.Template.Spec.Containers[0].Resources = corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{corev1.ResourceCPU: cpu},
+		Limits:   corev1.ResourceList{corev1.ResourceCPU: cpu},
+	}
+	return s
+}
+
+func rejectLines(r *fakeRun) []map[string]any {
+	var rejects []map[string]any
+	for _, tr := range r.transitions {
+		if tr["operation"] == "reject" {
+			rejects = append(rejects, tr)
+		}
+	}
+	return rejects
+}
+
+func TestRun_RejectsAPodNoNodeCanHoldWhenTheExperimentChoosesToReject(t *testing.T) {
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+	params := baseParams(store, &stderr, "fgd")
+	params.Scenario = oneNodeOnePodThatDoesNotFitScenario()
+	params.UnschedulablePolicy = definition.RejectUnschedulable
+
+	code := Run(context.Background(), params)
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	rejects := rejectLines(store.runs[0])
+	if len(rejects) != 1 || rejects[0]["before"] != "pending" || rejects[0]["after"] != "rejected" {
+		t.Errorf("reject lines = %+v, want one that moves the instance from pending to rejected", rejects)
+	}
+}
+
+func TestRun_KeepsAPodNoNodeCanHoldWaitingWhenTheExperimentDoesNotChoose(t *testing.T) {
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+	params := baseParams(store, &stderr, "fgd")
+	params.Scenario = oneNodeOnePodThatDoesNotFitScenario()
+
+	code := Run(context.Background(), params)
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	if rejects := rejectLines(store.runs[0]); len(rejects) != 0 {
+		t.Errorf("reject lines = %+v, want none", rejects)
+	}
+}
