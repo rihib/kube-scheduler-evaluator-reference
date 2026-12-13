@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -207,5 +208,47 @@ func TestRun_RefusesAnUnknownEntry(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "run") {
 		t.Errorf("stderr = %q, want it to name the entries", stderr.String())
+	}
+}
+
+func writeFile(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("failed to write %s: %v", path, err)
+	}
+	return path
+}
+
+func TestRun_RunPlacesAPodOnTheNodeWithTheSmallestNameAmongEqualScoresOfMoreNodesThanOneScoringPassCovers(t *testing.T) {
+	var nodes strings.Builder
+	for i := 0; i < 250; i++ {
+		nodes.WriteString(fmt.Sprintf("apiVersion: v1\nkind: Node\nmetadata:\n  name: n%03d\nstatus:\n  capacity:\n    alibabacloud.com/gpu-count: '1'\n    cpu: 8000m\n    memory: 8192Mi\n    pods: '110'\n---\n", i))
+	}
+	pod := "apiVersion: v1\nkind: Pod\nmetadata:\n  name: gpu\n  annotations:\n    alibabacloud.com/gpu-count: '1'\n    alibabacloud.com/gpu-milli: '1000'\nspec:\n  containers:\n  - name: main\n    resources:\n      requests:\n        cpu: 1000m\n        memory: 1024Mi\n"
+	store := &fakeRecordStore{}
+	var stdout, stderr bytes.Buffer
+
+	code := run([]string{
+		"run", "--nodes=" + writeFile(t, "openb_nodes.yaml", nodes.String()), "--pods=" + writeFile(t, "openb_pods.yaml", pod),
+		"--seed=5", "--inflation=0.02",
+	}, &stdout, &stderr, store.factory, fakeCommit)
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	var smallest, placedOn string
+	for _, tr := range store.runs[0].transitions {
+		switch {
+		case tr["operation"] == "register_node" && tr["state"] == "node_information":
+			if name := tr["component_id"].(string); smallest == "" || name < smallest {
+				smallest = name
+			}
+		case tr["operation"] == "assign_node" && tr["state"] == "assigned_node" && placedOn == "":
+			placedOn = tr["after"].(string)
+		}
+	}
+	if placedOn != smallest {
+		t.Errorf("the first pod was placed on %q, want %q (the node with the smallest name)", placedOn, smallest)
 	}
 }
