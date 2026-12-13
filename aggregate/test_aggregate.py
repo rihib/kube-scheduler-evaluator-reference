@@ -1818,3 +1818,25 @@ def test_run_writes_the_report_to_a_real_output_dir_from_real_records_and_series
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
+
+
+# --- run: the allocation table FGD's analysis wrote from the original simulator's log ---
+
+
+def _write_allocation_table(path: Path, total_gpus: int, samples: list[tuple[int, int]]) -> Path:
+    """The table scripts/analysis.py of the original simulator writes as analysis_allo.csv: one column
+    per quantity, named after the log it came from, one row per scheduled pod (arrived, used GPU milli)."""
+    prefix = "cc_owdefault_dr0.0_pe_tn1.3_ts42_if1.0_md2e04.yaml_sc_FGD1000_deshare_gsFGDScore_mdaf9c.yaml"
+    lines = [",".join(f"{prefix}-{name}" for name in ("used_nodes", "used_gpus", "used_gpu_milli", "total_gpus", "arrived_gpu_milli"))]
+    lines += [f"1,1,{used},{total_gpus},{arrived}" for arrived, used in samples]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def test_run_reads_the_allocation_table_as_the_mean_of_the_samples_whose_arrival_rounds_to_100_percent(tmp_path: Path) -> None:
+    # 10 GPUs = 10000 milli. 9990 arrived is 99.9% and 10040 is 100.4%: both round to 100. 10600 (106%) and 5000 (50%) do not.
+    table = _write_allocation_table(tmp_path / "analysis_allo.csv", 10, [(5000, 5000), (9990, 9000), (10040, 9500), (10600, 9900)])
+
+    report = _report_of(_run_texts(("FGD", 0, 5)), "--allocation-table", str(table))
+
+    assert "- 投入量 100% の点の割り当て率の平均: 92.50%" in report

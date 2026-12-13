@@ -429,6 +429,7 @@ def _parse_args(argv: list[str]):
         "where each metric comes from, the predictions and the limitations. Without it, the report has "
         "a neutral title and neither predictions nor limitations.",
     )
+    parser.add_argument("--allocation-table", default=None)
     return parser.parse_args(argv)
 
 
