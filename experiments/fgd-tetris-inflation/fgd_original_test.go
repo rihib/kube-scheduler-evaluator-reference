@@ -174,6 +174,7 @@ func TestRun_ScenarioIDNamesTheMatchedPoints(t *testing.T) {
 	}{
 		{"", "scenario-fgd-tetris-inflation-1p3-fgd"},
 		{"--fgd-original=tie-break", "scenario-fgd-tetris-inflation-1p3-orig-tie-break-fgd"},
+		{"--fgd-original= tie-break,", "scenario-fgd-tetris-inflation-1p3-orig-tie-break-fgd"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.want, func(t *testing.T) {
