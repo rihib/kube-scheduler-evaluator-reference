@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/clusterdata"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/consts"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
@@ -349,5 +350,24 @@ func TestBuild_SameSeedGivesSameOrderAndAnotherSeedGivesAnother(t *testing.T) {
 	}
 	if slices.Equal(first, other) {
 		t.Errorf("seeds 1 and 2 both gave %v, want different orders", first)
+	}
+}
+
+func TestBuild_MarksTheCopiesAsAddedAndLeavesTheInputPodsUnmarked(t *testing.T) {
+	params := defaultParams()
+	params.Inflation = 1.5
+	events := mustBuild(t,
+		"openb-node-a,8000,65536,2,V100M16\n",
+		"openb-pod-0,1000,1024,1,1000,,LS,Running,0,1000,0\n",
+		params)
+
+	added := map[string]bool{}
+	for _, e := range podCreates(events) {
+		rs := e.Object().(*appsv1.ReplicaSet)
+		added[rs.Name] = alibaba.IsAdded(rs)
+	}
+
+	if len(added) != 3 || added["openb-pod-0"] || !added["openb-pod-0-copy-1"] || !added["openb-pod-0-copy-2"] {
+		t.Errorf("added = %v, want only the 2 copies marked", added)
 	}
 }
