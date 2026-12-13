@@ -160,6 +160,41 @@ func TestBuild_GivesNoPodAnExecutionDuration(t *testing.T) {
 	}
 }
 
+func TestBuild_RefusesAnInputWhoseTraceAlreadyAsksForMoreGPUThanTheInflationAllows(t *testing.T) {
+	_, err := Build(
+		strings.NewReader(readTestdata(t, "openb_pod_list_small", "openb_node_list_gpu_node.yaml")),
+		strings.NewReader(readTestdata(t, "openb_pod_list_small", "openb_pod_list_small.yaml")),
+		Params{Seed: 42, Inflation: 0.5, Delta: time.Second},
+	)
+
+	if err == nil {
+		t.Error("Build returned no error, want one: the original simulator would remove pods here, which this experiment does not rebuild")
+	}
+}
+
+func TestBuild_RefusesAnInputWhereNoPodAsksForAGPUInsteadOfAddingPodsForever(t *testing.T) {
+	cpuOnlyPod := "apiVersion: v1\nkind: Pod\nmetadata:\n  name: cpu-only\nspec:\n  containers:\n  - name: main\n    resources:\n      requests:\n        cpu: 1000m\n        memory: 1024Mi\n"
+	type result struct{ err error }
+	done := make(chan result, 1)
+
+	go func() {
+		_, err := Build(
+			strings.NewReader(readTestdata(t, "openb_pod_list_small", "openb_node_list_gpu_node.yaml")),
+			strings.NewReader(cpuOnlyPod), testParams,
+		)
+		done <- result{err}
+	}()
+
+	select {
+	case r := <-done:
+		if r.err == nil {
+			t.Error("Build returned no error, want one")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Build did not return: it keeps adding pods that never ask for a GPU")
+	}
+}
+
 func TestBuild_SubmitsEachPodDeltaAfterThePreviousOneAndTheFirstWithTheNodes(t *testing.T) {
 	events := buildSmall(t, Params{Seed: 42, Inflation: 1.3, Delta: 7 * time.Second})
 	if len(nodesOf(events)) == 0 || len(jobsOf(events)) == 0 {
