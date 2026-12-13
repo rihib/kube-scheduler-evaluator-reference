@@ -22,11 +22,8 @@ const fragmentationSigmoidDivisor = 1000
 // node's GPUs it would be placed at (public FGD implementation's
 // calculateGpuShareFragExtendScore, pkg/simulator/plugin/fgd_score.go).
 //
-// req.GPUCount must be greater than 0: FGD's public implementation scores a Pod
-// asking for no GPU at framework.MaxNodeScore unconditionally, without consulting
-// fragmentation at all, so callers handle that case themselves before calling this
-// (gpuSharePlugin and fgdScorePlugin) rather than this pure function returning a
-// placeholder GPU-less score.
+// A request with GPUCount == 0 (a CPU-only Pod) is scored by the fragmentation its CPU
+// causes, and takes no GPU: public FGD implementation scores it the same way.
 //
 // A request with GPUCount == 1 and MilliGPU < 1000 shares a GPU:
 // every GPU with enough free share is tried in ascending index order,
