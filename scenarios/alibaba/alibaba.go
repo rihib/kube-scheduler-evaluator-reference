@@ -13,6 +13,9 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 )
 
 const (
@@ -24,10 +27,18 @@ const (
 
 // AddedJobUID is the job id the record gives the tasks an experiment added to the
 // trace's own: MarkAdded makes their ReplicaSets the controller-owned tasks of one job.
-const AddedJobUID = "reference-added-pods"
+const AddedJobUID types.UID = "reference-added-pods"
 
 // MarkAdded marks rs as a task an experiment added to the trace's own.
-func MarkAdded(rs *appsv1.ReplicaSet) {}
+func MarkAdded(rs *appsv1.ReplicaSet) {
+	rs.OwnerReferences = []metav1.OwnerReference{{
+		APIVersion: "reference/v1",
+		Kind:       "AddedPods",
+		Name:       "added-pods",
+		UID:        AddedJobUID,
+		Controller: ptr.To(true),
+	}}
+}
 
 // Kind is what the adapter is for, and so the key of its request detail in a record.
 const Kind = "gpu"

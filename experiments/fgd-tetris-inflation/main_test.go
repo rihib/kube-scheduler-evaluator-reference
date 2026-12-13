@@ -330,7 +330,7 @@ func TestRun_RecordsWhichTasksWereAddedByInflationAsTheJobTheyBelongTo(t *testin
 		}
 		created++
 		immutable, _ := tr["task_immutable"].(map[string]any)
-		if immutable["job_id"] == alibaba.AddedJobUID {
+		if immutable["job_id"] == string(alibaba.AddedJobUID) {
 			added++
 		}
 	}
