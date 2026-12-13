@@ -852,12 +852,11 @@ class _SubmissionPoint:
             return None
         return round(self._requested_gpu_milli / gpu_capacity_milli * 100)
 
-    def pick(self, samples: Sequence[tuple[int, PointMetrics]]) -> list[PointMetrics]:
-        """The samples whose percent equals the point's; those within one percent of it when there are none."""
+    def pick(self, samples: Sequence[tuple[int, float, PointMetrics]]) -> list[tuple[float, PointMetrics]]:
         if self._percent is None:
             return []
-        exact = [point for percent, point in samples if percent == self._percent]
-        return exact or [point for percent, point in samples if abs(percent - self._percent) <= 1]
+        exact = [(time, point) for percent, time, point in samples if percent == self._percent]
+        return exact or [(time, point) for percent, time, point in samples if abs(percent - self._percent) <= 1]
 
 
 def _mean_of_present(values: Sequence[float | None]) -> float | None:
@@ -1018,9 +1017,7 @@ def compute_experiment_metrics(
     fragmentation_samples = [(parse_time(row.time), _fragmentation_rate(row)) for row in fragmentation_rows]
     fragmentation_rate = _time_weighted_average(fragmentation_samples, window) if window and fragmentation_samples else None
     point = _mean_point(
-        submission_point.pick(
-            [(percent, replace(sample, fragmentation_rate=_rate_at(fragmentation_samples, time))) for percent, time, sample in point_samples]
-        )
+        [replace(sample, fragmentation_rate=_rate_at(fragmentation_samples, time)) for time, sample in submission_point.pick(point_samples)]
     )
     pending_samples = [(parse_time(row.time), row.pending_gpu_request_milli) for row in fragmentation_rows]
     pending_gpu_request_milli = _time_weighted_average(pending_samples, window) if window and pending_samples else None
