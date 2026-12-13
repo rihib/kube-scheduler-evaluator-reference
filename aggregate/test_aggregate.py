@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import json
 import sys
+import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -422,11 +424,12 @@ class FakeReportWriter:
         self.blobs[relpath] = content
 
 
-def _run_record_text(scheduler_profile: str, rho: float, builder: RecordBuilder, iteration: int = 0) -> str:
+def _run_record_text(scheduler_profile: str, rho: float, builder: RecordBuilder, iteration: int = 0, environment: str | None = None) -> str:
+    params = {"rho": str(rho)} if environment is None else {"rho": str(rho), "environment": environment}
     header = sample_header(
         iteration=iteration,
         scheduler={"profile": scheduler_profile},
-        input={**sample_header()["input"], "params": {"rho": str(rho)}},
+        input={**sample_header()["input"], "params": params},
     )
     return record_text(
         header,
@@ -1033,6 +1036,111 @@ def test_compute_experiment_metrics_reads_the_unallocatable_gpu_fraction_at_the_
     assert metrics.point.unallocatable_gpu_fraction == pytest.approx(0.25)
 
 
+def _one_gpu_cluster_arriving_around_100_percent() -> RecordBuilder:
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"gpu#0": "1000"})
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["500"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "500"})
+    b.create_task(5, "task-2", "instance-2", gpu_shares=["490"])
+    b.create_task(10, "task-3", "instance-3", gpu_shares=["10"])
+    b.bind(12, "task-2", "instance-2", "node-1", {"gpu#0": "490"})
+    b.create_task(15, "task-4", "instance-4", gpu_shares=["4"])
+    b.create_task(20, "task-5", "instance-5", gpu_shares=["100"])
+    return b
+
+
+def test_compute_experiment_metrics_averages_the_unallocatable_gpu_fraction_over_every_time_the_requested_gpus_round_to_the_percent() -> None:
+    b = _one_gpu_cluster_arriving_around_100_percent()
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point.unallocatable_gpu_fraction == pytest.approx(0.255)
+
+
+def _jumping_around_100_percent(requested: list[tuple[int, str, str]]) -> RecordBuilder:
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"gpu#0": "1000"})
+    for i, (second, shares, allocated) in enumerate(requested, start=1):
+        b.create_task(second, f"task-{i}", f"instance-{i}", gpu_shares=[shares])
+        if allocated != "0":
+            b.bind(second, f"task-{i}", f"instance-{i}", "node-1", {"gpu#0": allocated})
+    return b
+
+
+def test_compute_experiment_metrics_averages_over_the_neighbouring_percents_when_no_time_rounds_to_the_percent() -> None:
+    b = _jumping_around_100_percent([(0, "980", "100"), (5, "10", "100"), (10, "20", "200"), (15, "10", "600")])
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point.unallocatable_gpu_fraction == pytest.approx((0.8 + 0.6) / 2)
+
+
+def test_compute_experiment_metrics_finishes_in_seconds_when_twenty_thousand_tasks_arrive_with_a_series_row_each() -> None:
+    arrivals = 20000
+    start = datetime(2024, 1, 1, tzinfo=UTC)
+
+    def at(second: int) -> str:
+        return (start + timedelta(seconds=second)).strftime("%Y-%m-%dT%H:%M:%S.000000000Z")
+
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"gpu#0": "1000"})
+    for i in range(arrivals):
+        b.create_task(0, f"task-{i}", f"instance-{i}", gpu_shares=["1"])
+        b.bind(0, f"task-{i}", f"instance-{i}", "node-1", {"gpu#0": "1"})
+        b.complete(0, f"task-{i}", f"instance-{i}", "node-1", {"gpu#0": "1"})
+    transitions_per_task = 7
+    stamped = [
+        aggregate.Transition(**{**tr.__dict__, "time": at(max(0, (index - 1) // transitions_per_task))})
+        for index, tr in enumerate(b.transitions)
+    ]
+    rows = [aggregate.FragmentationRow(at(i), 100, 1000, 0) for i in range(arrivals)]
+
+    began = time.monotonic()
+    metrics = aggregate.compute_experiment_metrics(stamped, rows, submission_point_percent=100)
+
+    assert time.monotonic() - began < 5
+    assert metrics.point.fragmentation_rate == pytest.approx(0.1)
+
+
+def test_compute_experiment_metrics_has_no_point_metric_when_no_time_is_within_a_percent_of_the_percent() -> None:
+    b = _jumping_around_100_percent([(0, "900", "100"), (5, "200", "100")])
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point is None
+
+
+def _arriving_around_100_percent_with_changing_state() -> RecordBuilder:
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"gpu#0": "1000"})
+    b.register_node(0, "node-2", {"gpu#0": "1000"})
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+    b.create_task(5, "task-2", "instance-2", gpu_shares=["992"])
+    b.complete(8, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+    b.bind(9, "task-2", "instance-2", "node-1", {"gpu#0": "992"})
+    b.create_task(10, "task-3", "instance-3", gpu_shares=["8"])
+    b.bind(10, "task-3", "instance-3", "node-2", {"gpu#0": "8"})
+    b.complete(12, "task-3", "instance-3", "node-2", {"gpu#0": "8"})
+    b.create_task(15, "task-4", "instance-4", gpu_shares=["4"])
+    b.create_task(20, "task-5", "instance-5", gpu_shares=["200"])
+    return b
+
+
+def test_compute_experiment_metrics_averages_every_point_metric_over_the_times_that_round_to_the_percent() -> None:
+    rows = [_frag_row(0, 500, 1000, 0), _frag_row(7, 100, 1000, 0), _frag_row(12, 400, 1000, 0)]
+
+    metrics = aggregate.compute_experiment_metrics(
+        _arriving_around_100_percent_with_changing_state().transitions, rows, submission_point_percent=100
+    )
+
+    assert metrics.point.unallocatable_gpu_fraction == pytest.approx((0.5 + 0.5 + 0.504) / 3)
+    assert metrics.point.used_node_count == pytest.approx((1 + 2 + 1) / 3)
+    assert metrics.point.waiting_task_count == pytest.approx((1 + 0 + 1) / 3)
+    assert metrics.point.completed_task_count == pytest.approx((0 + 1 + 2) / 3)
+    assert metrics.point.fragmentation_rate == pytest.approx((0.5 + 0.1 + 0.4) / 3)
+
+
 def test_compute_experiment_metrics_sums_the_shares_of_a_task_that_asks_for_several_gpus() -> None:
     b = RecordBuilder()
     b.register_node(0, "node-1", {"gpu#0": "1000", "gpu#1": "1000"})
@@ -1267,6 +1375,75 @@ def test_run_gives_the_metrics_of_every_scheduler_and_iteration_and_the_differen
     assert "FGD − Tetris" in differences
     # Two iterations give a confidence interval of the difference (here it has no spread).
     assert "[3.0000, 3.0000]" in differences
+
+
+def _environment_texts(*runs: tuple[str, str, int]) -> list[tuple[Path, str]]:
+    texts = []
+    for environment, profile, placed_at in runs:
+        b = RecordBuilder()
+        b.create_task(0, "task-1", "instance-1")
+        b.create_task(10, "task-2", "instance-2")
+        b.bind(placed_at, "task-1", "instance-1", "node-1", {"cpu": "1"})
+        texts.append((Path(f"{environment}-{profile}.jsonl"), _run_record_text(profile, 1.0, b, environment=environment)))
+    return texts
+
+
+def _table_values(report: str, label: str) -> list[str]:
+    line = next(line for line in report.split("## スケジューラの間の差")[0].splitlines() if line.startswith(f"| {label} |"))
+    return [c.strip() for c in line.strip("|").split("|")[2:]]
+
+
+_TWO_ENVIRONMENTS = (
+    ("original-simulator", "FGD", 4),
+    ("original-simulator", "NameOrder", 1),
+    ("evaluator", "FGD", 5),
+    ("evaluator", "NameOrder", 3),
+)
+
+
+def test_run_keeps_the_records_of_the_same_scheduler_and_iteration_apart_when_they_come_from_different_environments() -> None:
+    report = _report_of(_environment_texts(*_TWO_ENVIRONMENTS))
+
+    header = next(line for line in report.splitlines() if line.startswith("| 指標 | 出どころ |"))
+    assert [c.strip() for c in header.strip("|").split("|")[2:]] == [
+        "evaluator FGD #0",
+        "evaluator NameOrder #0",
+        "original-simulator FGD #0",
+        "original-simulator NameOrder #0",
+    ]
+    assert _table_values(report, "待機時間(秒)") == ["5.0000", "3.0000", "4.0000", "1.0000"]
+
+
+def test_run_gives_the_difference_between_the_schedulers_in_each_environment() -> None:
+    report = _report_of(_environment_texts(*_TWO_ENVIRONMENTS))
+
+    differences = report.split("## スケジューラの間の差")[1]
+    evaluator = differences.split("### evaluator: FGD − NameOrder")[1].split("### original-simulator")[0]
+    original = differences.split("### original-simulator: FGD − NameOrder")[1]
+    assert "| 待機時間(秒) | 2.0000 |" in evaluator
+    assert "| 待機時間(秒) | 3.0000 |" in original
+
+
+def test_run_says_a_prediction_in_each_environment(tmp_path: Path) -> None:
+    report_text = _write_report_text(tmp_path / "report.json", predictions={"items": [_prediction(left="FGD", right="NameOrder")]})
+
+    report = _report_of(_environment_texts(*_TWO_ENVIRONMENTS), "--report-text", str(report_text))
+
+    assert "- P1（evaluator）: c — 差 2.0000（NameOrderの方が小さい）" in report
+    assert "- P1（original-simulator）: c — 差 3.0000（NameOrderの方が小さい）" in report
+
+
+def test_run_fails_when_two_records_are_the_same_scheduler_iteration_and_environment(capsys: pytest.CaptureFixture[str]) -> None:
+    texts = _environment_texts(("evaluator", "FGD", 4), ("evaluator", "FGD", 5))
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused"],
+        read_record_texts=lambda _: texts,
+        writer_factory=lambda _: FakeReportWriter(),
+    )
+
+    assert code == 1
+    assert "evaluator" in capsys.readouterr().err
 
 
 def test_run_pairs_the_iterations_by_their_number_whatever_order_the_records_come_in() -> None:
@@ -1689,14 +1866,14 @@ def test_run_warns_that_the_fragmentation_rate_at_the_point_is_not_available_wit
 def test_compute_experiment_metrics_counts_only_the_capacity_of_the_nodes_registered_by_the_time_of_the_point() -> None:
     b = RecordBuilder()
     b.register_node(0, "node-1", {"gpu#0": "1000"})
-    b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
-    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["500"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "500"})
     b.register_node(5, "node-2", {"gpu#0": "1000"})
-    b.create_task(10, "task-2", "instance-2", gpu_shares=["1000"])
+    b.create_task(10, "task-2", "instance-2", gpu_shares=["1500"])
 
     metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
 
-    assert metrics.point.unallocatable_gpu_fraction == pytest.approx(0.0)
+    assert metrics.point.unallocatable_gpu_fraction == pytest.approx(0.75)
 
 
 def test_compute_experiment_metrics_does_not_move_the_point_for_a_task_that_asks_for_no_gpu() -> None:
@@ -1818,62 +1995,3 @@ def test_run_writes_the_report_to_a_real_output_dir_from_real_records_and_series
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
-
-
-# --- run: the allocation table FGD's analysis wrote from the original simulator's log ---
-
-
-def _write_allocation_table(path: Path, total_gpus: int, samples: list[tuple[int, int]]) -> Path:
-    """The table scripts/analysis.py of the original simulator writes as analysis_allo.csv: one column
-    per quantity, named after the log it came from, one row per scheduled pod (arrived, used GPU milli)."""
-    prefix = "cc_owdefault_dr0.0_pe_tn1.3_ts42_if1.0_md2e04.yaml_sc_FGD1000_deshare_gsFGDScore_mdaf9c.yaml"
-    lines = [",".join(f"{prefix}-{name}" for name in ("used_nodes", "used_gpus", "used_gpu_milli", "total_gpus", "arrived_gpu_milli"))]
-    lines += [f"1,1,{used},{total_gpus},{arrived}" for arrived, used in samples]
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return path
-
-
-def test_run_reads_the_allocation_table_as_the_mean_of_the_samples_whose_arrival_rounds_to_100_percent(tmp_path: Path) -> None:
-    # 10 GPUs = 10000 milli. 9990 arrived is 99.9% and 10040 is 100.4%: both round to 100. 10600 (106%) and 5000 (50%) do not.
-    table = _write_allocation_table(tmp_path / "analysis_allo.csv", 10, [(5000, 5000), (9990, 9000), (10040, 9500), (10600, 9900)])
-
-    report = _report_of(_run_texts(("FGD", 0, 5)), "--allocation-table", str(table))
-
-    assert "- 投入量 100% の点の割り当て率の平均: 92.50%" in report
-
-
-def test_run_reads_the_allocation_table_from_the_neighbouring_percents_when_no_sample_arrives_at_100_percent(tmp_path: Path) -> None:
-    # Nothing rounds to 100, so the samples at 99% and 101% are used; 90% is not.
-    table = _write_allocation_table(tmp_path / "analysis_allo.csv", 10, [(9000, 8000), (9900, 9000), (10100, 9200)])
-
-    report = _report_of(_run_texts(("FGD", 0, 5)), "--allocation-table", str(table))
-
-    assert "- 投入量 100% の点の割り当て率の平均: 91.00%" in report
-
-
-def test_run_says_the_allocation_is_not_available_when_no_sample_arrives_near_100_percent(tmp_path: Path) -> None:
-    table = _write_allocation_table(tmp_path / "analysis_allo.csv", 10, [(5000, 5000), (9700, 9000)])
-
-    report = _report_of(_run_texts(("FGD", 0, 5)), "--allocation-table", str(table))
-
-    assert "- 投入量 100% の点の割り当て率の平均: n/a" in report
-
-
-def test_run_has_no_allocation_section_when_no_allocation_table_is_given() -> None:
-    report = _report_of(_run_texts(("FGD", 0, 5)))
-
-    assert "付属の結果と照らす値" not in report
-
-
-def test_run_fails_when_the_allocation_table_is_not_one_it_can_read(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    table = tmp_path / "analysis_allo.csv"
-    table.write_text("a,b\n1,2\n", encoding="utf-8")
-
-    code = aggregate.run(
-        ["--records-dir", "unused", "--output-dir", "unused", "--allocation-table", str(table)],
-        read_record_texts=lambda _: _run_texts(("FGD", 0, 5)),
-        writer_factory=lambda _: FakeReportWriter(),
-    )
-
-    assert code == 1
-    assert str(table) in capsys.readouterr().err

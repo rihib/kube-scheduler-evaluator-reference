@@ -54,4 +54,4 @@ nodes on a list long enough that a wrong rule is unlikely to match by chance.
 the root of the simulator, `python3 scripts/analysis.py <dir>`) wrote for that FGD run. The script
 reads the experiment directory the simulator wrote, so the log was put back in a directory with the
 run's two config files (`cc_*.yaml`, `sc_*.yaml`, which the script only checks for existence) under
-the log's original file name. The aggregation reads it with `--allocation-table`.
+the log's original file name. Nothing reads it any more. The integration test holds 0.0369 as a literal: one minus the 96.31% that the simulator's merge rule (the mean of the rows whose arrival rounds to 100, or to 99 to 101 when none does) reads from this table, worked out by hand when the test was written.
