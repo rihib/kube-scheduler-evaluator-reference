@@ -3,7 +3,9 @@ package runner
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -171,5 +173,23 @@ func TestRun_FGDWithArrivalsOfTheBasePodsIgnoresAPodAddedToTheTraceWhenBuildingT
 				t.Errorf("the first pod was placed on %s, want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestRun_FailsWithoutRunningWhenTheArrivalsCannotBeRead(t *testing.T) {
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+	p := baseParams(store, &stderr, "fgd")
+	p.ConfiguredSchedulers = Registry{"fgd": FGDWithArrivals(fgd.Options{}, func([]definition.Event) ([]fragmentation.Request, error) {
+		return nil, errors.New("arrivals: cannot read the pods")
+	})}
+
+	code := Run(context.Background(), p)
+
+	if code == 0 || len(store.runs) != 0 {
+		t.Errorf("exit code = %d, runs = %d, want non-zero and no run", code, len(store.runs))
+	}
+	if !strings.Contains(stderr.String(), "cannot read the pods") {
+		t.Errorf("stderr = %q, want it to carry the arrivals' error", stderr.String())
 	}
 }
