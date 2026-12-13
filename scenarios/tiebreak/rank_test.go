@@ -60,9 +60,3 @@ func TestRule_RanksTenThousandNodes(t *testing.T) {
 		}
 	}
 }
-
-func TestRule_AnUnsetRuleWithoutAPrimaryScoreHasNoScorePlugin(t *testing.T) {
-	if got := (Rule{}).ScorePlugins(""); len(got) != 0 {
-		t.Errorf("ScorePlugins(\"\") of an unset rule = %v, want none", got)
-	}
-}

@@ -30,7 +30,7 @@ const Profile = "NameOrder"
 // (runner.DefaultRegistry).
 func SchedulerOptions(schedulerName string) (frameworkruntime.Registry, []scheduler.Option, error) {
 	rule := tiebreak.ByName()
-	profile, err := fgd.GPUShareProfile(schedulerName, rule.ScorePlugins(""))
+	profile, err := fgd.GPUShareProfile(schedulerName, rule.RankPlugins())
 	if err != nil {
 		return nil, nil, fmt.Errorf("nameorder.SchedulerOptions: %w", err)
 	}
