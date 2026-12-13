@@ -54,4 +54,4 @@ nodes on a list long enough that a wrong rule is unlikely to match by chance.
 the root of the simulator, `python3 scripts/analysis.py <dir>`) wrote for that FGD run. The script
 reads the experiment directory the simulator wrote, so the log was put back in a directory with the
 run's two config files (`cc_*.yaml`, `sc_*.yaml`, which the script only checks for existence) under
-the log's original file name. The aggregation reads it with `--allocation-table`.
+the log's original file name. The aggregation no longer reads it; the integration test uses it as an independent source for the value the aggregation derives from the records (1 - 0.9631).

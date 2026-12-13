@@ -429,13 +429,6 @@ def _parse_args(argv: list[str]):
         "where each metric comes from, the predictions and the limitations. Without it, the report has "
         "a neutral title and neither predictions nor limitations.",
     )
-    parser.add_argument(
-        "--allocation-table",
-        default=None,
-        help="analysis_allo.csv, the allocation table the original simulator's analysis script (scripts/analysis.py) "
-        "wrote from a log. The report then gives the allocation ratio it holds at 100% arrival, read the way the "
-        "simulator's own merge script reads it.",
-    )
     return parser.parse_args(argv)
 
 
@@ -505,54 +498,6 @@ def _read_fragmentation_rows(path: Path) -> list[FragmentationRow] | None:
         # that is not a number. The error names the file instead of leaving a traceback.
         print(f"error: failed to parse the fragmentation series from {path}: {e}", file=sys.stderr)
     return None
-
-
-@dataclass(frozen=True)
-class AllocationSample:
-    """One scheduled pod's row of the original simulator's allocation table."""
-
-    arrived_gpu_milli: int
-    used_gpu_milli: int
-    total_gpus: int
-
-
-def parse_allocation_table(text: str) -> list[AllocationSample]:
-    """Reads analysis_allo.csv the way the original simulator's merge script does: the part of a
-    column name after its last "-" names the quantity, and the first row's total_gpus is the capacity."""
-    rows = csv.DictReader(io.StringIO(text))
-    samples = []
-    for row in rows:
-        by_name = {name.split("-")[-1]: value for name, value in row.items()}
-        samples.append(AllocationSample(int(by_name["arrived_gpu_milli"]), int(by_name["used_gpu_milli"]), int(by_name["total_gpus"])))
-    return samples
-
-
-def allocation_at_arrival(samples: Sequence[AllocationSample], arrival_percent: int) -> float | None:
-    """The mean allocation ratio (percent of the GPU capacity in use) of the samples at which
-    arrived GPU requests, as a percent of the capacity rounded to an integer, are arrival_percent;
-    of the samples one percent either side of it when there is none; None when there is none there either."""
-    capacity = samples[0].total_gpus
-    arrivals = [(round(sample.arrived_gpu_milli / capacity / 10, 0), round(sample.used_gpu_milli / capacity / 10, 2)) for sample in samples]
-    at_arrival = [alloc for arrival, alloc in arrivals if arrival == arrival_percent]
-    if not at_arrival:
-        at_arrival = [alloc for arrival, alloc in arrivals if arrival_percent - 1 <= arrival <= arrival_percent + 1]
-    if not at_arrival:
-        return None
-    return float(np.round(np.mean(at_arrival), 2))
-
-
-class AllocationTableError(Exception):
-    pass
-
-
-def _read_allocation(path: str) -> AllocationReading:
-    try:
-        samples = parse_allocation_table(Path(path).read_text(encoding="utf-8"))
-        return AllocationReading(allocation_at_arrival(samples, 100))
-    except OSError as e:
-        raise AllocationTableError(f"error: failed to read the allocation table from {path}: {e}") from e
-    except (KeyError, ValueError, IndexError) as e:
-        raise AllocationTableError(f"error: failed to parse the allocation table from {path}: {e!r}") from e
 
 
 def _read_report_text(path: str | None) -> ReportText | None:
@@ -641,17 +586,9 @@ def run(
     if runs is None:
         return 1
 
-    allocation: AllocationReading | None = None
-    if args.allocation_table:
-        try:
-            allocation = _read_allocation(args.allocation_table)
-        except AllocationTableError as e:
-            print(e, file=sys.stderr)
-            return 1
-
     writer = writer_factory(Path(args.output_dir))
     try:
-        writer.write_text("report.md", render_report(runs, report_text, seed=args.seed, allocation=allocation))
+        writer.write_text("report.md", render_report(runs, report_text, seed=args.seed))
     except OSError as e:
         # Only a failure to write the files themselves is reported as "the report command
         # failed": a bug inside metrics computation propagates and crashes instead of being
@@ -1412,19 +1349,7 @@ def _render_predictions(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], t
     return lines
 
 
-@dataclass(frozen=True)
-class AllocationReading:
-    """The allocation ratio read from the original simulator's table; None when the table has no sample near 100% arrival."""
-
-    value: float | None
-
-
-def _render_allocation(allocation: AllocationReading) -> list[str]:
-    value = "n/a" if allocation.value is None else f"{allocation.value:.2f}%"
-    return ["## 付属の結果と照らす値", "", f"- 投入量 100% の点の割り当て率の平均: {value}", ""]
-
-
-def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int, allocation: AllocationReading | None = None) -> str:
+def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int) -> str:
     """Renders the report of runs, in any number of schedulers and iterations: every run's
     metrics, the difference between each pair of schedulers, and the predictions and
     limitations the experiment wrote."""
@@ -1434,8 +1359,6 @@ def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int, al
     lines = [f"# {text.title}", ""]
     lines += _render_metrics_table(ordered, shown, text)
     lines += _render_differences(ordered, shown, seed=seed)
-    if allocation is not None:
-        lines += _render_allocation(allocation)
     if text.predictions:
         lines += _render_predictions(ordered, rows, text, seed=seed)
     if text.limitations:
