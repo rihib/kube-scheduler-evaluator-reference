@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"sort"
 	"sync"
 
 	v1 "k8s.io/api/core/v1"
@@ -22,14 +23,31 @@ const (
 )
 
 type rankKeys struct {
-	seed int64
+	seed   int64
+	byName bool
 
 	mu        sync.Mutex
 	keyByNode map[string]int64
 }
 
-func newRankKeys(seed int64) *rankKeys {
-	return &rankKeys{seed: seed}
+func newRankKeys(opts Options) *rankKeys {
+	return &rankKeys{seed: opts.Seed, byName: opts.NameTieBreak}
+}
+
+func (r *rankKeys) ranks(names []string) []int {
+	if !r.byName {
+		return rand.New(rand.NewSource(r.seed)).Perm(len(names))
+	}
+	order := make([]int, len(names))
+	for i := range order {
+		order[i] = i
+	}
+	sort.Slice(order, func(a, b int) bool { return names[order[a]] < names[order[b]] })
+	ranks := make([]int, len(names))
+	for rank, i := range order {
+		ranks[i] = rank
+	}
+	return ranks
 }
 
 func (r *rankKeys) key(handle framework.Handle, nodeName string) (int64, error) {
@@ -48,10 +66,14 @@ func (r *rankKeys) key(handle framework.Handle, nodeName string) (int64, error) 
 	if len(nodes) > maxRankedNodeCount {
 		return 0, fmt.Errorf("fgd.rankKeys.key: %d nodes cannot be ranked by two scores of 0 to %d, at most %d can", len(nodes), maxScore, maxRankedNodeCount)
 	}
-	permutation := rand.New(rand.NewSource(r.seed)).Perm(len(nodes))
-	keyByNode := make(map[string]int64, len(nodes))
+	names := make([]string, len(nodes))
 	for i, nodeInfo := range nodes {
-		keyByNode[nodeInfo.Node().Name] = int64(len(nodes) - 1 - permutation[i])
+		names[i] = nodeInfo.Node().Name
+	}
+	ranks := r.ranks(names)
+	keyByNode := make(map[string]int64, len(nodes))
+	for i, name := range names {
+		keyByNode[name] = int64(len(nodes) - 1 - ranks[i])
 	}
 	r.keyByNode = keyByNode
 	key, ok := keyByNode[nodeName]

@@ -27,7 +27,7 @@ const (
 // they consult the same arrival task distribution.
 func Registry(dist fragmentation.Distribution, opts Options) frameworkruntime.Registry {
 	pending := newPendingGPUAllocations()
-	keys := newRankKeys(opts.Seed)
+	keys := newRankKeys(opts)
 	return frameworkruntime.Registry{
 		RankHighName: func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
 			return newRankScorePlugin(RankHighName, h, keys, func(key int64) int64 { return key / rankDigitBase }), nil
@@ -68,7 +68,7 @@ func profile(schedulerName string, opts Options) (schedulerapi.KubeSchedulerProf
 		Disabled: []schedulerapi.Plugin{{Name: names.DefaultBinder}},
 		Enabled:  []schedulerapi.Plugin{{Name: GPUShareName}},
 	}
-	if opts.RankTieBreak {
+	if opts.RankTieBreak || opts.NameTieBreak {
 		p.Plugins.Score.Enabled = []schedulerapi.Plugin{
 			{Name: FGDScoreName, Weight: fgdScoreWeight},
 			{Name: RankHighName, Weight: rankHighWeight},
@@ -86,5 +86,10 @@ func SchedulerOptions(schedulerName string, dist fragmentation.Distribution, opt
 	if err != nil {
 		return nil, nil, err
 	}
-	return Registry(dist, opts), []scheduler.Option{scheduler.WithProfiles(p)}, nil
+	percentageOfNodesToScore := int32(100)
+	options := []scheduler.Option{scheduler.WithProfiles(p)}
+	if opts.NameTieBreak {
+		options = append(options, scheduler.WithPercentageOfNodesToScore(&percentageOfNodesToScore))
+	}
+	return Registry(dist, opts), options, nil
 }

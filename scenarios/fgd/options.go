@@ -17,6 +17,9 @@ type Options struct {
 	RankTieBreak bool
 	// Seed fixes the permutation RankTieBreak uses.
 	Seed int64
+	// NameTieBreak chooses, among the nodes with the highest FGD score, the one with the
+	// smallest name, and makes kube-scheduler score every node however many there are.
+	NameTieBreak bool
 }
 
 // ParseOriginal reads a comma-separated list of the points to match to the public
