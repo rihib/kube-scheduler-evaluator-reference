@@ -1,0 +1,138 @@
+package scenario
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/consts"
+	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+)
+
+var testParams = Params{Seed: 42, Inflation: 1.3, Delta: time.Second}
+
+func readTestdata(t *testing.T, elem ...string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(append([]string{"..", "testdata"}, elem...)...))
+	if err != nil {
+		t.Fatalf("failed to read testdata: %v", err)
+	}
+	return string(data)
+}
+
+func buildSmall(t *testing.T, p Params) []definition.Event {
+	t.Helper()
+	events, err := Build(
+		strings.NewReader(readTestdata(t, "openb_pod_list_small", "openb_node_list_gpu_node.yaml")),
+		strings.NewReader(readTestdata(t, "openb_pod_list_small", "openb_pod_list_small.yaml")),
+		p,
+	)
+	if err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+	return events
+}
+
+func nodesOf(events []definition.Event) []*corev1.Node {
+	var nodes []*corev1.Node
+	for _, e := range events {
+		if n, ok := e.Object().(*corev1.Node); ok && e.EventType() == definition.EventTypeCreate {
+			nodes = append(nodes, n)
+		}
+	}
+	return nodes
+}
+
+func jobsOf(events []definition.Event) []*appsv1.ReplicaSet {
+	var jobs []*appsv1.ReplicaSet
+	for _, e := range events {
+		if j, ok := e.Object().(*appsv1.ReplicaSet); ok {
+			jobs = append(jobs, j)
+		}
+	}
+	return jobs
+}
+
+func originalLog(t *testing.T) string {
+	t.Helper()
+	return readTestdata(t, "original", "fgd", "log.txt")
+}
+
+func submittedPodNames(t *testing.T, log string) []string {
+	t.Helper()
+	var names []string
+	for _, m := range regexp.MustCompile(`attempt to create pod\([^/]+/([^)]+)\)`).FindAllStringSubmatch(log, -1) {
+		names = append(names, m[1])
+	}
+	if len(names) == 0 {
+		t.Fatal("the original simulator's log has no submitted pod")
+	}
+	return names
+}
+
+func TestBuild_SubmitsThePodsInTheOrderTheOriginalSimulatorSubmittedThem(t *testing.T) {
+	events := buildSmall(t, testParams)
+
+	var got []string
+	for _, j := range jobsOf(events) {
+		got = append(got, j.Name)
+	}
+	want := submittedPodNames(t, originalLog(t))
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("submitted pods = %v\nwant (the original simulator's order) %v", got, want)
+	}
+}
+
+func TestBuild_NamesTheNodesTheWayTheOriginalSimulatorNamedThem(t *testing.T) {
+	events := buildSmall(t, testParams)
+
+	var got []string
+	for _, n := range nodesOf(events) {
+		got = append(got, n.Name)
+	}
+	want := map[string]bool{}
+	for _, m := range regexp.MustCompile(`scheduled to node\(([^)]+)\)`).FindAllStringSubmatch(originalLog(t), -1) {
+		want[m[1]] = true
+	}
+	if len(got) != 5 || len(want) != 5 {
+		t.Fatalf("nodes = %v, the original simulator's nodes = %v, want 5 of each", got, want)
+	}
+	for _, name := range got {
+		if !want[name] {
+			t.Errorf("node %q is not one the original simulator named: %v", name, want)
+		}
+	}
+}
+
+func TestBuild_ThePodsAddedToReachTheInflationAreTheOnesTheOriginalSimulatorAdded(t *testing.T) {
+	jobs := jobsOf(buildSmall(t, testParams))
+
+	if len(jobs) == 0 {
+		t.Fatal("no pod was submitted")
+	}
+	for _, j := range jobs {
+		if added := strings.Contains(j.Name, "-tuned-"); alibaba.IsAdded(j) != added {
+			t.Errorf("pod %s: marked as added = %v, want %v", j.Name, alibaba.IsAdded(j), added)
+		}
+	}
+}
+
+func TestBuild_GivesNoPodAnExecutionDuration(t *testing.T) {
+	jobs := jobsOf(buildSmall(t, testParams))
+
+	if len(jobs) == 0 {
+		t.Fatal("no pod was submitted")
+	}
+	for _, j := range jobs {
+		if _, ok := j.Spec.Template.Annotations[definition.ExecutionDurationAnnotationKey(consts.UserID)]; ok {
+			t.Errorf("pod %s has an execution duration", j.Name)
+		}
+	}
+}
