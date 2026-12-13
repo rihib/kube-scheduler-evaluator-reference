@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -161,11 +162,17 @@ func (p Params) selectSchedulers() (selected []selectedScheduler, code int, err 
 		return nil, 2, errors.New("no scheduler was named")
 	}
 	registry := DefaultRegistry()
+	var notCommon []string
 	for name, build := range p.ConfiguredSchedulers {
 		if _, common := registry[name]; !common {
-			return nil, 2, fmt.Errorf("the configured scheduler %q is not a common scheduler (known: %s)", name, strings.Join(registry.names(), ", "))
+			notCommon = append(notCommon, fmt.Sprintf("%q", name))
+			continue
 		}
 		registry[name] = build
+	}
+	if len(notCommon) > 0 {
+		sort.Strings(notCommon)
+		return nil, 2, fmt.Errorf("the configured schedulers %s are not common schedulers (known: %s)", strings.Join(notCommon, ", "), strings.Join(registry.names(), ", "))
 	}
 	for name, build := range p.ExtraSchedulers {
 		if name != strings.ToLower(name) {
