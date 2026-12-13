@@ -214,3 +214,25 @@ func TestParse_RefusesARecordWithoutAHeader(t *testing.T) {
 		t.Error("Parse accepted a record whose first line is not a header, want an error")
 	}
 }
+
+func TestParse_RefusesATransitionOfAnOperationTheComparisonDoesNotKnow(t *testing.T) {
+	record := jsonl(t, "FGD", "ev", 0, smallNodes, smallTasks())
+	record += `{"seq":99,"operation":"delete","component_id":"ev-instance-a","task_id":"ev-task-a","state":"instance_status","before":"running"}` + "\n"
+
+	_, err := Parse(strings.NewReader(record))
+
+	if err == nil || !strings.Contains(err.Error(), "delete") {
+		t.Errorf("error = %v, want one naming the unknown operation delete", err)
+	}
+}
+
+func TestParse_RefusesATransitionOfATaskThatWasNeverCreated(t *testing.T) {
+	record := jsonl(t, "FGD", "ev", 0, smallNodes, smallTasks())
+	record += `{"seq":99,"operation":"start","component_id":"ghost","task_id":"ghost-task","state":"instance_status","before":"pending","after":"running"}` + "\n"
+
+	_, err := Parse(strings.NewReader(record))
+
+	if err == nil || !strings.Contains(err.Error(), "ghost-task") {
+		t.Errorf("error = %v, want one naming the task ghost-task that has no create_task", err)
+	}
+}
