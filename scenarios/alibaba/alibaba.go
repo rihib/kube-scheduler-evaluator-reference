@@ -40,6 +40,12 @@ func MarkAdded(rs *appsv1.ReplicaSet) {
 	}}
 }
 
+// IsAdded reports whether obj is a task an experiment added to the trace's own (MarkAdded).
+func IsAdded(obj metav1.Object) bool {
+	controller := metav1.GetControllerOf(obj)
+	return controller != nil && controller.UID == AddedJobUID
+}
+
 // Kind is what the adapter is for, and so the key of its request detail in a record.
 const Kind = "gpu"
 
