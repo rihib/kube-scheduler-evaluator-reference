@@ -17,6 +17,7 @@ import (
 const (
 	GPUShareName = "GPUShare"
 	FGDScoreName = "FGDScore"
+	RankLowName  = "FGDRankLow"
 )
 
 // Registry registers this port's two out-of-tree plugins (public FGD implementation's
@@ -24,7 +25,7 @@ const (
 // dist is shared by both: GPUShareName's Reserve step and FGDScoreName's Score step
 // must choose the same GPU indexes for the same (node, request), which only holds if
 // they consult the same arrival task distribution.
-func Registry(dist fragmentation.Distribution) frameworkruntime.Registry {
+func Registry(dist fragmentation.Distribution, _ Options) frameworkruntime.Registry {
 	pending := newPendingGPUAllocations()
 	return frameworkruntime.Registry{
 		GPUShareName: func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
@@ -71,5 +72,5 @@ func SchedulerOptions(schedulerName string, dist fragmentation.Distribution, _ O
 	if err != nil {
 		return nil, nil, err
 	}
-	return Registry(dist), []scheduler.Option{scheduler.WithProfiles(p)}, nil
+	return Registry(dist, Options{}), []scheduler.Option{scheduler.WithProfiles(p)}, nil
 }
