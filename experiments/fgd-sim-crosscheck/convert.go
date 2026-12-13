@@ -69,10 +69,10 @@ func runConvert(args []string, stderr io.Writer, referenceCommitProvider func() 
 			return 2
 		}
 	}
-	if !input.validate(stderr) {
+	if !input.validate("convert", stderr) {
 		return 2
 	}
-	inputID, ok := input.inputID(stderr)
+	inputID, ok := input.inputID("convert", stderr)
 	if !ok {
 		return 2
 	}

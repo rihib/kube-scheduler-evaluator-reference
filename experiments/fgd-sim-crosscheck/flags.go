@@ -27,22 +27,22 @@ func (f *inputFlags) register(fs *flag.FlagSet) {
 	fs.DurationVar(&f.params.Delta, "delta", time.Second, "virtual time between two pod submissions")
 }
 
-func (f *inputFlags) validate(stderr io.Writer) bool {
+func (f *inputFlags) validate(command string, stderr io.Writer) bool {
 	if !(f.params.Inflation > 0) || math.IsInf(f.params.Inflation, 0) {
-		fmt.Fprintf(stderr, "run: --inflation must be a positive finite number, got %v\n", f.params.Inflation)
+		fmt.Fprintf(stderr, "%s: --inflation must be a positive finite number, got %v\n", command, f.params.Inflation)
 		return false
 	}
 	if f.params.Delta <= 0 {
-		fmt.Fprintf(stderr, "run: --delta must be greater than 0, got %v\n", f.params.Delta)
+		fmt.Fprintf(stderr, "%s: --delta must be greater than 0, got %v\n", command, f.params.Delta)
 		return false
 	}
 	return true
 }
 
-func (f *inputFlags) inputID(stderr io.Writer) (string, bool) {
+func (f *inputFlags) inputID(command string, stderr io.Writer) (string, bool) {
 	id := strings.TrimSuffix(filepath.Base(f.podsPath), ".yaml")
 	if !strings.HasPrefix(id, "openb") {
-		fmt.Fprintf(stderr, "run: --pods file name %q does not start with the openb trace name; this command only supports the openb trace\n", id)
+		fmt.Fprintf(stderr, "%s: --pods file name %q does not start with the openb trace name; this command only supports the openb trace\n", command, id)
 		return "", false
 	}
 	return id, true

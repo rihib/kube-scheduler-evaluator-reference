@@ -31,10 +31,10 @@ func runEvaluator(
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if !input.validate(stderr) {
+	if !input.validate("run", stderr) {
 		return 2
 	}
-	inputID, ok := input.inputID(stderr)
+	inputID, ok := input.inputID("run", stderr)
 	if !ok {
 		return 2
 	}
