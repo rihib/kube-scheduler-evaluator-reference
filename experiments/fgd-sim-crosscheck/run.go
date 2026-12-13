@@ -26,7 +26,7 @@ func runEvaluator(
 	fs.SetOutput(stderr)
 	var input inputFlags
 	input.register(fs)
-	schedulers := fs.String("schedulers", "fgd", "comma-separated names of the schedulers to run, in order")
+	schedulers := fs.String("schedulers", "fgd,name-order", "comma-separated names of the schedulers to run, in order")
 	outDir := fs.String("out", "records", "directory each run's transition record is written to")
 	if err := fs.Parse(args); err != nil {
 		return 2
