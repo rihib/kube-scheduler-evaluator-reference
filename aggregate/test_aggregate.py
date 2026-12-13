@@ -1048,8 +1048,6 @@ def _one_gpu_cluster_arriving_around_100_percent() -> RecordBuilder:
 
 
 def test_compute_experiment_metrics_averages_the_unallocatable_gpu_fraction_over_every_time_the_requested_gpus_round_to_the_percent() -> None:
-    # The requested GPUs are 50%, 99%, 100%, 100.4% and 110% of the capacity at 0, 5, 10, 15 and 20 seconds:
-    # the times that round to 100 are 10 (0.5 unallocatable) and 15 (0.01).
     b = _one_gpu_cluster_arriving_around_100_percent()
 
     metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
@@ -1057,21 +1055,62 @@ def test_compute_experiment_metrics_averages_the_unallocatable_gpu_fraction_over
     assert metrics.point.unallocatable_gpu_fraction == pytest.approx(0.255)
 
 
-def test_compute_experiment_metrics_averages_over_the_neighbouring_percents_when_no_time_rounds_to_the_percent() -> None:
-    # Nothing rounds to 100: the requested GPUs jump from 98% to 99%, 101% and 102%. The times at 99% and 101%
-    # (0.8 and 0.4 unallocatable) are used, as the original simulator's merge script does; 98% and 102% are not.
+def _jumping_around_100_percent(requested: list[tuple[int, str, str]]) -> RecordBuilder:
     b = RecordBuilder()
     b.register_node(0, "node-1", {"gpu#0": "1000"})
-    b.create_task(0, "task-1", "instance-1", gpu_shares=["980"])
-    b.create_task(5, "task-2", "instance-2", gpu_shares=["10"])
-    b.create_task(10, "task-3", "instance-3", gpu_shares=["20"])
-    b.create_task(15, "task-4", "instance-4", gpu_shares=["10"])
-    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "200"})
-    b.bind(10, "task-3", "instance-3", "node-1", {"gpu#0": "400"})
+    for i, (time, shares, allocated) in enumerate(requested, start=1):
+        b.create_task(time, f"task-{i}", f"instance-{i}", gpu_shares=[shares])
+        if allocated != "0":
+            b.bind(time, f"task-{i}", f"instance-{i}", "node-1", {"gpu#0": allocated})
+    return b
+
+
+def test_compute_experiment_metrics_averages_over_the_neighbouring_percents_when_no_time_rounds_to_the_percent() -> None:
+    b = _jumping_around_100_percent([(0, "980", "100"), (5, "10", "100"), (10, "20", "200"), (15, "10", "600")])
 
     metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
 
-    assert metrics.point.unallocatable_gpu_fraction == pytest.approx(0.6)
+    assert metrics.point.unallocatable_gpu_fraction == pytest.approx((0.8 + 0.6) / 2)
+
+
+def test_compute_experiment_metrics_has_no_point_metric_when_no_time_is_within_a_percent_of_the_percent() -> None:
+    b = _jumping_around_100_percent([(0, "900", "100"), (5, "200", "100")])
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
+
+    assert metrics.point is None
+
+
+def _arriving_around_100_percent_with_changing_state() -> RecordBuilder:
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"gpu#0": "1000"})
+    b.register_node(0, "node-2", {"gpu#0": "1000"})
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+    b.create_task(5, "task-2", "instance-2", gpu_shares=["992"])
+    b.complete(8, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+    b.bind(9, "task-2", "instance-2", "node-1", {"gpu#0": "992"})
+    b.create_task(10, "task-3", "instance-3", gpu_shares=["8"])
+    b.bind(10, "task-3", "instance-3", "node-2", {"gpu#0": "8"})
+    b.complete(12, "task-3", "instance-3", "node-2", {"gpu#0": "8"})
+    b.create_task(15, "task-4", "instance-4", gpu_shares=["4"])
+    b.create_task(20, "task-5", "instance-5", gpu_shares=["200"])
+    return b
+
+
+def test_compute_experiment_metrics_averages_every_point_metric_over_the_times_that_round_to_the_percent() -> None:
+    # 1992, 2000 and 2004 of the 2000 requested milli (99.6%, 100% and 100.2%) are the times that round to 100.
+    rows = [_frag_row(0, 500, 1000, 0), _frag_row(7, 100, 1000, 0), _frag_row(12, 400, 1000, 0)]
+
+    metrics = aggregate.compute_experiment_metrics(
+        _arriving_around_100_percent_with_changing_state().transitions, rows, submission_point_percent=100
+    )
+
+    assert metrics.point.unallocatable_gpu_fraction == pytest.approx((0.5 + 0.5 + 0.504) / 3)
+    assert metrics.point.used_node_count == pytest.approx((1 + 2 + 1) / 3)
+    assert metrics.point.waiting_task_count == pytest.approx((1 + 0 + 1) / 3)
+    assert metrics.point.completed_task_count == pytest.approx((0 + 1 + 2) / 3)
+    assert metrics.point.fragmentation_rate == pytest.approx((0.5 + 0.1 + 0.4) / 3)
 
 
 def test_compute_experiment_metrics_sums_the_shares_of_a_task_that_asks_for_several_gpus() -> None:
