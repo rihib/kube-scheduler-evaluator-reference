@@ -226,6 +226,20 @@ func TestRun_SchedulersAnExperimentAddsAreChosenByNameAlongsideTheCommonOnes(t *
 	}
 }
 
+func TestRun_TheNameOrderSchedulerIsNotOneEveryExperimentCanChoose(t *testing.T) {
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+
+	code := Run(context.Background(), baseParams(store, &stderr, "name-order"))
+
+	if code != 2 || len(store.runs) != 0 {
+		t.Errorf("exit code = %d, runs = %d, want 2 and no run (stderr: %s)", code, len(store.runs), stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "name-order") {
+		t.Errorf("stderr = %q, want it to name name-order", stderr.String())
+	}
+}
+
 func TestRun_RefusesAnAddedSchedulerWhoseNameCannotBeChosenOrShadowsACommonOne(t *testing.T) {
 	build := func([]definition.Event, []adapter.Adapter) (Assembly, error) {
 		return Custom("Mine", "mine", tetris.New()), nil
