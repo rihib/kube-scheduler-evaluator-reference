@@ -1,0 +1,42 @@
+# testdata of the fgd-sim-crosscheck experiment
+
+A small input (5 GPU nodes, 28 pods) and what the original simulator
+(hkust-adsl/kubernetes-scheduler-simulator, commit 8f3d6417353c5083c6d56617f255fadd8dc306bc,
+its code unchanged) wrote when it ran that input. The tests read these files; they never run the
+original simulator.
+
+## Input
+
+- `source/openb_node_list_gpu_node.csv`, `source/openb_pod_list_small.csv`: the input in the shape of
+  the openb trace.
+- `openb_pod_list_small/`: the input the way the simulator's own conversion writes it
+  (`data/prepare_input.sh` in the simulator). The pod file is the output of
+  `python3 data/pod_csv_to_yaml.py source/openb_pod_list_small.csv`; the node file is
+  `python3 source/nodeyaml.py source/openb_node_list_gpu_node.csv`, which writes the same shape as
+  the simulator's `data/node_yaml/openb_node_list_gpu_node.yaml` (checked by running it on the
+  simulator's own `data/csv/openb_node_list_gpu_node.csv`: no difference).
+
+## Original simulator output
+
+Run from the root of the simulator, with `bin/simon` built by `make` (`go build ./cmd`), with the
+flags the simulator's `experiments/run_scripts/generate_run_scripts.py` gives FGD (with `-y`):
+
+```
+python3 scripts/generate_config_and_run.py -d <dir> -e -b -f <path of openb_pod_list_small> \
+  -FGD 1000 -gpusel FGD -dimext share -norm max -tune 1.3 -tuneseed 42 --shuffle-pod=true \
+  -y <dir>/snapshot/yaml
+```
+
+- `original/fgd/log.txt`: the log the run wrote. `original/fgd/pod-snapshot.yaml`:
+  `snapshot/yaml/InitSchedule/pod-snapshot.yaml`.
+
+The same run with no score plugin (the node is chosen by name alone):
+
+```
+python3 scripts/generate_config_and_run.py -d <dir> -e -b -f <path of openb_pod_list_small> \
+  -gpusel best -tune 1.3 -tuneseed 42 --shuffle-pod=true -y <dir>/snapshot/yaml
+```
+
+- `original/name-order/log.txt` and `original/name-order/pod-snapshot.yaml`.
+
+In both logs the working directory of the run is written as `/work`.

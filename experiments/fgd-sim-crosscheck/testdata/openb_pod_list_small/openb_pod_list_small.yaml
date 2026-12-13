@@ -1,0 +1,680 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-count: '1'
+    alibabacloud.com/gpu-milli: '500'
+  name: openb-pod-0000
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 2000m
+        memory: 16384Mi
+      requests:
+        cpu: 2000m
+        memory: 16384Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-count: '1'
+    alibabacloud.com/gpu-milli: '460'
+  name: openb-pod-0001
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 6000m
+        memory: 4096Mi
+      requests:
+        cpu: 6000m
+        memory: 4096Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-count: '1'
+    alibabacloud.com/gpu-milli: '700'
+  name: openb-pod-0002
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 4000m
+        memory: 16384Mi
+      requests:
+        cpu: 4000m
+        memory: 16384Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: openb-pod-0003
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 1000m
+        memory: 2048Mi
+      requests:
+        cpu: 1000m
+        memory: 2048Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-card-model: V100M32
+    alibabacloud.com/gpu-count: '2'
+    alibabacloud.com/gpu-milli: '1000'
+  name: openb-pod-0004
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 8000m
+        memory: 16384Mi
+      requests:
+        cpu: 8000m
+        memory: 16384Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: openb-pod-0005
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 4000m
+        memory: 2048Mi
+      requests:
+        cpu: 4000m
+        memory: 2048Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-count: '1'
+    alibabacloud.com/gpu-milli: '1000'
+  name: openb-pod-0006
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 4000m
+        memory: 8192Mi
+      requests:
+        cpu: 4000m
+        memory: 8192Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-count: '1'
+    alibabacloud.com/gpu-milli: '100'
+  name: openb-pod-0007
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 2000m
+        memory: 16384Mi
+      requests:
+        cpu: 2000m
+        memory: 16384Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-card-model: V100M16|V100M32
+    alibabacloud.com/gpu-count: '1'
+    alibabacloud.com/gpu-milli: '500'
+  name: openb-pod-0008
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 4000m
+        memory: 8192Mi
+      requests:
+        cpu: 4000m
+        memory: 8192Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: openb-pod-0009
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 1000m
+        memory: 2048Mi
+      requests:
+        cpu: 1000m
+        memory: 2048Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-count: '1'
+    alibabacloud.com/gpu-milli: '1000'
+  name: openb-pod-0010
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 8000m
+        memory: 16384Mi
+      requests:
+        cpu: 8000m
+        memory: 16384Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-card-model: P100
+    alibabacloud.com/gpu-count: '1'
+    alibabacloud.com/gpu-milli: '1000'
+  name: openb-pod-0011
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 4000m
+        memory: 8192Mi
+      requests:
+        cpu: 4000m
+        memory: 8192Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-count: '1'
+    alibabacloud.com/gpu-milli: '200'
+  name: openb-pod-0012
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 2000m
+        memory: 16384Mi
+      requests:
+        cpu: 2000m
+        memory: 16384Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-count: '1'
+    alibabacloud.com/gpu-milli: '460'
+  name: openb-pod-0013
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 2000m
+        memory: 4096Mi
+      requests:
+        cpu: 2000m
+        memory: 4096Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-count: '1'
+    alibabacloud.com/gpu-milli: '200'
+  name: openb-pod-0014
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 8000m
+        memory: 4096Mi
+      requests:
+        cpu: 8000m
+        memory: 4096Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-count: '8'
+    alibabacloud.com/gpu-milli: '1000'
+  name: openb-pod-0015
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 64000m
+        memory: 131072Mi
+      requests:
+        cpu: 64000m
+        memory: 131072Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-count: '2'
+    alibabacloud.com/gpu-milli: '1000'
+  name: openb-pod-0016
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 16000m
+        memory: 32768Mi
+      requests:
+        cpu: 16000m
+        memory: 32768Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-count: '1'
+    alibabacloud.com/gpu-milli: '200'
+  name: openb-pod-0017
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 8000m
+        memory: 4096Mi
+      requests:
+        cpu: 8000m
+        memory: 4096Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-count: '1'
+    alibabacloud.com/gpu-milli: '1000'
+  name: openb-pod-0018
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 4000m
+        memory: 8192Mi
+      requests:
+        cpu: 4000m
+        memory: 8192Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-card-model: G3
+    alibabacloud.com/gpu-count: '1'
+    alibabacloud.com/gpu-milli: '1000'
+  name: openb-pod-0019
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 6000m
+        memory: 8192Mi
+      requests:
+        cpu: 6000m
+        memory: 8192Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-count: '2'
+    alibabacloud.com/gpu-milli: '1000'
+  name: openb-pod-0020
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 8000m
+        memory: 32768Mi
+      requests:
+        cpu: 8000m
+        memory: 32768Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-count: '1'
+    alibabacloud.com/gpu-milli: '460'
+  name: openb-pod-0021
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 2000m
+        memory: 16384Mi
+      requests:
+        cpu: 2000m
+        memory: 16384Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: openb-pod-0022
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 4000m
+        memory: 2048Mi
+      requests:
+        cpu: 4000m
+        memory: 2048Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-count: '1'
+    alibabacloud.com/gpu-milli: '500'
+  name: openb-pod-0023
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 2000m
+        memory: 4096Mi
+      requests:
+        cpu: 2000m
+        memory: 4096Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: openb-pod-0024
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 4000m
+        memory: 2048Mi
+      requests:
+        cpu: 4000m
+        memory: 2048Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-count: '1'
+    alibabacloud.com/gpu-milli: '500'
+  name: openb-pod-0025
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 2000m
+        memory: 8192Mi
+      requests:
+        cpu: 2000m
+        memory: 8192Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: openb-pod-0026
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 2000m
+        memory: 2048Mi
+      requests:
+        cpu: 2000m
+        memory: 2048Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+
+---
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: openb-pod-0027
+  namespace: paib-gpu
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: 1000m
+        memory: 2048Mi
+      requests:
+        cpu: 1000m
+        memory: 2048Mi
+  dnsPolicy: Default
+  restartPolicy: OnFailure
