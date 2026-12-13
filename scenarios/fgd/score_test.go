@@ -128,7 +128,7 @@ func TestScoreAndGPUIndexes_CPUOnlyRequest_ScoresByTheFragmentationItsCPUCausesA
 	}
 }
 
-func TestScoreAndGPUIndexes_CPUOnlyRequestOnNodesWithOnlyFragmentedGPUs_ScoresTheWayTheOriginalSimulatorLogged(t *testing.T) {
+func originalLogDistribution() fragmentation.Distribution {
 	classes := []struct {
 		request fragmentation.Request
 		count   int
@@ -180,6 +180,11 @@ func TestScoreAndGPUIndexes_CPUOnlyRequestOnNodesWithOnlyFragmentedGPUs_ScoresTh
 		requests = append(requests, fragmentation.Request{MilliCPU: cpu, MilliGPU: 1000, GPUCount: 1})
 	}
 	dist := fragmentation.BuildDistribution(requests)
+	return dist
+}
+
+func TestScoreAndGPUIndexes_CPUOnlyRequestOnNodesWithOnlyFragmentedGPUs_ScoresTheWayTheOriginalSimulatorLogged(t *testing.T) {
+	dist := originalLogDistribution()
 	req := fragmentation.Request{MilliCPU: 15400}
 
 	tests := []struct {
@@ -198,5 +203,16 @@ func TestScoreAndGPUIndexes_CPUOnlyRequestOnNodesWithOnlyFragmentedGPUs_ScoresTh
 		if score != tt.want {
 			t.Errorf("%s: score = %d, want %d (the score the original simulator logged for pod openb-pod-3051 on this node)", tt.name, score, tt.want)
 		}
+	}
+}
+
+func TestFragmentationAmount_BucketsSummedInIndexOrder_EqualsTheOriginalSimulatorLoggedValue(t *testing.T) {
+	dist := originalLogDistribution()
+	node := fragmentation.NodeState{MilliCPUFree: 18684, GPUFreeMilli: []int64{0, 0, 0, 190, 0, 70, 190, 190}}
+
+	got := fragmentation.FragmentationAmount(node, dist)
+
+	if want := 636.03656966263179; got != want {
+		t.Errorf("FragmentationAmount = %.17g, want %.17g", got, want)
 	}
 }
