@@ -115,7 +115,7 @@ func TestConvert_WritesAPlacedPodAsCreateAssignAndStart(t *testing.T) {
 	}
 	instance := task[0]["component_id"]
 	wantImmutable := map[string]any{
-		"owner": "", "group": "default", "job_id": "openb-pod-0025", "priority": float64(0),
+		"owner": "", "group": "openb-pod-0025", "job_id": "openb-pod-0025", "priority": float64(0),
 		"resource_request": map[string]any{"cpu": "2", "memory": "8Gi"},
 		"resource_limit":   map[string]any{"cpu": "2", "memory": "8Gi"},
 		"request_detail":   map[string]any{"gpu": map[string]any{"shares": []any{"500"}}},

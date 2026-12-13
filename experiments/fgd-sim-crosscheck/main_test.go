@@ -473,3 +473,22 @@ func TestConvert_NamesTheConvertSubcommandWhenThePodsFileIsNotTheOpenbTrace(t *t
 		t.Errorf("exit code = %d, stderr = %q, want 2 and a message starting with \"convert: --pods file name\"", code, stderr)
 	}
 }
+
+func TestRun_RunCarriesEachPodsNameAsTheGroupOfItsTaskInTheOrderTheOriginalTriedThePods(t *testing.T) {
+	store, code, stderr := runOnSmallInput(t)
+	if code != 0 {
+		t.Fatalf("exit code = %d (stderr: %s)", code, stderr)
+	}
+
+	var groups []string
+	for _, tr := range store.runs[0].transitions {
+		if tr["operation"] == "create_task" && tr["state"] == "instance_status" {
+			groups = append(groups, nested(tr, "task_immutable", "group").(string))
+		}
+	}
+
+	want := []string{"openb-pod-0025", "openb-pod-0004", "openb-pod-0022", "openb-pod-0000"}
+	if len(groups) < len(want) || !reflect.DeepEqual(groups[:len(want)], want) {
+		t.Errorf("groups of the first tasks = %v, want %v (the pods the original simulator tried first)", groups, want)
+	}
+}
