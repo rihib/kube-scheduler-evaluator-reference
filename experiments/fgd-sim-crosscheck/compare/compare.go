@@ -64,33 +64,8 @@ func Parse(r io.Reader) (Record, error) {
 		if err := json.Unmarshal(raw, &l); err != nil {
 			return Record{}, fmt.Errorf("compare.Parse: line %d: %w", n, err)
 		}
-		switch {
-		case l.Operation == "register_node":
-			if rec.nodes[l.ComponentID] == nil {
-				rec.nodes[l.ComponentID] = map[string]any{}
-			}
-			rec.nodes[l.ComponentID][l.State] = l.After
-		case l.Operation == "create_task" && l.State == "instance_status":
-			taskIndex[l.TaskID] = len(rec.tasks)
-			rec.tasks = append(rec.tasks, taskFields(l.TaskImmutable))
-		default:
-			i, ok := taskIndex[l.TaskID]
-			if !ok {
-				return Record{}, fmt.Errorf("compare.Parse: line %d: operation %s of task %q, which has no create_task before it", n, l.Operation, l.TaskID)
-			}
-			switch {
-			case l.Operation == "create_task" && l.State == "assigned_node":
-			case l.Operation == "assign_node" && l.State == "assigned_node":
-				rec.tasks[i]["node"] = l.After
-			case l.Operation == "assign_node" && l.State == "allocated_resource":
-				rec.tasks[i]["allocation"] = l.After
-			case l.Operation == "start":
-				rec.tasks[i]["final"] = l.After
-			case l.Operation == "reject":
-				rec.tasks[i]["final"] = l.After
-			default:
-				return Record{}, fmt.Errorf("compare.Parse: line %d: operation %s on state %s is not one this comparison knows", n, l.Operation, l.State)
-			}
+		if err := rec.add(l, taskIndex); err != nil {
+			return Record{}, fmt.Errorf("compare.Parse: line %d: %w", n, err)
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -100,6 +75,37 @@ func Parse(r io.Reader) (Record, error) {
 		return Record{}, errors.New("compare.Parse: the record is empty")
 	}
 	return rec, nil
+}
+
+func (rec *Record) add(l line, taskIndex map[string]int) error {
+	if l.Operation == "register_node" {
+		if rec.nodes[l.ComponentID] == nil {
+			rec.nodes[l.ComponentID] = map[string]any{}
+		}
+		rec.nodes[l.ComponentID][l.State] = l.After
+		return nil
+	}
+	if l.Operation == "create_task" && l.State == "instance_status" {
+		taskIndex[l.TaskID] = len(rec.tasks)
+		rec.tasks = append(rec.tasks, taskFields(l.TaskImmutable))
+		return nil
+	}
+	i, ok := taskIndex[l.TaskID]
+	if !ok {
+		return fmt.Errorf("operation %s of task %q, which has no create_task before it", l.Operation, l.TaskID)
+	}
+	switch {
+	case l.Operation == "create_task" && l.State == "assigned_node":
+	case l.Operation == "assign_node" && l.State == "assigned_node":
+		rec.tasks[i]["node"] = l.After
+	case l.Operation == "assign_node" && l.State == "allocated_resource":
+		rec.tasks[i]["allocation"] = l.After
+	case l.Operation == "start" || l.Operation == "reject":
+		rec.tasks[i]["final"] = l.After
+	default:
+		return fmt.Errorf("operation %s on state %s is not one this comparison knows", l.Operation, l.State)
+	}
+	return nil
 }
 
 func taskFields(immutable map[string]any) map[string]any {
