@@ -1098,6 +1098,19 @@ def test_compute_experiment_metrics_does_not_count_a_rejected_task_as_waiting() 
     assert metrics.point.waiting_task_count == 1
 
 
+def test_compute_experiment_metrics_unplaceable_free_stops_once_the_waiting_task_is_rejected() -> None:
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"cpu": "5"})
+    b.register_node(0, "node-2", {"cpu": "5"})
+    b.create_task(0, "task-1", "instance-1", cpu="8")
+    b.reject(5, "task-1", "instance-1")
+    b.create_task(20, "task-2", "instance-2", cpu="0")  # 投入期間の終わり
+
+    metrics = aggregate.compute_experiment_metrics(b.transitions, [])
+
+    assert metrics.unplaceable_free["cpu"] == pytest.approx(50.0)
+
+
 def test_compute_experiment_metrics_counts_the_tasks_completed_up_to_and_including_the_time_of_the_point() -> None:
     b = _two_gpu_cluster()
     b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
