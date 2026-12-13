@@ -24,6 +24,10 @@ func run(
 	switch args[0] {
 	case "run":
 		return runEvaluator(args[1:], stderr, recordWriterFactory, referenceCommitProvider)
+	case "convert":
+		return runConvert(args[1:], stderr, referenceCommitProvider)
+	case "compare":
+		return runCompare(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown entry %q (known: run, convert, compare)\n", args[0])
 		return 2
