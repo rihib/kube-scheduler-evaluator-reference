@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"os"
 
@@ -16,5 +17,15 @@ func run(
 	recordWriterFactory evaluator.RecordWriterFactory,
 	referenceCommitProvider func() (string, error),
 ) int {
-	return 0
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "usage: fgd-sim-crosscheck run|convert|compare [flags]")
+		return 2
+	}
+	switch args[0] {
+	case "run":
+		return runEvaluator(args[1:], stderr, recordWriterFactory, referenceCommitProvider)
+	default:
+		fmt.Fprintf(stderr, "unknown entry %q (known: run, convert, compare)\n", args[0])
+		return 2
+	}
 }
