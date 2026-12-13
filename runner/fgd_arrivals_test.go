@@ -127,3 +127,15 @@ func TestRun_FGDWithArrivalsBuildsTheDistributionFromTheRequestsTheExperimentGiv
 		})
 	}
 }
+
+const sameTieRuns = 16
+
+func TestRun_TheCommonFGDBuildsItsDistributionFromEveryPodOfTheInput(t *testing.T) {
+	for run := 1; run <= sameTieRuns; run++ {
+		got := nodeOfTheOnlyPod(t, 3000, func(*Params) {})
+
+		if want := "node-1"; got != want {
+			t.Fatalf("run %d of %d placed the pod on %s, want %s every time (the input's only class needs more CPU than node 0 keeps after the pod; a distribution that leaves it out ties the nodes and picks one at random)", run, sameTieRuns, got, want)
+		}
+	}
+}
