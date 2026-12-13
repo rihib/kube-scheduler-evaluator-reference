@@ -359,7 +359,8 @@ func assignedPodCountIn(transitions []map[string]any, node string) int {
 	count := 0
 	for _, tr := range transitions {
 		placedOn, _ := tr["after"].(string)
-		if tr["operation"] == "assign_node" && tr["state"] == "assigned_node" && placedOn != "" && (node == "" || placedOn == node) {
+		isPlacedOnANode := placedOn != ""
+		if tr["operation"] == "assign_node" && tr["state"] == "assigned_node" && isPlacedOnANode && (node == "" || placedOn == node) {
 			count++
 		}
 	}
