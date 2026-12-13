@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import json
 import sys
+import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -1058,10 +1060,10 @@ def test_compute_experiment_metrics_averages_the_unallocatable_gpu_fraction_over
 def _jumping_around_100_percent(requested: list[tuple[int, str, str]]) -> RecordBuilder:
     b = RecordBuilder()
     b.register_node(0, "node-1", {"gpu#0": "1000"})
-    for i, (time, shares, allocated) in enumerate(requested, start=1):
-        b.create_task(time, f"task-{i}", f"instance-{i}", gpu_shares=[shares])
+    for i, (second, shares, allocated) in enumerate(requested, start=1):
+        b.create_task(second, f"task-{i}", f"instance-{i}", gpu_shares=[shares])
         if allocated != "0":
-            b.bind(time, f"task-{i}", f"instance-{i}", "node-1", {"gpu#0": allocated})
+            b.bind(second, f"task-{i}", f"instance-{i}", "node-1", {"gpu#0": allocated})
     return b
 
 
@@ -1071,6 +1073,33 @@ def test_compute_experiment_metrics_averages_over_the_neighbouring_percents_when
     metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
 
     assert metrics.point.unallocatable_gpu_fraction == pytest.approx((0.8 + 0.6) / 2)
+
+
+def test_compute_experiment_metrics_finishes_in_seconds_when_twenty_thousand_tasks_arrive_with_a_series_row_each() -> None:
+    arrivals = 20000
+    start = datetime(2024, 1, 1, tzinfo=UTC)
+
+    def at(second: int) -> str:
+        return (start + timedelta(seconds=second)).strftime("%Y-%m-%dT%H:%M:%S.000000000Z")
+
+    b = RecordBuilder()
+    b.register_node(0, "node-1", {"gpu#0": "1000"})
+    for i in range(arrivals):
+        b.create_task(0, f"task-{i}", f"instance-{i}", gpu_shares=["1"])
+        b.bind(0, f"task-{i}", f"instance-{i}", "node-1", {"gpu#0": "1"})
+        b.complete(0, f"task-{i}", f"instance-{i}", "node-1", {"gpu#0": "1"})
+    transitions_per_task = 7
+    stamped = [
+        aggregate.Transition(**{**tr.__dict__, "time": at(max(0, (index - 1) // transitions_per_task))})
+        for index, tr in enumerate(b.transitions)
+    ]
+    rows = [aggregate.FragmentationRow(at(i), 100, 1000, 0) for i in range(arrivals)]
+
+    began = time.monotonic()
+    metrics = aggregate.compute_experiment_metrics(stamped, rows, submission_point_percent=100)
+
+    assert time.monotonic() - began < 5
+    assert metrics.point.fragmentation_rate == pytest.approx(0.1)
 
 
 def test_compute_experiment_metrics_has_no_point_metric_when_no_time_is_within_a_percent_of_the_percent() -> None:
