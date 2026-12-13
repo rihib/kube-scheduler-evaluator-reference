@@ -248,6 +248,85 @@ func TestRun_RefusesAnAddedSchedulerWhoseNameCannotBeChosenOrShadowsACommonOne(t
 	}
 }
 
+func TestRun_RefusesAConfiguredSchedulerThatIsNotACommonOneOrWhoseNameHasCapitals(t *testing.T) {
+	build := func([]definition.Event, []adapter.Adapter) (Assembly, error) {
+		return Custom("Mine", "mine", tetris.New()), nil
+	}
+	for _, name := range []string{"mine", "FGD"} {
+		t.Run(name, func(t *testing.T) {
+			store := &fakeRecordStore{}
+			var stderr bytes.Buffer
+			p := baseParams(store, &stderr, "tetris")
+			p.ConfiguredSchedulers = Registry{name: build}
+
+			code := Run(context.Background(), p)
+
+			if code != 2 || len(store.runs) != 0 {
+				t.Errorf("exit code = %d, runs = %d, want 2 and no run", code, len(store.runs))
+			}
+			if !strings.Contains(stderr.String(), name) {
+				t.Errorf("stderr = %q, want it to name %q", stderr.String(), name)
+			}
+		})
+	}
+}
+
+func TestRun_NamesEveryConfiguredSchedulerThatIsNotACommonOneInSortedOrder(t *testing.T) {
+	build := func([]definition.Event, []adapter.Adapter) (Assembly, error) {
+		return Custom("Mine", "mine", tetris.New()), nil
+	}
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+	p := baseParams(store, &stderr, "tetris")
+	p.ConfiguredSchedulers = Registry{"zeta": build, "alpha": build, "mid": build}
+
+	code := Run(context.Background(), p)
+
+	if code != 2 || len(store.runs) != 0 {
+		t.Fatalf("exit code = %d, runs = %d, want 2 and no run", code, len(store.runs))
+	}
+	if !strings.Contains(stderr.String(), `"alpha", "mid", "zeta"`) {
+		t.Errorf("stderr = %q, want it to name alpha, mid and zeta in that order", stderr.String())
+	}
+}
+
+func TestRun_ExternalModeRefusesACommonSchedulerThatAnExperimentReplacedWithOneThatAddsPlugins(t *testing.T) {
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+	p := baseParams(store, &stderr, "default")
+	p.External = true
+	p.ConfiguredSchedulers = Registry{"default": FGD(fgd.Options{})}
+
+	code := Run(context.Background(), p)
+
+	if code != 2 || len(store.runs) != 0 {
+		t.Fatalf("exit code = %d, runs = %d, want 2 and no run", code, len(store.runs))
+	}
+	if !strings.Contains(stderr.String(), "default") {
+		t.Errorf("stderr = %q, want it to name default", stderr.String())
+	}
+}
+
+func TestRun_AConfiguredSchedulerReplacesTheCommonOneOfTheSameName(t *testing.T) {
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+	p := baseParams(store, &stderr, "fgd")
+	p.ConfiguredSchedulers = Registry{
+		"fgd": func([]definition.Event, []adapter.Adapter) (Assembly, error) {
+			return KubeScheduler("Configured FGD", "default-scheduler", nil), nil
+		},
+	}
+
+	code := Run(context.Background(), p)
+
+	if code != 0 || len(store.runs) != 1 {
+		t.Fatalf("exit code = %d, runs = %d, want 0 and 1 (stderr: %s)", code, len(store.runs), stderr.String())
+	}
+	if got := profileOf(store.runs[0]); got != "Configured FGD" {
+		t.Errorf("profile = %q, want Configured FGD", got)
+	}
+}
+
 func assignedPodCount(r *fakeRun, node string) int {
 	count := 0
 	for _, tr := range r.transitions {
@@ -277,7 +356,7 @@ func TestRun_FGDMatchedToTheOriginalDoesNotPlaceAPodAfterANodeAppearsOnceTheNode
 	var stderr bytes.Buffer
 	p := baseParams(store, &stderr, "fgd")
 	p.Scenario = scenario
-	p.FGD = fgd.Options{RankTieBreak: true, Seed: 7}
+	p.ConfiguredSchedulers = Registry{"fgd": FGD(fgd.Options{RankTieBreak: true, Seed: 7})}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -298,7 +377,7 @@ func TestRun_DoesNotRefuseFGDMatchedToTheOriginalTieBreak(t *testing.T) {
 	store := &fakeRecordStore{}
 	var stderr bytes.Buffer
 	p := baseParams(store, &stderr, "fgd")
-	p.FGD = fgd.Options{RankTieBreak: true, Seed: 7}
+	p.ConfiguredSchedulers = Registry{"fgd": FGD(fgd.Options{RankTieBreak: true, Seed: 7})}
 
 	code := Run(context.Background(), p)
 

@@ -39,28 +39,33 @@ type Builder func(events []definition.Event, adapters []adapter.Adapter) (Assemb
 type Registry map[string]Builder
 
 // DefaultRegistry returns the schedulers every experiment can choose from: "fgd",
-// "tetris", and "default" (kube-scheduler's own default profile). fgdOptions are the
-// points the run matches FGD to the public implementation at; only "fgd" uses them.
-func DefaultRegistry(fgdOptions fgd.Options) Registry {
+// "tetris", and "default" (kube-scheduler's own default profile).
+func DefaultRegistry() Registry {
 	return Registry{
-		"fgd": func(events []definition.Event, _ []adapter.Adapter) (Assembly, error) {
-			requests, err := fgd.RequestsFromEvents(events)
-			if err != nil {
-				return Assembly{}, err
-			}
-			const name = "fgd"
-			registry, opts, err := fgd.SchedulerOptions(name, fragmentation.BuildDistribution(requests), fgdOptions)
-			if err != nil {
-				return Assembly{}, err
-			}
-			return KubeScheduler("FGD", name, registry, opts...), nil
-		},
+		"fgd": FGD(fgd.Options{}),
 		"tetris": func(_ []definition.Event, adapters []adapter.Adapter) (Assembly, error) {
 			return Custom("Tetris", "tetris", tetris.New(adapters...)), nil
 		},
 		"default": func([]definition.Event, []adapter.Adapter) (Assembly, error) {
 			return KubeScheduler("kube-scheduler default profile", "default-scheduler", nil), nil
 		},
+	}
+}
+
+// FGD assembles FGD, matched to the public implementation at the points options
+// names.
+func FGD(options fgd.Options) Builder {
+	return func(events []definition.Event, _ []adapter.Adapter) (Assembly, error) {
+		requests, err := fgd.RequestsFromEvents(events)
+		if err != nil {
+			return Assembly{}, err
+		}
+		const name = "fgd"
+		registry, opts, err := fgd.SchedulerOptions(name, fragmentation.BuildDistribution(requests), options)
+		if err != nil {
+			return Assembly{}, err
+		}
+		return KubeScheduler("FGD", name, registry, opts...), nil
 	}
 }
 
@@ -96,10 +101,14 @@ func (r Registry) lookup(name string) (string, Builder, error) {
 	if b, ok := r[key]; ok {
 		return key, b, nil
 	}
+	return "", nil, fmt.Errorf("unknown scheduler %q (known: %s)", name, strings.Join(r.names(), ", "))
+}
+
+func (r Registry) names() []string {
 	names := make([]string, 0, len(r))
 	for n := range r {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	return "", nil, fmt.Errorf("unknown scheduler %q (known: %s)", name, strings.Join(names, ", "))
+	return names
 }

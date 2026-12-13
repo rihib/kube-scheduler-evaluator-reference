@@ -8,12 +8,12 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/consts"
-	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 	appsv1 "k8s.io/api/apps/v1"
@@ -51,7 +51,11 @@ type Params struct {
 	// instead of one inside the evaluator.
 	External bool
 
-	FGD fgd.Options
+	// ConfiguredSchedulers are common schedulers an experiment assembles itself, each
+	// replacing the common one of the same name (FGD matched to the public
+	// implementation, for example). A name that is not a common scheduler's, or one with
+	// capitals, is refused.
+	ConfiguredSchedulers Registry
 
 	// MetricsURL is where metrics are sent. Empty means no metrics are sent.
 	MetricsURL string
@@ -157,7 +161,19 @@ func (p Params) selectSchedulers() (selected []selectedScheduler, code int, err 
 	if len(p.Schedulers) == 0 {
 		return nil, 2, errors.New("no scheduler was named")
 	}
-	registry := DefaultRegistry(p.FGD)
+	registry := DefaultRegistry()
+	var notCommon []string
+	for name, build := range p.ConfiguredSchedulers {
+		if _, common := registry[name]; !common {
+			notCommon = append(notCommon, fmt.Sprintf("%q", name))
+			continue
+		}
+		registry[name] = build
+	}
+	if len(notCommon) > 0 {
+		sort.Strings(notCommon)
+		return nil, 2, fmt.Errorf("configured schedulers that are not common: %s (known: %s)", strings.Join(notCommon, ", "), strings.Join(registry.names(), ", "))
+	}
 	for name, build := range p.ExtraSchedulers {
 		if name != strings.ToLower(name) {
 			return nil, 2, fmt.Errorf("the added scheduler %q cannot be chosen: names must be lower-case", name)
