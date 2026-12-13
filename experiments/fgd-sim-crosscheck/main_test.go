@@ -260,21 +260,25 @@ func TestRun_RunPlacesAPodOnTheNodeWithTheSmallestNameAmongEqualScoresOfMoreNode
 	}
 }
 
-func TestRun_NameOrderPutsASharedGPUPodOnTheGPUWithTheLeastFreeShareThatStillFitsIt(t *testing.T) {
-	node := "apiVersion: v1\nkind: Node\nmetadata:\n  name: n0\nstatus:\n  capacity:\n    alibabacloud.com/gpu-count: '2'\n    cpu: 64000m\n    memory: 65536Mi\n    pods: '110'\n"
-	var pods []string
-	for _, p := range []struct {
-		name  string
-		milli int
-	}{{"p400", 400}, {"p700", 700}, {"p200", 200}} {
-		pods = append(pods, fmt.Sprintf("apiVersion: v1\nkind: Pod\nmetadata:\n  name: %s\n  annotations:\n    alibabacloud.com/gpu-count: '1'\n    alibabacloud.com/gpu-milli: '%d'\nspec:\n  containers:\n  - name: main\n    resources:\n      requests:\n        cpu: 1000m\n        memory: 1024Mi\n", p.name, p.milli))
+type gpuPod struct {
+	name        string
+	gpuCount    int
+	milliPerGPU int
+}
+
+func nameOrderAllocationsOnOneNode(t *testing.T, gpus int, pods []gpuPod, seed string, inflation string) []any {
+	t.Helper()
+	node := fmt.Sprintf("apiVersion: v1\nkind: Node\nmetadata:\n  name: n0\nstatus:\n  capacity:\n    alibabacloud.com/gpu-count: '%d'\n    cpu: 64000m\n    memory: 65536Mi\n    pods: '110'\n", gpus)
+	var podYAMLs []string
+	for _, p := range pods {
+		podYAMLs = append(podYAMLs, fmt.Sprintf("apiVersion: v1\nkind: Pod\nmetadata:\n  name: %s\n  annotations:\n    alibabacloud.com/gpu-count: '%d'\n    alibabacloud.com/gpu-milli: '%d'\nspec:\n  containers:\n  - name: main\n    resources:\n      requests:\n        cpu: 1000m\n        memory: 1024Mi\n", p.name, p.gpuCount, p.milliPerGPU))
 	}
 	store := &fakeRecordStore{}
 	var stdout, stderr bytes.Buffer
 
 	code := run([]string{
-		"run", "--nodes=" + writeFile(t, "openb_nodes.yaml", node), "--pods=" + writeFile(t, "openb_pods.yaml", strings.Join(pods, "---\n")),
-		"--seed=2", "--inflation=0.65", "--schedulers=name-order",
+		"run", "--nodes=" + writeFile(t, "openb_nodes.yaml", node), "--pods=" + writeFile(t, "openb_pods.yaml", strings.Join(podYAMLs, "---\n")),
+		"--seed=" + seed, "--inflation=" + inflation, "--schedulers=name-order",
 	}, &stdout, &stderr, store.factory, fakeCommit)
 
 	if code != 0 {
@@ -286,6 +290,12 @@ func TestRun_NameOrderPutsASharedGPUPodOnTheGPUWithTheLeastFreeShareThatStillFit
 			allocations = append(allocations, tr["after"])
 		}
 	}
+	return allocations
+}
+
+func TestRun_NameOrderPutsASharedGPUPodOnTheGPUWithTheLeastFreeShareThatStillFitsIt(t *testing.T) {
+	allocations := nameOrderAllocationsOnOneNode(t, 2, []gpuPod{{"p400", 1, 400}, {"p700", 1, 700}, {"p200", 1, 200}}, "2", "0.65")
+
 	want := []any{
 		map[string]any{"cpu": "1", "gpu#0": "400", "memory": "1Gi"},
 		map[string]any{"cpu": "1", "gpu#1": "700", "memory": "1Gi"},
@@ -293,6 +303,18 @@ func TestRun_NameOrderPutsASharedGPUPodOnTheGPUWithTheLeastFreeShareThatStillFit
 	}
 	if !reflect.DeepEqual(allocations, want) {
 		t.Errorf("allocations in the order the pods were tried (400, 700, 200 milli) = %v, want %v (the 200 milli pod takes GPU 1, whose 300 milli free is less than GPU 0's 600)", allocations, want)
+	}
+}
+
+func TestRun_NameOrderPutsAPodAskingForSeveralGPUsOnGPUsNobodyUses(t *testing.T) {
+	allocations := nameOrderAllocationsOnOneNode(t, 3, []gpuPod{{"p300", 1, 300}, {"pair", 2, 600}}, "1", "0.5")
+
+	want := []any{
+		map[string]any{"cpu": "1", "gpu#0": "300", "memory": "1Gi"},
+		map[string]any{"cpu": "1", "gpu#1": "600", "gpu#2": "600", "memory": "1Gi"},
+	}
+	if !reflect.DeepEqual(allocations, want) {
+		t.Errorf("allocations in the order the pods were tried (300 milli of one GPU, then 600 milli of two) = %v, want %v (the second pod takes the two GPUs nobody uses, not GPU 0 with 700 milli free)", allocations, want)
 	}
 }
 
