@@ -172,7 +172,7 @@ func (p Params) selectSchedulers() (selected []selectedScheduler, code int, err 
 	}
 	if len(notCommon) > 0 {
 		sort.Strings(notCommon)
-		return nil, 2, fmt.Errorf("the configured schedulers %s are not common schedulers (known: %s)", strings.Join(notCommon, ", "), strings.Join(registry.names(), ", "))
+		return nil, 2, fmt.Errorf("configured schedulers that are not common: %s (known: %s)", strings.Join(notCommon, ", "), strings.Join(registry.names(), ", "))
 	}
 	for name, build := range p.ExtraSchedulers {
 		if name != strings.ToLower(name) {
