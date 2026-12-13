@@ -104,7 +104,7 @@ func run(
 		Adapters:             []adapter.Adapter{alibaba.Adapter{}},
 		MetricsURL:           *metricsURL,
 		External:             *external,
-		ConfiguredSchedulers: runner.Registry{"fgd": runner.FGD(fgdOptions)},
+		ConfiguredSchedulers: runner.Registry{"fgd": runner.FGDWithArrivals(fgdOptions, fgd.BaseRequestsFromEvents)},
 		RecordWriterFactory:  recordWriterFactory,
 		ReferenceCommit:      referenceCommitProvider,
 		Stderr:               stderr,

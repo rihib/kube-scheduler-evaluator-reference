@@ -201,3 +201,30 @@ func TestRun_ScenarioIDNamesTheMatchedPoints(t *testing.T) {
 		})
 	}
 }
+
+const baseDistributionSeed = "6"
+
+func baseDistributionPods() string {
+	var b strings.Builder
+	b.WriteString(podsHeader)
+	for i := 0; i < 20; i++ {
+		cpu := 1000
+		if i < 2 {
+			cpu = 3000
+		}
+		fmt.Fprintf(&b, "openb-pod-%04d,%d,1024,1,100,,LS,Running,0,1000,0\n", i, cpu)
+	}
+	return b.String()
+}
+
+func TestRun_FGDBuildsItsDistributionFromThePodsOfTheTraceNotTheOnesInflationAdded(t *testing.T) {
+	nodes := nodesHeader +
+		"openb-node-0000,3500,262144,1,V100M16\n" +
+		"openb-node-0001,100000,262144,1,V100M16\n"
+
+	got := firstAssignedNode(t, runFGD(t, nodes, baseDistributionPods(), tieBreakFlags, "--seed="+baseDistributionSeed, "--inflation=2"))
+
+	if want := "openb-node-0001"; got != want {
+		t.Errorf("the first pod was placed on %s, want %s (the 3000-milli class is 10%% of the trace's pods, so node 0 scores lower; the 20 added pods are all 1000-milli, which would push that class under 5%% and out of the distribution)", got, want)
+	}
+}

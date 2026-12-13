@@ -95,3 +95,35 @@ func TestScoreAndGPUIndexes_WholeGPURequest_MilliGPUExactly1000WithGPUCountOne(t
 		t.Errorf("gpuIndexes = %v, want [1] (the first fully-idle GPU, index 1; index 0 has only 500 free)", gpuIndexes)
 	}
 }
+
+func TestScoreAndGPUIndexes_CPUOnlyRequest_ScoresByTheFragmentationItsCPUCausesAndTakesNoGPU(t *testing.T) {
+	dist := fragmentation.Distribution{
+		{Request: fragmentation.Request{MilliCPU: 1000, MilliGPU: 500, GPUCount: 1}, Weight: 1.0},
+	}
+	req := fragmentation.Request{MilliCPU: 1000}
+	cases := []struct {
+		name      string
+		cpuFree   int64
+		wantScore int64
+	}{
+		{"enough CPU is left for the class to use the idle GPU", 100000, 50},
+		{"too little CPU is left, so the idle GPU is stranded", 1500, 26},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			node := fragmentation.NodeState{MilliCPUFree: tc.cpuFree, GPUFreeMilli: []int64{1000}}
+
+			score, gpuIndexes, err := ScoreAndGPUIndexes(node, req, dist)
+
+			if err != nil {
+				t.Fatalf("ScoreAndGPUIndexes() error = %v", err)
+			}
+			if score != tc.wantScore {
+				t.Errorf("score = %d, want %d", score, tc.wantScore)
+			}
+			if len(gpuIndexes) != 0 {
+				t.Errorf("gpuIndexes = %v, want none for a request that asks for no GPU", gpuIndexes)
+			}
+		})
+	}
+}
