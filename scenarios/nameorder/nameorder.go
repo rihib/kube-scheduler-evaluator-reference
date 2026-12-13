@@ -56,7 +56,7 @@ func chooseGPUs(node fragmentation.NodeState, req fragmentation.Request) ([]int,
 		if len(chosen) == req.GPUCount {
 			break
 		}
-		if free >= req.MilliGPU {
+		if free == alibaba.GPUMilli {
 			chosen = append(chosen, i)
 		}
 	}
