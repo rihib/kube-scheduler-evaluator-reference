@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -322,9 +323,9 @@ func TestRun_NameOrderPutsAPodAskingForSeveralGPUsOnGPUsNobodyUses(t *testing.T)
 	}
 }
 
-func originalFiles(t *testing.T) (log, snapshot string) {
+func originalFiles(t *testing.T, scheduler string) (log, snapshot string) {
 	t.Helper()
-	dir, err := filepath.Abs(filepath.Join("testdata", "original", "fgd"))
+	dir, err := filepath.Abs(filepath.Join("testdata", "original", scheduler))
 	if err != nil {
 		t.Fatalf("failed to make the testdata path absolute: %v", err)
 	}
@@ -335,13 +336,18 @@ const originalCommit = "8f3d6417353c5083c6d56617f255fadd8dc306bc"
 
 func convertSmall(t *testing.T, outDir string, extraArgs ...string) (int, string) {
 	t.Helper()
+	return convertSmallOf(t, "fgd", outDir, extraArgs...)
+}
+
+func convertSmallOf(t *testing.T, scheduler, outDir string, extraArgs ...string) (int, string) {
+	t.Helper()
 	nodesPath, podsPath := smallInput(t)
-	logPath, snapshotPath := originalFiles(t)
+	logPath, snapshotPath := originalFiles(t, scheduler)
 	var stdout, stderr bytes.Buffer
 	args := append([]string{
 		"convert", "--nodes=" + nodesPath, "--pods=" + podsPath,
 		"--log=" + logPath, "--snapshot=" + snapshotPath,
-		"--original-commit=" + originalCommit, "--out=" + outDir,
+		"--scheduler=" + scheduler, "--original-commit=" + originalCommit, "--out=" + outDir,
 	}, extraArgs...)
 	code := run(args, &stdout, &stderr, nil, fakeCommit)
 	return code, stderr.String()
@@ -401,6 +407,23 @@ func TestConvert_WritesARecordWhoseHeaderNamesTheOriginalSimulatorTheInputAndThe
 	}
 }
 
+func TestConvert_WritesANameOrderRecordWhoseHeaderNamesTheSchedulerTheEvaluatorsRecordHas(t *testing.T) {
+	out := t.TempDir()
+
+	code, stderr := convertSmallOf(t, "name-order", out)
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	header := readJSONL(t, filepath.Join(out, "original-simulator-name-order.jsonl"))[0]
+	if got := nested(header, "scheduler", "profile"); got != "NameOrder" {
+		t.Errorf("scheduler profile = %v, want NameOrder", got)
+	}
+	if got := nested(header, "scenario_id"); got != "scenario-fgd-sim-crosscheck-name-order" {
+		t.Errorf("scenario id = %v, want the one the evaluator's record has", got)
+	}
+}
+
 func TestConvert_RefusesALogTheRebuiltInputDoesNotMatch(t *testing.T) {
 	code, stderr := convertSmall(t, t.TempDir(), "--seed=1")
 
@@ -410,8 +433,8 @@ func TestConvert_RefusesALogTheRebuiltInputDoesNotMatch(t *testing.T) {
 }
 
 func TestConvert_RefusesAnUnknownSchedulerAndAMissingLog(t *testing.T) {
-	if code, _ := convertSmall(t, t.TempDir(), "--scheduler=name-order"); code != 2 {
-		t.Errorf("exit code for --scheduler=name-order = %d, want 2", code)
+	if code, _ := convertSmall(t, t.TempDir(), "--scheduler=nonexistent"); code != 2 {
+		t.Errorf("exit code for --scheduler=nonexistent = %d, want 2", code)
 	}
 	if code, _ := convertSmall(t, t.TempDir(), "--log="); code != 2 {
 		t.Errorf("exit code for an empty --log = %d, want 2", code)
@@ -441,25 +464,34 @@ func compareDirs(evaluatorDir, originalDir string) (int, string, string) {
 	return code, stdout.String(), stderr.String()
 }
 
-func TestCompare_ReportsTheEvaluatorsFGDRecordAsMatchingTheConvertedOriginalOutput(t *testing.T) {
+func TestCompare_ReportsTheEvaluatorsRecordOfEachSchedulerAsMatchingTheConvertedOriginalOutput(t *testing.T) {
 	store, code, stderr := runOnSmallInput(t)
 	if code != 0 {
 		t.Fatalf("run exit code = %d (stderr: %s)", code, stderr)
 	}
 	evaluatorDir, originalDir := t.TempDir(), t.TempDir()
 	writeRecord(t, evaluatorDir, "evaluator-fgd.jsonl", store.runs[0])
-	if code, stderr := convertSmall(t, originalDir); code != 0 {
-		t.Fatalf("convert exit code = %d (stderr: %s)", code, stderr)
+	writeRecord(t, evaluatorDir, "evaluator-name-order.jsonl", store.runs[1])
+	for _, scheduler := range []string{"fgd", "name-order"} {
+		if code, stderr := convertSmallOf(t, scheduler, originalDir); code != 0 {
+			t.Fatalf("convert %s exit code = %d (stderr: %s)", scheduler, code, stderr)
+		}
 	}
 
 	code, stdout, stderr := compareDirs(evaluatorDir, originalDir)
 
-	var compared, matched int
-	if _, err := fmt.Sscanf(strings.TrimSpace(stdout), "FGD: compared %d records, %d matched", &compared, &matched); err != nil {
-		t.Fatalf("stdout = %q, want \"FGD: compared N records, M matched\" (stderr: %s)", stdout, stderr)
+	for _, profile := range []string{"FGD", "NameOrder"} {
+		var compared, matched int
+		line := regexp.MustCompile(profile + `: compared \d+ records, \d+ matched`).FindString(stdout)
+		if _, err := fmt.Sscanf(line, profile+": compared %d records, %d matched", &compared, &matched); err != nil {
+			t.Fatalf("stdout = %q, want a line \"%s: compared N records, M matched\" (stderr: %s)", stdout, profile, stderr)
+		}
+		if compared == 0 || compared != matched {
+			t.Errorf("%s: compared %d, matched %d, want every record matched\n%s", profile, compared, matched, stdout)
+		}
 	}
-	if compared == 0 || compared != matched || code != 0 {
-		t.Errorf("compared %d, matched %d, exit code %d, want every record matched and exit 0\n%s", compared, matched, code, stdout)
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0\n%s", code, stdout)
 	}
 }
 
