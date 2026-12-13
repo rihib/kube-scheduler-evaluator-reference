@@ -209,6 +209,8 @@ class _World:
         self.pending_instances.discard(tr.component_id)
 
     def _apply_reject(self, tr: Transition, time_val: float, on_wait) -> None:
+        if tr.state != StateInstanceStatus:
+            return
         self.instance_status[tr.component_id] = "rejected"
         self.pending_instances.discard(tr.component_id)
         self.pending_since.pop(tr.component_id, None)
