@@ -910,10 +910,17 @@ class _SubmissionPoint:
         if self._percent is not None:
             self._requested_gpu_milli += _requested_gpu_milli(tr)
 
-    def is_at(self, gpu_capacity_milli: float) -> bool:
+    def rounded_percent(self, gpu_capacity_milli: float) -> int | None:
         if self._percent is None or gpu_capacity_milli <= 0:
-            return False
-        return round(self._requested_gpu_milli / gpu_capacity_milli * 100) == self._percent
+            return None
+        return round(self._requested_gpu_milli / gpu_capacity_milli * 100)
+
+    def pick(self, samples: Sequence[tuple[int, PointMetrics]]) -> list[PointMetrics]:
+        """The samples whose percent equals the point's; those within one percent of it when there are none."""
+        if self._percent is None:
+            return []
+        exact = [point for percent, point in samples if percent == self._percent]
+        return exact or [point for percent, point in samples if abs(percent - self._percent) <= 1]
 
 
 def _mean_of_present(values: Sequence[float | None]) -> float | None:
@@ -1023,7 +1030,7 @@ def compute_experiment_metrics(
         wait_values.append(wait)
 
     submission_point = _SubmissionPoint(submission_point_percent)
-    point_samples: list[tuple[float, PointMetrics]] = []
+    point_samples: list[tuple[int, float, PointMetrics]] = []
 
     i, n = 0, len(ordered)
     while i < n:
@@ -1044,8 +1051,9 @@ def compute_experiment_metrics(
         capacity, allocated = world.gpu_totals()
         if capacity > 0:
             gpu_fraction_samples.append((t_val, 1.0 - allocated / capacity))
-        if arrived_here and submission_point.is_at(capacity):
-            point_samples.append((t_val, _point_metrics_of(world, len(task_completed))))
+        arrived_percent = submission_point.rounded_percent(capacity) if arrived_here else None
+        if arrived_percent is not None:
+            point_samples.append((arrived_percent, t_val, _point_metrics_of(world, len(task_completed))))
         used_node_samples.append((t_val, float(world.used_node_count())))
 
         pending_requests = world.pending_task_requests()
@@ -1072,7 +1080,11 @@ def compute_experiment_metrics(
     # _time_weighted_average's step function), inflating 断片化率.
     fragmentation_samples = [(parse_time(row.time), _fragmentation_rate(row)) for row in fragmentation_rows]
     fragmentation_rate = _time_weighted_average(fragmentation_samples, window) if window and fragmentation_samples else None
-    point = _mean_point([replace(sample, fragmentation_rate=_rate_at(fragmentation_samples, time)) for time, sample in point_samples])
+    point = _mean_point(
+        submission_point.pick(
+            [(percent, replace(sample, fragmentation_rate=_rate_at(fragmentation_samples, time))) for percent, time, sample in point_samples]
+        )
+    )
     pending_samples = [(parse_time(row.time), row.pending_gpu_request_milli) for row in fragmentation_rows]
     pending_gpu_request_milli = _time_weighted_average(pending_samples, window) if window and pending_samples else None
 
