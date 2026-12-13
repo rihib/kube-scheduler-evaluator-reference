@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -91,16 +92,15 @@ func nested(m map[string]any, keys ...string) any {
 	return current
 }
 
-func TestRun_RunWritesOneFGDRecordWhoseHeaderNamesTheEnvironmentTheInputAndTheSettings(t *testing.T) {
+func TestRun_RunWritesAnFGDAndANameOrderRecordWhoseHeadersNameTheEnvironmentTheInputAndTheSettings(t *testing.T) {
 	store, code, stderr := runOnSmallInput(t)
 
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
 	}
-	if len(store.runs) != 1 {
-		t.Fatalf("run count = %d, want 1 (FGD)", len(store.runs))
+	if len(store.runs) != 2 {
+		t.Fatalf("run count = %d, want 2 (FGD, then the name-order scheduler for Alibaba-shaped input)", len(store.runs))
 	}
-	header := store.runs[0].header
 	wantInput := map[string]any{
 		"id":   "openb_pod_list_small",
 		"seed": "42",
@@ -110,14 +110,17 @@ func TestRun_RunWritesOneFGDRecordWhoseHeaderNamesTheEnvironmentTheInputAndTheSe
 			"delta":       "1s",
 		},
 	}
-	if got := header["input"]; !reflect.DeepEqual(got, wantInput) {
-		t.Errorf("header input = %v, want %v", got, wantInput)
-	}
-	if got := nested(header, "scheduler", "profile"); got != "FGD" {
-		t.Errorf("scheduler profile = %v, want FGD", got)
-	}
-	if got := nested(header, "execution", "caller_commit"); got != "fake-reference-commit" {
-		t.Errorf("caller commit = %v, want the reference commit", got)
+	for i, profile := range []string{"FGD", "NameOrder"} {
+		header := store.runs[i].header
+		if got := header["input"]; !reflect.DeepEqual(got, wantInput) {
+			t.Errorf("run %d: header input = %v, want %v", i, got, wantInput)
+		}
+		if got := nested(header, "scheduler", "profile"); got != profile {
+			t.Errorf("run %d: scheduler profile = %v, want %s", i, got, profile)
+		}
+		if got := nested(header, "execution", "caller_commit"); got != "fake-reference-commit" {
+			t.Errorf("run %d: caller commit = %v, want the reference commit", i, got)
+		}
 	}
 }
 
@@ -126,30 +129,32 @@ func TestRun_RunRejectsEveryPodNoNodeCanHoldAndLeavesNoInstancePending(t *testin
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
 	}
-	if len(store.runs) != 1 {
-		t.Fatalf("run count = %d, want 1", len(store.runs))
+	if len(store.runs) != 2 {
+		t.Fatalf("run count = %d, want 2", len(store.runs))
 	}
 
-	rejected := 0
-	lastStatus := map[string]any{}
-	for _, tr := range store.runs[0].transitions {
-		if tr["state"] != "instance_status" {
-			continue
+	for i, run := range store.runs {
+		rejected := 0
+		lastStatus := map[string]any{}
+		for _, tr := range run.transitions {
+			if tr["state"] != "instance_status" {
+				continue
+			}
+			lastStatus[tr["component_id"].(string)] = tr["after"]
+			if tr["operation"] == "reject" {
+				rejected++
+			}
 		}
-		lastStatus[tr["component_id"].(string)] = tr["after"]
-		if tr["operation"] == "reject" {
-			rejected++
+		if rejected == 0 {
+			t.Errorf("run %d: no instance was rejected, want the pods no node can hold (the input has pods only one node model can hold) to be", i)
 		}
-	}
-	if rejected == 0 {
-		t.Error("no instance was rejected, want the pods no node can hold (the input has pods only one node model can hold) to be")
-	}
-	if len(lastStatus) != 43 {
-		t.Errorf("instances = %d, want 43 (the 28 pods and the 15 added)", len(lastStatus))
-	}
-	for instance, status := range lastStatus {
-		if status != "running" && status != "rejected" {
-			t.Errorf("instance %s ends %v, want running or rejected", instance, status)
+		if len(lastStatus) != 43 {
+			t.Errorf("run %d: instances = %d, want 43 (the 28 pods and the 15 added)", i, len(lastStatus))
+		}
+		for instance, status := range lastStatus {
+			if status != "running" && status != "rejected" {
+				t.Errorf("run %d: instance %s ends %v, want running or rejected", i, instance, status)
+			}
 		}
 	}
 }
@@ -221,41 +226,118 @@ func writeFile(t *testing.T, name, content string) string {
 }
 
 func TestRun_RunPlacesAPodOnTheNodeWithTheSmallestNameAmongEqualScoresOfMoreNodesThanOneScoringPassCovers(t *testing.T) {
-	var nodes strings.Builder
-	for i := 0; i < 250; i++ {
-		nodes.WriteString(fmt.Sprintf("apiVersion: v1\nkind: Node\nmetadata:\n  name: n%03d\nstatus:\n  capacity:\n    alibabacloud.com/gpu-count: '1'\n    cpu: 8000m\n    memory: 8192Mi\n    pods: '110'\n---\n", i))
+	for _, tc := range []struct{ scheduler, profile string }{{"fgd", "FGD"}, {"alibaba-name-order", "NameOrder"}} {
+		t.Run(tc.scheduler, func(t *testing.T) {
+			var nodes strings.Builder
+			for i := 0; i < 250; i++ {
+				nodes.WriteString(fmt.Sprintf("apiVersion: v1\nkind: Node\nmetadata:\n  name: n%03d\nstatus:\n  capacity:\n    alibabacloud.com/gpu-count: '1'\n    cpu: 8000m\n    memory: 8192Mi\n    pods: '110'\n---\n", i))
+			}
+			pod := "apiVersion: v1\nkind: Pod\nmetadata:\n  name: gpu\n  annotations:\n    alibabacloud.com/gpu-count: '1'\n    alibabacloud.com/gpu-milli: '1000'\nspec:\n  containers:\n  - name: main\n    resources:\n      requests:\n        cpu: 1000m\n        memory: 1024Mi\n"
+			store := &fakeRecordStore{}
+			var stdout, stderr bytes.Buffer
+
+			code := run([]string{
+				"run", "--nodes=" + writeFile(t, "openb_nodes.yaml", nodes.String()), "--pods=" + writeFile(t, "openb_pods.yaml", pod),
+				"--seed=5", "--inflation=0.02", "--schedulers=" + tc.scheduler,
+			}, &stdout, &stderr, store.factory, fakeCommit)
+
+			if code != 0 {
+				t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+			}
+			if got := nested(store.runs[0].header, "scheduler", "profile"); got != tc.profile {
+				t.Errorf("scheduler profile = %v, want %s", got, tc.profile)
+			}
+			var smallest, placedOn string
+			for _, tr := range store.runs[0].transitions {
+				switch {
+				case tr["operation"] == "register_node" && tr["state"] == "node_information":
+					if name := tr["component_id"].(string); smallest == "" || name < smallest {
+						smallest = name
+					}
+				case tr["operation"] == "assign_node" && tr["state"] == "assigned_node" && placedOn == "":
+					placedOn = tr["after"].(string)
+				}
+			}
+			if placedOn != smallest {
+				t.Errorf("the first pod was placed on %q, want %q (the node with the smallest name)", placedOn, smallest)
+			}
+		})
 	}
-	pod := "apiVersion: v1\nkind: Pod\nmetadata:\n  name: gpu\n  annotations:\n    alibabacloud.com/gpu-count: '1'\n    alibabacloud.com/gpu-milli: '1000'\nspec:\n  containers:\n  - name: main\n    resources:\n      requests:\n        cpu: 1000m\n        memory: 1024Mi\n"
+}
+
+type gpuPod struct {
+	name        string
+	gpuCount    int
+	milliPerGPU int
+}
+
+func nameOrderAllocationsOnOneNode(t *testing.T, gpus int, pods []gpuPod, seed string, inflation string) []any {
+	t.Helper()
+	node := fmt.Sprintf("apiVersion: v1\nkind: Node\nmetadata:\n  name: n0\nstatus:\n  capacity:\n    alibabacloud.com/gpu-count: '%d'\n    cpu: 64000m\n    memory: 65536Mi\n    pods: '110'\n", gpus)
+	var podYAMLs []string
+	for _, p := range pods {
+		podYAMLs = append(podYAMLs, fmt.Sprintf("apiVersion: v1\nkind: Pod\nmetadata:\n  name: %s\n  annotations:\n    alibabacloud.com/gpu-count: '%d'\n    alibabacloud.com/gpu-milli: '%d'\nspec:\n  containers:\n  - name: main\n    resources:\n      requests:\n        cpu: 1000m\n        memory: 1024Mi\n", p.name, p.gpuCount, p.milliPerGPU))
+	}
 	store := &fakeRecordStore{}
 	var stdout, stderr bytes.Buffer
 
 	code := run([]string{
-		"run", "--nodes=" + writeFile(t, "openb_nodes.yaml", nodes.String()), "--pods=" + writeFile(t, "openb_pods.yaml", pod),
-		"--seed=5", "--inflation=0.02",
+		"run", "--nodes=" + writeFile(t, "openb_nodes.yaml", node), "--pods=" + writeFile(t, "openb_pods.yaml", strings.Join(podYAMLs, "---\n")),
+		"--seed=" + seed, "--inflation=" + inflation, "--schedulers=alibaba-name-order",
 	}, &stdout, &stderr, store.factory, fakeCommit)
 
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}
-	var smallest, placedOn string
+	var allocations []any
 	for _, tr := range store.runs[0].transitions {
-		switch {
-		case tr["operation"] == "register_node" && tr["state"] == "node_information":
-			if name := tr["component_id"].(string); smallest == "" || name < smallest {
-				smallest = name
-			}
-		case tr["operation"] == "assign_node" && tr["state"] == "assigned_node" && placedOn == "":
-			placedOn = tr["after"].(string)
+		if tr["state"] == "allocated_resource" && tr["operation"] == "assign_node" {
+			allocations = append(allocations, tr["after"])
 		}
 	}
-	if placedOn != smallest {
-		t.Errorf("the first pod was placed on %q, want %q (the node with the smallest name)", placedOn, smallest)
+	return allocations
+}
+
+func TestRun_NameOrderPutsASharedGPUPodOnTheGPUWithTheLeastFreeShareThatStillFitsIt(t *testing.T) {
+	allocations := nameOrderAllocationsOnOneNode(t, 2, []gpuPod{{"p400", 1, 400}, {"p700", 1, 700}, {"p200", 1, 200}}, "2", "0.65")
+
+	want := []any{
+		map[string]any{"cpu": "1", "gpu#0": "400", "memory": "1Gi"},
+		map[string]any{"cpu": "1", "gpu#1": "700", "memory": "1Gi"},
+		map[string]any{"cpu": "1", "gpu#1": "200", "memory": "1Gi"},
+	}
+	if !reflect.DeepEqual(allocations, want) {
+		t.Errorf("allocations in the order the pods were tried (400, 700, 200 milli) = %v, want %v (the 200 milli pod takes GPU 1, whose 300 milli free is less than GPU 0's 600)", allocations, want)
 	}
 }
 
-func originalFiles(t *testing.T) (log, snapshot string) {
+func TestRun_NameOrderPutsASharedGPUPodOnAGPUWhoseFreeShareIsExactlyWhatItAsksFor(t *testing.T) {
+	allocations := nameOrderAllocationsOnOneNode(t, 2, []gpuPod{{"p700", 1, 700}, {"p300", 1, 300}}, "2", "0.5")
+
+	want := []any{
+		map[string]any{"cpu": "1", "gpu#0": "700", "memory": "1Gi"},
+		map[string]any{"cpu": "1", "gpu#0": "300", "memory": "1Gi"},
+	}
+	if !reflect.DeepEqual(allocations, want) {
+		t.Errorf("allocations in the order the pods were tried (700, then 300 milli) = %v, want %v (the 300 milli pod takes GPU 0, whose 300 milli free is exactly what it asks for, not the idle GPU 1)", allocations, want)
+	}
+}
+
+func TestRun_NameOrderPutsAPodAskingForSeveralGPUsOnGPUsNobodyUses(t *testing.T) {
+	allocations := nameOrderAllocationsOnOneNode(t, 3, []gpuPod{{"p300", 1, 300}, {"pair", 2, 600}}, "1", "0.5")
+
+	want := []any{
+		map[string]any{"cpu": "1", "gpu#0": "300", "memory": "1Gi"},
+		map[string]any{"cpu": "1", "gpu#1": "600", "gpu#2": "600", "memory": "1Gi"},
+	}
+	if !reflect.DeepEqual(allocations, want) {
+		t.Errorf("allocations in the order the pods were tried (300 milli of one GPU, then 600 milli of two) = %v, want %v (the second pod takes the two GPUs nobody uses, not GPU 0 with 700 milli free)", allocations, want)
+	}
+}
+
+func originalFiles(t *testing.T, scheduler string) (log, snapshot string) {
 	t.Helper()
-	dir, err := filepath.Abs(filepath.Join("testdata", "original", "fgd"))
+	dir, err := filepath.Abs(filepath.Join("testdata", "original", strings.TrimPrefix(scheduler, "alibaba-")))
 	if err != nil {
 		t.Fatalf("failed to make the testdata path absolute: %v", err)
 	}
@@ -266,13 +348,18 @@ const originalCommit = "8f3d6417353c5083c6d56617f255fadd8dc306bc"
 
 func convertSmall(t *testing.T, outDir string, extraArgs ...string) (int, string) {
 	t.Helper()
+	return convertSmallOf(t, "fgd", outDir, extraArgs...)
+}
+
+func convertSmallOf(t *testing.T, scheduler, outDir string, extraArgs ...string) (int, string) {
+	t.Helper()
 	nodesPath, podsPath := smallInput(t)
-	logPath, snapshotPath := originalFiles(t)
+	logPath, snapshotPath := originalFiles(t, scheduler)
 	var stdout, stderr bytes.Buffer
 	args := append([]string{
 		"convert", "--nodes=" + nodesPath, "--pods=" + podsPath,
 		"--log=" + logPath, "--snapshot=" + snapshotPath,
-		"--original-commit=" + originalCommit, "--out=" + outDir,
+		"--scheduler=" + scheduler, "--original-commit=" + originalCommit, "--out=" + outDir,
 	}, extraArgs...)
 	code := run(args, &stdout, &stderr, nil, fakeCommit)
 	return code, stderr.String()
@@ -332,6 +419,23 @@ func TestConvert_WritesARecordWhoseHeaderNamesTheOriginalSimulatorTheInputAndThe
 	}
 }
 
+func TestConvert_WritesANameOrderRecordWhoseHeaderNamesTheSchedulerTheEvaluatorsRecordHas(t *testing.T) {
+	out := t.TempDir()
+
+	code, stderr := convertSmallOf(t, "alibaba-name-order", out)
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	header := readJSONL(t, filepath.Join(out, "original-simulator-alibaba-name-order.jsonl"))[0]
+	if got := nested(header, "scheduler", "profile"); got != "NameOrder" {
+		t.Errorf("scheduler profile = %v, want NameOrder", got)
+	}
+	if got := nested(header, "scenario_id"); got != "scenario-fgd-sim-crosscheck-alibaba-name-order" {
+		t.Errorf("scenario id = %v, want the one the evaluator's record has", got)
+	}
+}
+
 func TestConvert_RefusesALogTheRebuiltInputDoesNotMatch(t *testing.T) {
 	code, stderr := convertSmall(t, t.TempDir(), "--seed=1")
 
@@ -341,8 +445,8 @@ func TestConvert_RefusesALogTheRebuiltInputDoesNotMatch(t *testing.T) {
 }
 
 func TestConvert_RefusesAnUnknownSchedulerAndAMissingLog(t *testing.T) {
-	if code, _ := convertSmall(t, t.TempDir(), "--scheduler=name-order"); code != 2 {
-		t.Errorf("exit code for --scheduler=name-order = %d, want 2", code)
+	if code, _ := convertSmall(t, t.TempDir(), "--scheduler=nonexistent"); code != 2 {
+		t.Errorf("exit code for --scheduler=nonexistent = %d, want 2", code)
 	}
 	if code, _ := convertSmall(t, t.TempDir(), "--log="); code != 2 {
 		t.Errorf("exit code for an empty --log = %d, want 2", code)
@@ -372,25 +476,34 @@ func compareDirs(evaluatorDir, originalDir string) (int, string, string) {
 	return code, stdout.String(), stderr.String()
 }
 
-func TestCompare_ReportsTheEvaluatorsFGDRecordAsMatchingTheConvertedOriginalOutput(t *testing.T) {
+func TestCompare_ReportsTheEvaluatorsRecordOfEachSchedulerAsMatchingTheConvertedOriginalOutput(t *testing.T) {
 	store, code, stderr := runOnSmallInput(t)
 	if code != 0 {
 		t.Fatalf("run exit code = %d (stderr: %s)", code, stderr)
 	}
 	evaluatorDir, originalDir := t.TempDir(), t.TempDir()
 	writeRecord(t, evaluatorDir, "evaluator-fgd.jsonl", store.runs[0])
-	if code, stderr := convertSmall(t, originalDir); code != 0 {
-		t.Fatalf("convert exit code = %d (stderr: %s)", code, stderr)
+	writeRecord(t, evaluatorDir, "evaluator-alibaba-name-order.jsonl", store.runs[1])
+	for _, scheduler := range []string{"fgd", "alibaba-name-order"} {
+		if code, stderr := convertSmallOf(t, scheduler, originalDir); code != 0 {
+			t.Fatalf("convert %s exit code = %d (stderr: %s)", scheduler, code, stderr)
+		}
 	}
 
 	code, stdout, stderr := compareDirs(evaluatorDir, originalDir)
 
-	var compared, matched int
-	if _, err := fmt.Sscanf(strings.TrimSpace(stdout), "FGD: compared %d records, %d matched", &compared, &matched); err != nil {
-		t.Fatalf("stdout = %q, want \"FGD: compared N records, M matched\" (stderr: %s)", stdout, stderr)
+	for _, profile := range []string{"FGD", "NameOrder"} {
+		var compared, matched int
+		line := regexp.MustCompile(profile + `: compared \d+ records, \d+ matched`).FindString(stdout)
+		if _, err := fmt.Sscanf(line, profile+": compared %d records, %d matched", &compared, &matched); err != nil {
+			t.Fatalf("stdout = %q, want a line \"%s: compared N records, M matched\" (stderr: %s)", stdout, profile, stderr)
+		}
+		if compared == 0 || compared != matched {
+			t.Errorf("%s: compared %d, matched %d, want every record matched\n%s", profile, compared, matched, stdout)
+		}
 	}
-	if compared == 0 || compared != matched || code != 0 {
-		t.Errorf("compared %d, matched %d, exit code %d, want every record matched and exit 0\n%s", compared, matched, code, stdout)
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0\n%s", code, stdout)
 	}
 }
 

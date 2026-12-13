@@ -13,6 +13,7 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator-reference/experiments/fgd-sim-crosscheck/original"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/experiments/fgd-sim-crosscheck/scenario"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/runner"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabanameorder"
 )
 
 const scenarioName = "fgd-sim-crosscheck"
@@ -43,14 +44,14 @@ type convertedSchedule struct {
 	Profile string `json:"profile"`
 }
 
-var convertibleProfiles = map[string]string{"fgd": "FGD"}
+var convertibleProfiles = map[string]string{"fgd": "FGD", alibabanameorder.Name: alibabanameorder.Profile}
 
 func runConvert(args []string, stderr io.Writer, referenceCommitProvider func() (string, error)) int {
 	fs := flag.NewFlagSet("fgd-sim-crosscheck convert", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var input inputFlags
 	input.register(fs)
-	scheduler := fs.String("scheduler", "fgd", "scheduler the original simulator was run with (only fgd)")
+	scheduler := fs.String("scheduler", "fgd", "scheduler the original simulator was run with (fgd or alibaba-name-order)")
 	logPath := fs.String("log", "", "log the original simulator wrote")
 	snapshotPath := fs.String("snapshot", "", "pod-snapshot.yaml the original simulator wrote with -y")
 	originalCommit := fs.String("original-commit", "", "commit of the original simulator that was run")
@@ -60,7 +61,7 @@ func runConvert(args []string, stderr io.Writer, referenceCommitProvider func() 
 	}
 	profile, ok := convertibleProfiles[*scheduler]
 	if !ok {
-		fmt.Fprintf(stderr, "convert: unknown scheduler %q (known: fgd)\n", *scheduler)
+		fmt.Fprintf(stderr, "convert: unknown scheduler %q (known: fgd, alibaba-name-order)\n", *scheduler)
 		return 2
 	}
 	for name, value := range map[string]string{"--log": *logPath, "--snapshot": *snapshotPath, "--original-commit": *originalCommit} {
