@@ -525,13 +525,13 @@ def parse_allocation_table(text: str) -> list[AllocationSample]:
 
 def allocation_at_arrival(samples: Sequence[AllocationSample], arrival_percent: int) -> float | None:
     """The mean allocation ratio (percent of the GPU capacity in use) of the samples at which
-    arrived GPU requests, as a percent of the capacity rounded to an integer, are arrival_percent."""
+    arrived GPU requests, as a percent of the capacity rounded to an integer, are arrival_percent;
+    of the samples one percent either side of it when there is none; None when there is none there either."""
     capacity = samples[0].total_gpus
-    at_arrival = [
-        round(sample.used_gpu_milli / capacity / 10, 2)
-        for sample in samples
-        if round(sample.arrived_gpu_milli / capacity / 10, 0) == arrival_percent
-    ]
+    arrivals = [(round(sample.arrived_gpu_milli / capacity / 10, 0), round(sample.used_gpu_milli / capacity / 10, 2)) for sample in samples]
+    at_arrival = [alloc for arrival, alloc in arrivals if arrival == arrival_percent]
+    if not at_arrival:
+        at_arrival = [alloc for arrival, alloc in arrivals if arrival_percent - 1 <= arrival <= arrival_percent + 1]
     if not at_arrival:
         return None
     return float(np.round(np.mean(at_arrival), 2))
@@ -620,9 +620,10 @@ def run(
     if runs is None:
         return 1
 
-    allocation = None
+    allocation: AllocationReading | None = None
     if args.allocation_table:
-        allocation = allocation_at_arrival(parse_allocation_table(Path(args.allocation_table).read_text(encoding="utf-8")), 100)
+        samples = parse_allocation_table(Path(args.allocation_table).read_text(encoding="utf-8"))
+        allocation = AllocationReading(allocation_at_arrival(samples, 100))
 
     writer = writer_factory(Path(args.output_dir))
     try:
@@ -1347,12 +1348,19 @@ def _render_predictions(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], t
     return lines
 
 
-def _render_allocation(allocation: float | None) -> list[str]:
-    value = "n/a" if allocation is None else f"{allocation:.2f}%"
+@dataclass(frozen=True)
+class AllocationReading:
+    """The allocation ratio read from the original simulator's table; None when the table has no sample near 100% arrival."""
+
+    value: float | None
+
+
+def _render_allocation(allocation: AllocationReading) -> list[str]:
+    value = "n/a" if allocation.value is None else f"{allocation.value:.2f}%"
     return ["## 付属の結果と照らす値", "", f"- 投入量 100% の点の割り当て率の平均: {value}", ""]
 
 
-def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int, allocation: float | None = None) -> str:
+def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int, allocation: AllocationReading | None = None) -> str:
     """Renders the report of runs, in any number of schedulers and iterations: every run's
     metrics, the difference between each pair of schedulers, and the predictions and
     limitations the experiment wrote."""
