@@ -111,6 +111,29 @@ func TestBuild_NamesTheNodesTheWayTheOriginalSimulatorNamedThem(t *testing.T) {
 	}
 }
 
+func TestBuild_NamesTheNodesOfALongerListTheWayTheOriginalSimulatorNamedThem(t *testing.T) {
+	events, err := Build(
+		strings.NewReader(readTestdata(t, "openb_pod_list_small", "openb_node_list_14_nodes.yaml")),
+		strings.NewReader(readTestdata(t, "openb_pod_list_small", "openb_pod_list_small.yaml")),
+		testParams,
+	)
+	if err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+
+	got := map[string]bool{}
+	for _, n := range nodesOf(events) {
+		got[n.Name] = true
+	}
+	want := map[string]bool{}
+	for _, m := range regexp.MustCompile(`scheduled to node\(([^)]+)\)`).FindAllStringSubmatch(readTestdata(t, "original", "fgd-14-nodes", "log.txt"), -1) {
+		want[m[1]] = true
+	}
+	if len(want) != 14 || !reflect.DeepEqual(got, want) {
+		t.Errorf("node names = %v\nwant (the original simulator's) %v", got, want)
+	}
+}
+
 func TestBuild_ThePodsAddedToReachTheInflationAreTheOnesTheOriginalSimulatorAdded(t *testing.T) {
 	jobs := jobsOf(buildSmall(t, testParams))
 

@@ -40,3 +40,10 @@ python3 scripts/generate_config_and_run.py -d <dir> -e -b -f <path of openb_pod_
 - `original/name-order/log.txt` and `original/name-order/pod-snapshot.yaml`.
 
 In both logs the working directory of the run is written as `/work`.
+
+## Second node list
+
+`openb_pod_list_small/openb_node_list_14_nodes.yaml` (from `source/openb_node_list_14_nodes.csv`) is a
+node list of 14 nodes. The original simulator ran it with the same pods and the FGD flags above;
+`original/fgd-14-nodes/log.txt` is that log. It exists to check how the original simulator names its
+nodes on a list long enough that a wrong rule is unlikely to match by chance.
