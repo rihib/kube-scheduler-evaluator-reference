@@ -30,6 +30,7 @@ type fakeRecordStore struct {
 }
 
 type fakeRun struct {
+	mu          sync.Mutex
 	scenarioID  string
 	header      map[string]any
 	transitions []map[string]any
@@ -62,8 +63,16 @@ func (w *fakeRecordWriter) WriteLine(v any) error {
 		w.run.header = m
 		return nil
 	}
+	w.run.mu.Lock()
+	defer w.run.mu.Unlock()
 	w.run.transitions = append(w.run.transitions, m)
 	return nil
+}
+
+func (r *fakeRun) snapshot() []map[string]any {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]map[string]any(nil), r.transitions...)
 }
 
 func (w *fakeRecordWriter) Close() error { return nil }
@@ -343,13 +352,49 @@ func TestRun_AConfiguredSchedulerReplacesTheCommonOneOfTheSameName(t *testing.T)
 }
 
 func assignedPodCount(r *fakeRun, node string) int {
+	return assignedPodCountIn(r.snapshot(), node)
+}
+
+func assignedPodCountIn(transitions []map[string]any, node string) int {
 	count := 0
-	for _, tr := range r.transitions {
-		if tr["operation"] == "assign_node" && tr["state"] == "assigned_node" && (node == "" || tr["after"] == node) {
+	for _, tr := range transitions {
+		placedOn, _ := tr["after"].(string)
+		if tr["operation"] == "assign_node" && tr["state"] == "assigned_node" && placedOn != "" && (node == "" || placedOn == node) {
 			count++
 		}
 	}
 	return count
+}
+
+func createdTaskCount(r *fakeRun) int {
+	count := 0
+	for _, tr := range r.snapshot() {
+		if tr["operation"] == "create_task" && tr["state"] == "instance_status" {
+			count++
+		}
+	}
+	return count
+}
+
+func waitForRunToHaveCreatedTasks(t *testing.T, store *fakeRecordStore, want int) {
+	t.Helper()
+	deadline := time.After(60 * time.Second)
+	for {
+		store.mu.Lock()
+		var run *fakeRun
+		if len(store.runs) > 0 {
+			run = store.runs[0]
+		}
+		store.mu.Unlock()
+		if run != nil && createdTaskCount(run) >= want {
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("the run did not create %d tasks in 60s", want)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
 }
 
 func TestRun_FGDMatchedToTheOriginalDoesNotPlaceAPodAfterANodeAppearsOnceTheNodesWereRanked(t *testing.T) {
@@ -373,17 +418,21 @@ func TestRun_FGDMatchedToTheOriginalDoesNotPlaceAPodAfterANodeAppearsOnceTheNode
 	p.Scenario = scenario
 	p.ConfiguredSchedulers = Registry{"fgd": FGD(fgd.Options{TieBreak: tiebreak.BySeed(7)})}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan int, 1)
 	go func() { done <- Run(ctx, p) }()
+	waitForRunToHaveCreatedTasks(t, store, 2)
+	time.Sleep(500 * time.Millisecond)
+	beforeCancel := store.runs[0].snapshot()
+	cancel()
 	select {
 	case <-done:
 	case <-time.After(30 * time.Second):
 		t.Fatalf("Run did not return in 30s after its context ended (stderr: %s)", stderr.String())
 	}
 
-	if assigned := assignedPodCount(store.runs[0], ""); assigned != 1 {
+	if assigned := assignedPodCountIn(beforeCancel, ""); assigned != 1 {
 		t.Errorf("pods assigned to a node = %d, want 1: the pod after the new node appeared must not be placed, because the ranks fixed by the seed would change mid-run", assigned)
 	}
 }
