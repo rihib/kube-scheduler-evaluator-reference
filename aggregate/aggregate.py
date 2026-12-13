@@ -479,13 +479,17 @@ def _complete_records(parsed: list[tuple[Path, RunRecord]], records_dir: str) ->
     return complete
 
 
+def _environment_of(record: RunRecord) -> str:
+    return record.header.params.get("environment", "")
+
+
 def _find_duplicate_run(records: list[tuple[Path, RunRecord]]) -> str | None:
-    """A description of two records of the same scheduler and iteration, or None."""
-    seen: dict[tuple[str, int], Path] = {}
+    """A description of two records of the same environment, scheduler and iteration, or None."""
+    seen: dict[tuple[str, str, int], Path] = {}
     for path, r in records:
-        key = (r.header.scheduler_profile, r.header.iteration)
+        key = (_environment_of(r), r.header.scheduler_profile, r.header.iteration)
         if key in seen:
-            return f"{seen[key]} and {path} are both iteration {key[1]} of scheduler {key[0]}"
+            return f"{seen[key]} and {path} are both iteration {key[2]} of scheduler {key[1]} in environment {key[0]!r}"
         seen[key] = path
     return None
 
@@ -575,7 +579,10 @@ def _run_metrics(
             rows = read
         runs.append(
             RunMetrics(
-                r.header.scheduler_profile, r.header.iteration, compute_experiment_metrics(r.transitions, rows, submission_point_percent)
+                r.header.scheduler_profile,
+                r.header.iteration,
+                compute_experiment_metrics(r.transitions, rows, submission_point_percent),
+                _environment_of(r),
             )
         )
     return runs
@@ -1095,11 +1102,13 @@ def compute_experiment_metrics(
 
 @dataclass(frozen=True)
 class RunMetrics:
-    """The metrics of the run of one scheduler in one iteration."""
+    """The metrics of the run of one scheduler in one iteration, in one evaluation environment
+    (empty when the record names none)."""
 
     scheduler: str
     iteration: int
     metrics: ExperimentMetrics
+    environment: str = ""
 
 
 # Each metric: (key, label, the getter off ExperimentMetrics). The key is what the report
@@ -1275,11 +1284,15 @@ def parse_report_text(text: str) -> ReportText:
     )
 
 
-def _by_scheduler(runs: Sequence[RunMetrics]) -> dict[str, dict[int, ExperimentMetrics]]:
-    by_scheduler: dict[str, dict[int, ExperimentMetrics]] = {}
+def _by_environment(runs: Sequence[RunMetrics]) -> dict[str, dict[str, dict[int, ExperimentMetrics]]]:
+    by_environment: dict[str, dict[str, dict[int, ExperimentMetrics]]] = {}
     for run in runs:
-        by_scheduler.setdefault(run.scheduler, {})[run.iteration] = run.metrics
-    return by_scheduler
+        by_environment.setdefault(run.environment, {}).setdefault(run.scheduler, {})[run.iteration] = run.metrics
+    return dict(sorted(by_environment.items()))
+
+
+def _in_environment(environment: str, text: str, *, several: bool) -> str:
+    return f"{environment}: {text}" if several else text
 
 
 def _difference(row: MetricRow, left: dict[int, ExperimentMetrics], right: dict[int, ExperimentMetrics], *, seed: int) -> DiffResult | None:
@@ -1295,7 +1308,8 @@ def _difference(row: MetricRow, left: dict[int, ExperimentMetrics], right: dict[
 
 
 def _render_metrics_table(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], text: ReportText) -> list[str]:
-    heading = " | ".join(f"{run.scheduler} #{run.iteration}" for run in runs)
+    several = len({run.environment for run in runs}) > 1
+    heading = " | ".join((f"{run.environment} " if several else "") + f"{run.scheduler} #{run.iteration}" for run in runs)
     lines = ["## 指標", "", f"| 指標 | 出どころ | {heading} |", "| --- | --- " + "| --- " * len(runs) + "|"]
     for row in rows:
         origin = text.metric_origins.get(row.origin_key, "-")
@@ -1306,9 +1320,10 @@ def _render_metrics_table(runs: Sequence[RunMetrics], rows: Sequence[MetricRow],
 
 
 def _render_differences(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], *, seed: int) -> list[str]:
-    by_scheduler = _by_scheduler(runs)
+    by_environment = _by_environment(runs)
+    several = len(by_environment) > 1
     lines = ["## スケジューラの間の差", ""]
-    if len(by_scheduler) < 2:
+    if all(len(by_scheduler) < 2 for by_scheduler in by_environment.values()):
         return [*lines, "スケジューラが1つだけなので、差は求められない。", ""]
     lines += [
         (
@@ -1317,12 +1332,13 @@ def _render_differences(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], *
         ),
         "",
     ]
-    for left, right in itertools.combinations(sorted(by_scheduler), 2):
-        lines += [f"### {left} − {right}", "", "| 指標 | 差 |", "| --- | --- |"]
-        for row in rows:
-            diff = _difference(row, by_scheduler[left], by_scheduler[right], seed=seed)
-            lines.append(f"| {row.label} | {_format_diff(diff) if diff else 'n/a'} |")
-        lines.append("")
+    for environment, by_scheduler in by_environment.items():
+        for left, right in itertools.combinations(sorted(by_scheduler), 2):
+            lines += [f"### {_in_environment(environment, f'{left} − {right}', several=several)}", "", "| 指標 | 差 |", "| --- | --- |"]
+            for row in rows:
+                diff = _difference(row, by_scheduler[left], by_scheduler[right], seed=seed)
+                lines.append(f"| {row.label} | {_format_diff(diff) if diff else 'n/a'} |")
+            lines.append("")
     return lines
 
 
@@ -1355,26 +1371,29 @@ def _missing_row_reason(metric: str) -> str:
 
 
 def _render_predictions(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], text: ReportText, *, seed: int) -> list[str]:
-    by_scheduler = _by_scheduler(runs)
+    by_environment = _by_environment(runs)
+    several = len(by_environment) > 1
     row_by_key = {row.key: row for row in rows}
     lines = ["## 予測", ""]
     if text.predictions_intro:
         lines += [text.predictions_intro, ""]
     for prediction in text.predictions:
         row = row_by_key.get(prediction.metric)
-        missing = [name for name in (prediction.left, prediction.right) if name not in by_scheduler]
-        if missing:
-            lines.append(f"- {prediction.id}: {prediction.claim} — n/a（{', '.join(missing)} の記録が無い）")
-            continue
-        if row is None:
-            lines.append(f"- {prediction.id}: {prediction.claim} — n/a（{_missing_row_reason(prediction.metric)}）")
-            continue
-        diff = _difference(row, by_scheduler[prediction.left], by_scheduler[prediction.right], seed=seed)
-        if diff is None:
-            lines.append(f"- {prediction.id}: {prediction.claim} — n/a（この指標が、どちらかのスケジューラの反復で求まらなかった）")
-        else:
-            direction = _diff_direction(diff, prediction.left, prediction.right)
-            lines.append(f"- {prediction.id}: {prediction.claim} — 差 {_format_diff(diff)}（{direction}）")
+        for environment, by_scheduler in by_environment.items():
+            label = f"{prediction.id}（{environment}）" if several else prediction.id
+            missing = [name for name in (prediction.left, prediction.right) if name not in by_scheduler]
+            if missing:
+                lines.append(f"- {label}: {prediction.claim} — n/a（{', '.join(missing)} の記録が無い）")
+                continue
+            if row is None:
+                lines.append(f"- {label}: {prediction.claim} — n/a（{_missing_row_reason(prediction.metric)}）")
+                continue
+            diff = _difference(row, by_scheduler[prediction.left], by_scheduler[prediction.right], seed=seed)
+            if diff is None:
+                lines.append(f"- {label}: {prediction.claim} — n/a（この指標が、どちらかのスケジューラの反復で求まらなかった）")
+            else:
+                direction = _diff_direction(diff, prediction.left, prediction.right)
+                lines.append(f"- {label}: {prediction.claim} — 差 {_format_diff(diff)}（{direction}）")
     lines.append("")
     if text.predictions_note:
         lines += [text.predictions_note, ""]
@@ -1397,7 +1416,7 @@ def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int, al
     """Renders the report of runs, in any number of schedulers and iterations: every run's
     metrics, the difference between each pair of schedulers, and the predictions and
     limitations the experiment wrote."""
-    ordered = sorted(runs, key=lambda run: (run.scheduler, run.iteration))
+    ordered = sorted(runs, key=lambda run: (run.environment, run.scheduler, run.iteration))
     rows = _metric_rows(ordered, text.submission_point_percent)
     shown = [row for row in rows if text.metrics is None or row.origin_key in text.metrics]
     lines = [f"# {text.title}", ""]
