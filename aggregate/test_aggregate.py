@@ -1712,14 +1712,14 @@ def test_run_warns_that_the_fragmentation_rate_at_the_point_is_not_available_wit
 def test_compute_experiment_metrics_counts_only_the_capacity_of_the_nodes_registered_by_the_time_of_the_point() -> None:
     b = RecordBuilder()
     b.register_node(0, "node-1", {"gpu#0": "1000"})
-    b.create_task(0, "task-1", "instance-1", gpu_shares=["1000"])
-    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "1000"})
+    b.create_task(0, "task-1", "instance-1", gpu_shares=["500"])
+    b.bind(0, "task-1", "instance-1", "node-1", {"gpu#0": "500"})
     b.register_node(5, "node-2", {"gpu#0": "1000"})
-    b.create_task(10, "task-2", "instance-2", gpu_shares=["1000"])
+    b.create_task(10, "task-2", "instance-2", gpu_shares=["1500"])
 
     metrics = aggregate.compute_experiment_metrics(b.transitions, [], submission_point_percent=100)
 
-    assert metrics.point.unallocatable_gpu_fraction == pytest.approx(0.0)
+    assert metrics.point.unallocatable_gpu_fraction == pytest.approx(0.75)
 
 
 def test_compute_experiment_metrics_does_not_move_the_point_for_a_task_that_asks_for_no_gpu() -> None:

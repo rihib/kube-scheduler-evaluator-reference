@@ -898,14 +898,32 @@ class _SubmissionPoint:
     def __init__(self, percent: float | None) -> None:
         self._percent = percent
         self._requested_gpu_milli = 0.0
-        self._reached = False
 
-    def is_reached_by(self, tr: Transition, gpu_capacity_milli: float) -> bool:
-        if self._percent is None or self._reached:
+    def add(self, tr: Transition) -> None:
+        if self._percent is not None:
+            self._requested_gpu_milli += _requested_gpu_milli(tr)
+
+    def is_at(self, gpu_capacity_milli: float) -> bool:
+        if self._percent is None or gpu_capacity_milli <= 0:
             return False
-        self._requested_gpu_milli += _requested_gpu_milli(tr)
-        self._reached = gpu_capacity_milli > 0 and self._requested_gpu_milli >= gpu_capacity_milli * self._percent / 100
-        return self._reached
+        return round(self._requested_gpu_milli / gpu_capacity_milli * 100) == self._percent
+
+
+def _mean_of_present(values: Sequence[float | None]) -> float | None:
+    present = [v for v in values if v is not None]
+    return _mean(present) if present else None
+
+
+def _mean_point(samples: Sequence[PointMetrics]) -> PointMetrics | None:
+    if not samples:
+        return None
+    return PointMetrics(
+        unallocatable_gpu_fraction=_mean_of_present([p.unallocatable_gpu_fraction for p in samples]),
+        used_node_count=_mean([p.used_node_count for p in samples]),
+        waiting_task_count=_mean([p.waiting_task_count for p in samples]),
+        completed_task_count=_mean([p.completed_task_count for p in samples]),
+        fragmentation_rate=_mean_of_present([p.fragmentation_rate for p in samples]),
+    )
 
 
 def _point_metrics_of(world: _World, completed_task_count: int) -> PointMetrics:
@@ -998,19 +1016,19 @@ def compute_experiment_metrics(
         wait_values.append(wait)
 
     submission_point = _SubmissionPoint(submission_point_percent)
-    point: PointMetrics | None = None
-    point_time: float | None = None
+    point_samples: list[tuple[float, PointMetrics]] = []
 
     i, n = 0, len(ordered)
     while i < n:
         t_val = parse_time(ordered[i].time)
         j = i
-        point_reached_here = False
+        arrived_here = False
         while j < n and ordered[j].time == ordered[i].time:
             tr = ordered[j]
             if tr.operation == OpCreateTask and tr.state == StateInstanceStatus and tr.task_id not in task_submitted:
                 task_submitted[tr.task_id] = t_val
-                point_reached_here = point_reached_here or submission_point.is_reached_by(tr, world.gpu_totals()[0])
+                submission_point.add(tr)
+                arrived_here = True
             if tr.operation == OpComplete:
                 task_completed[tr.task_id] = t_val
             world.apply(tr, t_val, on_wait=on_wait)
@@ -1019,9 +1037,8 @@ def compute_experiment_metrics(
         capacity, allocated = world.gpu_totals()
         if capacity > 0:
             gpu_fraction_samples.append((t_val, 1.0 - allocated / capacity))
-        if point_reached_here:
-            point_time = t_val
-            point = _point_metrics_of(world, len(task_completed))
+        if arrived_here and submission_point.is_at(capacity):
+            point_samples.append((t_val, _point_metrics_of(world, len(task_completed))))
         used_node_samples.append((t_val, float(world.used_node_count())))
 
         pending_requests = world.pending_task_requests()
@@ -1048,8 +1065,7 @@ def compute_experiment_metrics(
     # _time_weighted_average's step function), inflating 断片化率.
     fragmentation_samples = [(parse_time(row.time), _fragmentation_rate(row)) for row in fragmentation_rows]
     fragmentation_rate = _time_weighted_average(fragmentation_samples, window) if window and fragmentation_samples else None
-    if point is not None and point_time is not None:
-        point = replace(point, fragmentation_rate=_rate_at(fragmentation_samples, point_time))
+    point = _mean_point([replace(sample, fragmentation_rate=_rate_at(fragmentation_samples, time)) for time, sample in point_samples])
     pending_samples = [(parse_time(row.time), row.pending_gpu_request_milli) for row in fragmentation_rows]
     pending_gpu_request_milli = _time_weighted_average(pending_samples, window) if window and pending_samples else None
 
