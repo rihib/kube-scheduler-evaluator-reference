@@ -271,6 +271,42 @@ func TestRun_RefusesAConfiguredSchedulerThatIsNotACommonOneOrWhoseNameHasCapital
 	}
 }
 
+func TestRun_NamesEveryConfiguredSchedulerThatIsNotACommonOneInSortedOrder(t *testing.T) {
+	build := func([]definition.Event, []adapter.Adapter) (Assembly, error) {
+		return Custom("Mine", "mine", tetris.New()), nil
+	}
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+	p := baseParams(store, &stderr, "tetris")
+	p.ConfiguredSchedulers = Registry{"zeta": build, "alpha": build, "mid": build}
+
+	code := Run(context.Background(), p)
+
+	if code != 2 || len(store.runs) != 0 {
+		t.Fatalf("exit code = %d, runs = %d, want 2 and no run", code, len(store.runs))
+	}
+	if !strings.Contains(stderr.String(), `"alpha", "mid", "zeta"`) {
+		t.Errorf("stderr = %q, want it to name alpha, mid and zeta in that order", stderr.String())
+	}
+}
+
+func TestRun_ExternalModeRefusesAConfiguredKubeSchedulerThatAddsPlugins(t *testing.T) {
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+	p := baseParams(store, &stderr, "fgd")
+	p.External = true
+	p.ConfiguredSchedulers = Registry{"fgd": FGD(fgd.Options{RankTieBreak: true, Seed: 7})}
+
+	code := Run(context.Background(), p)
+
+	if code != 2 || len(store.runs) != 0 {
+		t.Fatalf("exit code = %d, runs = %d, want 2 and no run", code, len(store.runs))
+	}
+	if !strings.Contains(stderr.String(), "fgd") {
+		t.Errorf("stderr = %q, want it to name fgd", stderr.String())
+	}
+}
+
 func TestRun_AConfiguredSchedulerReplacesTheCommonOneOfTheSameName(t *testing.T) {
 	store := &fakeRecordStore{}
 	var stderr bytes.Buffer
