@@ -111,3 +111,23 @@ func TestBuildDistribution_OfEquallyFrequentClassesKeepsTheOneWithTheLargerReque
 		t.Errorf("dist = %+v, want the 90-pod class and then the larger of the two 5-pod classes (the original simulator keeps the one it sorts first, the larger request)", dist)
 	}
 }
+
+func TestBuildDistribution_WeightIsTheClassShareOfAllPodsOverTheKeptShareAsTheOriginalSimulatorComputesIt(t *testing.T) {
+	a := Request{MilliCPU: 1000, MilliGPU: 1000, GPUCount: 1}
+	b := Request{MilliCPU: 2000, MilliGPU: 1000, GPUCount: 1}
+	var requests []Request
+	requests = append(requests, repeatRequest(a, 51)...)
+	requests = append(requests, repeatRequest(b, 45)...)
+	for cpu := int64(1); cpu <= 4; cpu++ {
+		requests = append(requests, Request{MilliCPU: cpu})
+	}
+
+	dist := BuildDistribution(requests)
+
+	if len(dist) != 2 {
+		t.Fatalf("len(dist) = %d, want 2: %+v", len(dist), dist)
+	}
+	if got, want := dist[1].Weight, 0.46875000000000006; got != want {
+		t.Errorf("weight of the 45-pod class = %v, want exactly %v ((45/100)/(96/100), the way the original simulator divides, not 45/96)", got, want)
+	}
+}
