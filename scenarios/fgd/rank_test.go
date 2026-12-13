@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tiebreak"
+
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	schedulercache "k8s.io/kubernetes/pkg/scheduler/backend/cache"
@@ -25,13 +27,13 @@ func scoreFirstNodeOfCluster(t *testing.T, nodeCount int) *framework.Status {
 		nodes[i] = &v1.Node{ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("node-%d", i)}}
 	}
 	handle := snapshotHandle{snapshot: schedulercache.NewSnapshot(nil, nodes)}
-	factory, ok := Registry(nil, Options{RankTieBreak: true, Seed: 7})[RankLowName]
+	factory, ok := Registry(nil, Options{TieBreak: tiebreak.BySeed(7)})[tiebreak.LowName]
 	if !ok {
-		t.Fatalf("Registry has no %s plugin for Options{RankTieBreak: true}", RankLowName)
+		t.Fatalf("Registry has no %s plugin for Options{TieBreak: tiebreak.BySeed(7)}", tiebreak.LowName)
 	}
 	plugin, err := factory(context.Background(), nil, handle)
 	if err != nil {
-		t.Fatalf("building %s: %v", RankLowName, err)
+		t.Fatalf("building %s: %v", tiebreak.LowName, err)
 	}
 	_, status := plugin.(framework.ScorePlugin).Score(context.Background(), framework.NewCycleState(), &v1.Pod{}, "node-0")
 	return status

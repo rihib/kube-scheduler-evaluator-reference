@@ -14,6 +14,7 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/consts"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tetris"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tiebreak"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 	appsv1 "k8s.io/api/apps/v1"
@@ -356,7 +357,7 @@ func TestRun_FGDMatchedToTheOriginalDoesNotPlaceAPodAfterANodeAppearsOnceTheNode
 	var stderr bytes.Buffer
 	p := baseParams(store, &stderr, "fgd")
 	p.Scenario = scenario
-	p.ConfiguredSchedulers = Registry{"fgd": FGD(fgd.Options{RankTieBreak: true, Seed: 7})}
+	p.ConfiguredSchedulers = Registry{"fgd": FGD(fgd.Options{TieBreak: tiebreak.BySeed(7)})}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -377,7 +378,7 @@ func TestRun_DoesNotRefuseFGDMatchedToTheOriginalTieBreak(t *testing.T) {
 	store := &fakeRecordStore{}
 	var stderr bytes.Buffer
 	p := baseParams(store, &stderr, "fgd")
-	p.ConfiguredSchedulers = Registry{"fgd": FGD(fgd.Options{RankTieBreak: true, Seed: 7})}
+	p.ConfiguredSchedulers = Registry{"fgd": FGD(fgd.Options{TieBreak: tiebreak.BySeed(7)})}
 
 	code := Run(context.Background(), p)
 
