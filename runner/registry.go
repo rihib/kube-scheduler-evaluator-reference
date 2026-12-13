@@ -52,11 +52,22 @@ func DefaultRegistry() Registry {
 	}
 }
 
+// Arrivals chooses which of an input's Pods FGD's arrival task distribution (the share of
+// each kind of request among the arriving Pods, which weights how FGD measures
+// fragmentation) is built from.
+type Arrivals func(events []definition.Event) ([]fragmentation.Request, error)
+
 // FGD assembles FGD, matched to the public implementation at the points options
-// names.
+// names, with its distribution built from every Pod of the input.
 func FGD(options fgd.Options) Builder {
+	return FGDWithArrivals(options, fgd.RequestsFromEvents)
+}
+
+// FGDWithArrivals assembles FGD like FGD, with its distribution built from the Pods
+// arrivals picks out of the input.
+func FGDWithArrivals(options fgd.Options, arrivals Arrivals) Builder {
 	return func(events []definition.Event, _ []adapter.Adapter) (Assembly, error) {
-		requests, err := fgd.RequestsFromEvents(events)
+		requests, err := arrivals(events)
 		if err != nil {
 			return Assembly{}, err
 		}
@@ -67,12 +78,6 @@ func FGD(options fgd.Options) Builder {
 		}
 		return KubeScheduler("FGD", name, registry, opts...), nil
 	}
-}
-
-type Arrivals func(events []definition.Event) ([]fragmentation.Request, error)
-
-func FGDWithArrivals(options fgd.Options, arrivals Arrivals) Builder {
-	return FGD(options)
 }
 
 // KubeScheduler assembles a scheduler that runs inside kube-scheduler with registry's
