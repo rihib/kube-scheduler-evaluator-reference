@@ -260,6 +260,42 @@ func TestRun_RunPlacesAPodOnTheNodeWithTheSmallestNameAmongEqualScoresOfMoreNode
 	}
 }
 
+func TestRun_NameOrderPutsASharedGPUPodOnTheGPUWithTheLeastFreeShareThatStillFitsIt(t *testing.T) {
+	node := "apiVersion: v1\nkind: Node\nmetadata:\n  name: n0\nstatus:\n  capacity:\n    alibabacloud.com/gpu-count: '2'\n    cpu: 64000m\n    memory: 65536Mi\n    pods: '110'\n"
+	var pods []string
+	for _, p := range []struct {
+		name  string
+		milli int
+	}{{"p400", 400}, {"p700", 700}, {"p200", 200}} {
+		pods = append(pods, fmt.Sprintf("apiVersion: v1\nkind: Pod\nmetadata:\n  name: %s\n  annotations:\n    alibabacloud.com/gpu-count: '1'\n    alibabacloud.com/gpu-milli: '%d'\nspec:\n  containers:\n  - name: main\n    resources:\n      requests:\n        cpu: 1000m\n        memory: 1024Mi\n", p.name, p.milli))
+	}
+	store := &fakeRecordStore{}
+	var stdout, stderr bytes.Buffer
+
+	code := run([]string{
+		"run", "--nodes=" + writeFile(t, "openb_nodes.yaml", node), "--pods=" + writeFile(t, "openb_pods.yaml", strings.Join(pods, "---\n")),
+		"--seed=2", "--inflation=0.65", "--schedulers=name-order",
+	}, &stdout, &stderr, store.factory, fakeCommit)
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	var allocations []any
+	for _, tr := range store.runs[0].transitions {
+		if tr["state"] == "allocated_resource" && tr["operation"] == "assign_node" {
+			allocations = append(allocations, tr["after"])
+		}
+	}
+	want := []any{
+		map[string]any{"cpu": "1", "gpu#0": "400", "memory": "1Gi"},
+		map[string]any{"cpu": "1", "gpu#1": "700", "memory": "1Gi"},
+		map[string]any{"cpu": "1", "gpu#1": "200", "memory": "1Gi"},
+	}
+	if !reflect.DeepEqual(allocations, want) {
+		t.Errorf("allocations in the order the pods were tried (400, 700, 200 milli) = %v, want %v (the 200 milli pod takes GPU 1, whose 300 milli free is less than GPU 0's 600)", allocations, want)
+	}
+}
+
 func originalFiles(t *testing.T) (log, snapshot string) {
 	t.Helper()
 	dir, err := filepath.Abs(filepath.Join("testdata", "original", "fgd"))
