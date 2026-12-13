@@ -1,6 +1,7 @@
 package scenario
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
@@ -42,7 +43,10 @@ func Build(nodesYAML, podsYAML io.Reader, p Params) ([]definition.Event, error) 
 	for _, n := range nodes {
 		capacityMilli += n.record.GPUCount * alibaba.GPUMilli
 	}
-	tuned := tuneUp(trace, pods, capacityMilli, p.Inflation, rng)
+	tuned, err := tuneUp(trace, pods, capacityMilli, p.Inflation, rng)
+	if err != nil {
+		return nil, err
+	}
 
 	for range drawsTakenByTheSimulatorStartup {
 		rng.Int63()
@@ -70,18 +74,24 @@ func Build(nodesYAML, podsYAML io.Reader, p Params) ([]definition.Event, error) 
 	return events, nil
 }
 
-func tuneUp(trace, submitted []clusterdata.PodRecord, capacityMilli int64, inflation float64, rng *rand.Rand) []clusterdata.PodRecord {
+func tuneUp(trace, submitted []clusterdata.PodRecord, capacityMilli int64, inflation float64, rng *rand.Rand) ([]clusterdata.PodRecord, error) {
 	target := inflation * float64(capacityMilli)
 	var total int64
 	for _, p := range submitted {
 		total += p.GPUMilli * p.GPUCount
+	}
+	if total == 0 {
+		return nil, errors.New("scenario: no pod asks for a GPU, so there is nothing to add pods up to")
+	}
+	if float64(total) > target {
+		return nil, fmt.Errorf("scenario: the pods already ask for %d milli GPU, more than the %v milli the inflation allows; the original simulator removes pods then, which this experiment does not rebuild", total, target)
 	}
 	var tuned []clusterdata.PodRecord
 	for {
 		picked := trace[rng.Intn(len(trace))]
 		picked.Name = fmt.Sprintf("%s-tuned-%d", picked.Name, len(tuned))
 		if float64(total+picked.GPUMilli) > target {
-			return tuned
+			return tuned, nil
 		}
 		total += picked.GPUMilli * picked.GPUCount
 		tuned = append(tuned, picked)
