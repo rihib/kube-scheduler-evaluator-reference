@@ -41,7 +41,7 @@ func TestRun_FlowsFGDAndNameOrderInTheEvaluatorConvertsTheOriginalSimulatorsOutp
 	original := absolute(t, filepath.Join("testdata", "original", "fgd"))
 	schedulers := []struct{ name, profile, original string }{
 		{"fgd", "FGD", original},
-		{"name-order", "NameOrder", absolute(t, filepath.Join("testdata", "original", "name-order"))},
+		{"alibaba-name-order", "NameOrder", absolute(t, filepath.Join("testdata", "original", "name-order"))},
 	}
 	nodesPath := filepath.Join(input, "openb_node_list_gpu_node.yaml")
 	podsPath := filepath.Join(input, "openb_pod_list_small.yaml")

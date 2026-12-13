@@ -99,7 +99,7 @@ func TestRun_RunWritesAnFGDAndANameOrderRecordWhoseHeadersNameTheEnvironmentTheI
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
 	}
 	if len(store.runs) != 2 {
-		t.Fatalf("run count = %d, want 2 (FGD, then the name-order scheduler)", len(store.runs))
+		t.Fatalf("run count = %d, want 2 (FGD, then the name-order scheduler for Alibaba-shaped input)", len(store.runs))
 	}
 	wantInput := map[string]any{
 		"id":   "openb_pod_list_small",
@@ -226,7 +226,7 @@ func writeFile(t *testing.T, name, content string) string {
 }
 
 func TestRun_RunPlacesAPodOnTheNodeWithTheSmallestNameAmongEqualScoresOfMoreNodesThanOneScoringPassCovers(t *testing.T) {
-	for _, tc := range []struct{ scheduler, profile string }{{"fgd", "FGD"}, {"name-order", "NameOrder"}} {
+	for _, tc := range []struct{ scheduler, profile string }{{"fgd", "FGD"}, {"alibaba-name-order", "NameOrder"}} {
 		t.Run(tc.scheduler, func(t *testing.T) {
 			var nodes strings.Builder
 			for i := 0; i < 250; i++ {
@@ -283,7 +283,7 @@ func nameOrderAllocationsOnOneNode(t *testing.T, gpus int, pods []gpuPod, seed s
 
 	code := run([]string{
 		"run", "--nodes=" + writeFile(t, "openb_nodes.yaml", node), "--pods=" + writeFile(t, "openb_pods.yaml", strings.Join(podYAMLs, "---\n")),
-		"--seed=" + seed, "--inflation=" + inflation, "--schedulers=name-order",
+		"--seed=" + seed, "--inflation=" + inflation, "--schedulers=alibaba-name-order",
 	}, &stdout, &stderr, store.factory, fakeCommit)
 
 	if code != 0 {
@@ -337,7 +337,7 @@ func TestRun_NameOrderPutsAPodAskingForSeveralGPUsOnGPUsNobodyUses(t *testing.T)
 
 func originalFiles(t *testing.T, scheduler string) (log, snapshot string) {
 	t.Helper()
-	dir, err := filepath.Abs(filepath.Join("testdata", "original", scheduler))
+	dir, err := filepath.Abs(filepath.Join("testdata", "original", strings.TrimPrefix(scheduler, "alibaba-")))
 	if err != nil {
 		t.Fatalf("failed to make the testdata path absolute: %v", err)
 	}
@@ -422,16 +422,16 @@ func TestConvert_WritesARecordWhoseHeaderNamesTheOriginalSimulatorTheInputAndThe
 func TestConvert_WritesANameOrderRecordWhoseHeaderNamesTheSchedulerTheEvaluatorsRecordHas(t *testing.T) {
 	out := t.TempDir()
 
-	code, stderr := convertSmallOf(t, "name-order", out)
+	code, stderr := convertSmallOf(t, "alibaba-name-order", out)
 
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
 	}
-	header := readJSONL(t, filepath.Join(out, "original-simulator-name-order.jsonl"))[0]
+	header := readJSONL(t, filepath.Join(out, "original-simulator-alibaba-name-order.jsonl"))[0]
 	if got := nested(header, "scheduler", "profile"); got != "NameOrder" {
 		t.Errorf("scheduler profile = %v, want NameOrder", got)
 	}
-	if got := nested(header, "scenario_id"); got != "scenario-fgd-sim-crosscheck-name-order" {
+	if got := nested(header, "scenario_id"); got != "scenario-fgd-sim-crosscheck-alibaba-name-order" {
 		t.Errorf("scenario id = %v, want the one the evaluator's record has", got)
 	}
 }
@@ -483,8 +483,8 @@ func TestCompare_ReportsTheEvaluatorsRecordOfEachSchedulerAsMatchingTheConverted
 	}
 	evaluatorDir, originalDir := t.TempDir(), t.TempDir()
 	writeRecord(t, evaluatorDir, "evaluator-fgd.jsonl", store.runs[0])
-	writeRecord(t, evaluatorDir, "evaluator-name-order.jsonl", store.runs[1])
-	for _, scheduler := range []string{"fgd", "name-order"} {
+	writeRecord(t, evaluatorDir, "evaluator-alibaba-name-order.jsonl", store.runs[1])
+	for _, scheduler := range []string{"fgd", "alibaba-name-order"} {
 		if code, stderr := convertSmallOf(t, scheduler, originalDir); code != 0 {
 			t.Fatalf("convert %s exit code = %d (stderr: %s)", scheduler, code, stderr)
 		}
