@@ -252,3 +252,178 @@ func TestRun_RunPlacesAPodOnTheNodeWithTheSmallestNameAmongEqualScoresOfMoreNode
 		t.Errorf("the first pod was placed on %q, want %q (the node with the smallest name)", placedOn, smallest)
 	}
 }
+
+func originalFiles(t *testing.T) (log, snapshot string) {
+	t.Helper()
+	dir, err := filepath.Abs(filepath.Join("testdata", "original", "fgd"))
+	if err != nil {
+		t.Fatalf("failed to make the testdata path absolute: %v", err)
+	}
+	return filepath.Join(dir, "log.txt"), filepath.Join(dir, "pod-snapshot.yaml")
+}
+
+const originalCommit = "8f3d6417353c5083c6d56617f255fadd8dc306bc"
+
+func convertSmall(t *testing.T, outDir string, extraArgs ...string) (int, string) {
+	t.Helper()
+	nodesPath, podsPath := smallInput(t)
+	logPath, snapshotPath := originalFiles(t)
+	var stdout, stderr bytes.Buffer
+	args := append([]string{
+		"convert", "--nodes=" + nodesPath, "--pods=" + podsPath,
+		"--log=" + logPath, "--snapshot=" + snapshotPath,
+		"--original-commit=" + originalCommit, "--out=" + outDir,
+	}, extraArgs...)
+	code := run(args, &stdout, &stderr, nil, fakeCommit)
+	return code, stderr.String()
+}
+
+func readJSONL(t *testing.T, path string) []map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("failed to read %s: %v", path, err)
+	}
+	var out []map[string]any
+	for _, raw := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(raw), &m); err != nil {
+			t.Fatalf("failed to decode a line of %s: %v", path, err)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func TestConvert_WritesARecordWhoseHeaderNamesTheOriginalSimulatorTheInputAndTheSettings(t *testing.T) {
+	out := t.TempDir()
+
+	code, stderr := convertSmall(t, out)
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	lines := readJSONL(t, filepath.Join(out, "original-simulator-fgd.jsonl"))
+	header := lines[0]
+	wantInput := map[string]any{
+		"id":   "openb_pod_list_small",
+		"seed": "42",
+		"params": map[string]any{
+			"environment":               "original-simulator",
+			"inflation":                 "1.3",
+			"delta":                     "1s",
+			"original_simulator_commit": originalCommit,
+		},
+	}
+	if got := header["input"]; !reflect.DeepEqual(got, wantInput) {
+		t.Errorf("header input = %v, want %v", got, wantInput)
+	}
+	if got := nested(header, "scheduler", "profile"); got != "FGD" {
+		t.Errorf("scheduler profile = %v, want FGD", got)
+	}
+	if got := nested(header, "execution", "caller_commit"); got != "fake-reference-commit" {
+		t.Errorf("caller commit = %v, want the reference commit", got)
+	}
+	if got := nested(header, "scenario_id"); got != "scenario-fgd-sim-crosscheck-fgd" {
+		t.Errorf("scenario id = %v, want the one the evaluator's record has", got)
+	}
+	if len(lines) < 2 || lines[1]["operation"] != "register_node" {
+		t.Errorf("the line after the header = %v, want a register_node", lines[1])
+	}
+}
+
+func TestConvert_RefusesALogTheRebuiltInputDoesNotMatch(t *testing.T) {
+	code, stderr := convertSmall(t, t.TempDir(), "--seed=1")
+
+	if code != 1 || !strings.Contains(stderr, "rebuilt") {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and a message that the input was not rebuilt the way the simulator was run", code, stderr)
+	}
+}
+
+func TestConvert_RefusesAnUnknownSchedulerAndAMissingLog(t *testing.T) {
+	if code, _ := convertSmall(t, t.TempDir(), "--scheduler=name-order"); code != 2 {
+		t.Errorf("exit code for --scheduler=name-order = %d, want 2", code)
+	}
+	if code, _ := convertSmall(t, t.TempDir(), "--log="); code != 2 {
+		t.Errorf("exit code for an empty --log = %d, want 2", code)
+	}
+}
+
+func writeRecord(t *testing.T, dir, name string, run *fakeRun) {
+	t.Helper()
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	if err := enc.Encode(run.header); err != nil {
+		t.Fatalf("failed to encode the header: %v", err)
+	}
+	for _, tr := range run.transitions {
+		if err := enc.Encode(tr); err != nil {
+			t.Fatalf("failed to encode a transition: %v", err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), buf.Bytes(), 0o644); err != nil {
+		t.Fatalf("failed to write the record: %v", err)
+	}
+}
+
+func compareDirs(evaluatorDir, originalDir string) (int, string, string) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"compare", "--evaluator-dir=" + evaluatorDir, "--original-dir=" + originalDir}, &stdout, &stderr, nil, nil)
+	return code, stdout.String(), stderr.String()
+}
+
+func TestCompare_ReportsTheEvaluatorsFGDRecordAsMatchingTheConvertedOriginalOutput(t *testing.T) {
+	store, code, stderr := runOnSmallInput(t)
+	if code != 0 {
+		t.Fatalf("run exit code = %d (stderr: %s)", code, stderr)
+	}
+	evaluatorDir, originalDir := t.TempDir(), t.TempDir()
+	writeRecord(t, evaluatorDir, "evaluator-fgd.jsonl", store.runs[0])
+	if code, stderr := convertSmall(t, originalDir); code != 0 {
+		t.Fatalf("convert exit code = %d (stderr: %s)", code, stderr)
+	}
+
+	code, stdout, stderr := compareDirs(evaluatorDir, originalDir)
+
+	var compared, matched int
+	if _, err := fmt.Sscanf(strings.TrimSpace(stdout), "FGD: compared %d records, %d matched", &compared, &matched); err != nil {
+		t.Fatalf("stdout = %q, want \"FGD: compared N records, M matched\" (stderr: %s)", stdout, stderr)
+	}
+	if compared == 0 || compared != matched || code != 0 {
+		t.Errorf("compared %d, matched %d, exit code %d, want every record matched and exit 0\n%s", compared, matched, code, stdout)
+	}
+}
+
+func TestCompare_ExitsWithOneAndNamesTheFirstMismatchWhenARecordDiffers(t *testing.T) {
+	store, _, _ := runOnSmallInput(t)
+	evaluatorDir, originalDir := t.TempDir(), t.TempDir()
+	run0 := store.runs[0]
+	writeRecord(t, evaluatorDir, "evaluator-fgd.jsonl", run0)
+	convertSmall(t, originalDir)
+	changed := false
+	for _, tr := range run0.transitions {
+		if tr["operation"] == "assign_node" && tr["state"] == "assigned_node" && !changed {
+			tr["after"] = "0000-openb-node-9999"
+			changed = true
+		}
+	}
+	writeRecord(t, evaluatorDir, "evaluator-fgd.jsonl", run0)
+
+	code, stdout, _ := compareDirs(evaluatorDir, originalDir)
+
+	if code != 1 || !strings.Contains(stdout, "FGD: first mismatch: task 0: node") || !strings.Contains(stdout, "0000-openb-node-9999") {
+		t.Errorf("exit code = %d, stdout = %q, want 1 and the first mismatch naming task 0's node", code, stdout)
+	}
+}
+
+func TestCompare_FailsWhenARecordHasNoCounterpartOfTheSameScheduler(t *testing.T) {
+	store, _, _ := runOnSmallInput(t)
+	evaluatorDir := t.TempDir()
+	writeRecord(t, evaluatorDir, "evaluator-fgd.jsonl", store.runs[0])
+
+	code, _, stderr := compareDirs(evaluatorDir, t.TempDir())
+
+	if code != 1 || !strings.Contains(stderr, "FGD") {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and a message naming FGD as unpaired", code, stderr)
+	}
+}
