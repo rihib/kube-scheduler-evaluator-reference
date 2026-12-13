@@ -248,6 +248,16 @@ func TestRun_RefusesAnAddedSchedulerWhoseNameCannotBeChosenOrShadowsACommonOne(t
 	}
 }
 
+func assignedPodCount(r *fakeRun, node string) int {
+	count := 0
+	for _, tr := range r.transitions {
+		if tr["operation"] == "assign_node" && tr["state"] == "assigned_node" && (node == "" || tr["after"] == node) {
+			count++
+		}
+	}
+	return count
+}
+
 func TestRun_FGDMatchedToTheOriginalDoesNotPlaceAPodAfterANodeAppearsOnceTheNodesWereRanked(t *testing.T) {
 	base := oneNodeOnePodScenario()
 	node := func(name string) definition.Event {
@@ -279,13 +289,7 @@ func TestRun_FGDMatchedToTheOriginalDoesNotPlaceAPodAfterANodeAppearsOnceTheNode
 		t.Fatalf("Run did not return in 30s after its context ended (stderr: %s)", stderr.String())
 	}
 
-	assigned := 0
-	for _, tr := range store.runs[0].transitions {
-		if tr["operation"] == "assign_node" && tr["state"] == "assigned_node" {
-			assigned++
-		}
-	}
-	if assigned != 1 {
+	if assigned := assignedPodCount(store.runs[0], ""); assigned != 1 {
 		t.Errorf("pods assigned to a node = %d, want 1: the pod after the new node appeared must not be placed, because the ranks fixed by the seed would change mid-run", assigned)
 	}
 }
@@ -304,13 +308,7 @@ func TestRun_DoesNotRefuseFGDMatchedToTheOriginalTieBreak(t *testing.T) {
 	if got := profileOf(store.runs[0]); got != "FGD" {
 		t.Errorf("profile = %q, want FGD", got)
 	}
-	assigned := 0
-	for _, tr := range store.runs[0].transitions {
-		if tr["operation"] == "assign_node" && tr["state"] == "assigned_node" && tr["after"] == "node-0" {
-			assigned++
-		}
-	}
-	if assigned != 1 {
+	if assigned := assignedPodCount(store.runs[0], "node-0"); assigned != 1 {
 		t.Errorf("pods assigned to node-0 = %d, want 1", assigned)
 	}
 }
