@@ -47,3 +47,11 @@ In both logs the working directory of the run is written as `/work`.
 node list of 14 nodes. The original simulator ran it with the same pods and the FGD flags above;
 `original/fgd-14-nodes/log.txt` is that log. It exists to check how the original simulator names its
 nodes on a list long enough that a wrong rule is unlikely to match by chance.
+
+## Allocation table
+
+`original/fgd/analysis_allo.csv` is what the simulator's own `scripts/analysis.py` (run unchanged from
+the root of the simulator, `python3 scripts/analysis.py <dir>`) wrote for that FGD run. The script
+reads the experiment directory the simulator wrote, so the log was put back in a directory with the
+run's two config files (`cc_*.yaml`, `sc_*.yaml`, which the script only checks for existence) under
+the log's original file name. The aggregation reads it with `--allocation-table`.
