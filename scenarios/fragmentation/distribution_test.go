@@ -96,3 +96,18 @@ func TestBuildDistribution_IncludesCPUOnlyPods(t *testing.T) {
 		t.Errorf("weight = %v, want 1.0", dist[0].Weight)
 	}
 }
+
+func TestBuildDistribution_OfEquallyFrequentClassesKeepsTheOneWithTheLargerRequestFirst(t *testing.T) {
+	big := Request{MilliCPU: 8000, MilliGPU: 320, GPUCount: 1}
+	small := Request{MilliCPU: 4152, MilliGPU: 550, GPUCount: 1}
+	var requests []Request
+	requests = append(requests, repeatRequest(Request{MilliCPU: 1000, MilliGPU: 1000, GPUCount: 1}, 90)...)
+	requests = append(requests, repeatRequest(small, 5)...)
+	requests = append(requests, repeatRequest(big, 5)...)
+
+	dist := BuildDistribution(requests)
+
+	if len(dist) != 2 || dist[1].Request != big {
+		t.Errorf("dist = %+v, want the 90-pod class and then the larger of the two 5-pod classes (the original simulator keeps the one it sorts first, the larger request)", dist)
+	}
+}
