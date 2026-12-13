@@ -24,10 +24,10 @@ func FragmentationAmount(node NodeState, dist Distribution) float64 {
 	for _, cw := range dist {
 		if t := fragTypeOf(node, cw.Request); t == fragQ3Satisfied {
 			tooSmall := tooSmallGPUFreeMilli(node, cw.Request)
-			byType[fragQ2LackGPU] += cw.Weight * float64(tooSmall)
-			byType[fragQ3Satisfied] += cw.Weight * float64(gpuFreeTotal-tooSmall)
+			byType[fragQ2LackGPU] += float64(cw.Weight * float64(tooSmall))
+			byType[fragQ3Satisfied] += float64(cw.Weight * float64(gpuFreeTotal-tooSmall))
 		} else {
-			byType[t] += cw.Weight * float64(gpuFreeTotal)
+			byType[t] += float64(cw.Weight * float64(gpuFreeTotal))
 		}
 	}
 
