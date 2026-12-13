@@ -457,3 +457,19 @@ func TestCompare_FailsWhenADirectoryHasNoRecordsInsteadOfReportingEverythingMatc
 		}
 	}
 }
+
+func TestConvert_RefusesAMissingSnapshot(t *testing.T) {
+	if code, stderr := convertSmall(t, t.TempDir(), "--snapshot="); code != 2 || !strings.Contains(stderr, "--snapshot") {
+		t.Errorf("exit code = %d, stderr = %q, want 2 naming --snapshot", code, stderr)
+	}
+}
+
+func TestConvert_NamesTheConvertSubcommandWhenThePodsFileIsNotTheOpenbTrace(t *testing.T) {
+	notOpenb := writeFile(t, "other_pods.yaml", "")
+
+	code, stderr := convertSmall(t, t.TempDir(), "--pods="+notOpenb)
+
+	if code != 2 || !strings.HasPrefix(stderr, "convert: --pods file name") {
+		t.Errorf("exit code = %d, stderr = %q, want 2 and a message starting with \"convert: --pods file name\"", code, stderr)
+	}
+}
