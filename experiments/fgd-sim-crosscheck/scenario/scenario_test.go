@@ -232,3 +232,19 @@ func TestBuild_GivesEachNodeTheNumberOfPodsItsFileGives(t *testing.T) {
 		}
 	}
 }
+
+func TestBuild_AddsNoPodWhenThePodsAlreadyAskForExactlyTheGPUTheInflationAllows(t *testing.T) {
+	node := "apiVersion: v1\nkind: Node\nmetadata:\n  name: n0\nstatus:\n  capacity:\n    alibabacloud.com/gpu-count: '1'\n    cpu: 8000m\n    memory: 8192Mi\n    pods: '110'\n"
+	pods := "apiVersion: v1\nkind: Pod\nmetadata:\n  name: gpu\n  annotations:\n    alibabacloud.com/gpu-count: '1'\n    alibabacloud.com/gpu-milli: '1000'\nspec:\n  containers:\n  - name: main\n    resources:\n      requests:\n        cpu: 1000m\n        memory: 1024Mi\n---\n" +
+		"apiVersion: v1\nkind: Pod\nmetadata:\n  name: cpu\nspec:\n  containers:\n  - name: main\n    resources:\n      requests:\n        cpu: 1000m\n        memory: 1024Mi\n"
+
+	for seed := int64(1); seed <= 20; seed++ {
+		events, err := Build(strings.NewReader(node), strings.NewReader(pods), Params{Seed: seed, Inflation: 1, Delta: time.Second})
+		if err != nil {
+			t.Fatalf("seed %d: Build failed: %v", seed, err)
+		}
+		if got := len(jobsOf(events)); got != 2 {
+			t.Errorf("seed %d: submitted pods = %d, want 2 (none added)", seed, got)
+		}
+	}
+}
