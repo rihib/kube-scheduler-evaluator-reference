@@ -62,8 +62,14 @@ func (r Rule) Registry() frameworkruntime.Registry {
 	}
 }
 
+// ScorePlugins returns the score plugins that rank the nodes along with the plugin named
+// primary. An empty primary leaves the ranking scores alone (and nothing at all for an
+// unset Rule).
 func (r Rule) ScorePlugins(primary string) []schedulerapi.Plugin {
 	if !r.IsSet() {
+		if primary == "" {
+			return nil
+		}
 		return []schedulerapi.Plugin{{Name: primary, Weight: 1}}
 	}
 	ranks := []schedulerapi.Plugin{
