@@ -58,11 +58,11 @@ func ScoreAndGPUIndexes(node fragmentation.NodeState, req fragmentation.Request,
 
 	idle := make([]int, 0, req.GPUCount)
 	for i, free := range node.GPUFreeMilli {
+		if len(idle) == req.GPUCount {
+			break
+		}
 		if free == gpuCapacityMilli {
 			idle = append(idle, i)
-			if len(idle) == req.GPUCount {
-				break
-			}
 		}
 	}
 	if len(idle) < req.GPUCount {
