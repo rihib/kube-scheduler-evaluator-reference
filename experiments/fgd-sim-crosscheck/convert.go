@@ -12,6 +12,7 @@ import (
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/experiments/fgd-sim-crosscheck/original"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/experiments/fgd-sim-crosscheck/scenario"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/runner"
 )
 
 const scenarioName = "fgd-sim-crosscheck"
@@ -101,6 +102,9 @@ func runConvert(args []string, stderr io.Writer, referenceCommitProvider func() 
 	if err != nil {
 		fmt.Fprintf(stderr, "convert: %v\n", err)
 		return 1
+	}
+	if referenceCommitProvider == nil {
+		referenceCommitProvider = runner.ReferenceCommit
 	}
 	commit, err := referenceCommitProvider()
 	if err != nil {
