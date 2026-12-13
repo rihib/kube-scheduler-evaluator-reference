@@ -71,6 +71,9 @@ func readRecords(dir string) (map[string]compare.Record, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(paths) == 0 {
+		return nil, fmt.Errorf("%s has no *.jsonl record", dir)
+	}
 	records := map[string]compare.Record{}
 	for _, path := range paths {
 		f, err := os.Open(path)
