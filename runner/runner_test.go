@@ -378,7 +378,7 @@ func createdTaskCount(r *fakeRun) int {
 
 const windowForAWronglyPlacedPod = 500 * time.Millisecond
 
-func waitForRunToHaveCreatedTasks(t *testing.T, store *fakeRecordStore, want int) {
+func waitForRunToHaveCreatedTasks(t *testing.T, store *fakeRecordStore, want int) *fakeRun {
 	t.Helper()
 	deadline := time.After(60 * time.Second)
 	for {
@@ -389,7 +389,7 @@ func waitForRunToHaveCreatedTasks(t *testing.T, store *fakeRecordStore, want int
 		}
 		store.mu.Unlock()
 		if run != nil && createdTaskCount(run) >= want {
-			return
+			return run
 		}
 		select {
 		case <-deadline:
@@ -424,9 +424,9 @@ func TestRun_FGDMatchedToTheOriginalDoesNotPlaceAPodAfterANodeAppearsOnceTheNode
 	defer cancel()
 	done := make(chan int, 1)
 	go func() { done <- Run(ctx, p) }()
-	waitForRunToHaveCreatedTasks(t, store, 2)
+	run := waitForRunToHaveCreatedTasks(t, store, 2)
 	time.Sleep(windowForAWronglyPlacedPod)
-	beforeCancel := store.runs[0].snapshot()
+	beforeCancel := run.snapshot()
 	cancel()
 	select {
 	case <-done:
