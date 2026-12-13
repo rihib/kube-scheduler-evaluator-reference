@@ -66,11 +66,14 @@ func (r Rule) ScorePlugins(primary string) []schedulerapi.Plugin {
 	if !r.IsSet() {
 		return []schedulerapi.Plugin{{Name: primary, Weight: 1}}
 	}
-	return []schedulerapi.Plugin{
-		{Name: primary, Weight: primaryWeight},
+	ranks := []schedulerapi.Plugin{
 		{Name: highName, Weight: highWeight},
 		{Name: lowName, Weight: lowWeight},
 	}
+	if primary == "" {
+		return ranks
+	}
+	return append([]schedulerapi.Plugin{{Name: primary, Weight: primaryWeight}}, ranks...)
 }
 
 func (r Rule) SchedulerOptions() []scheduler.Option {

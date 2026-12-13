@@ -1,0 +1,54 @@
+package nameorder
+
+import (
+	"fmt"
+
+	"k8s.io/kubernetes/pkg/scheduler"
+	frameworkruntime "k8s.io/kubernetes/pkg/scheduler/framework/runtime"
+
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fragmentation"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tiebreak"
+)
+
+// Profile is how a record's header names this scheduler.
+const Profile = "NameOrder"
+
+// SchedulerOptions returns the registry and scheduler.Options that run the name-order
+// scheduler under kube-scheduler on schedulerName: no node is scored above another, so
+// among the nodes that fit a Pod, the one with the smallest name is chosen. It is what
+// the public FGD implementation (hkust-adsl/kubernetes-scheduler-simulator) runs when
+// no score plugin is given.
+//
+// It reads the GPUs a node has and how much of each is free from Alibaba's annotations
+// (package fgd's GPU-sharing plugin does), so it only runs an input in Alibaba's shape.
+// That is why it is not one of the schedulers every experiment can choose from
+// (runner.DefaultRegistry).
+func SchedulerOptions(schedulerName string) (frameworkruntime.Registry, []scheduler.Option, error) {
+	rule := tiebreak.ByName()
+	profile, err := fgd.GPUShareProfile(schedulerName, rule.ScorePlugins(""))
+	if err != nil {
+		return nil, nil, fmt.Errorf("nameorder.SchedulerOptions: %w", err)
+	}
+	registry := fgd.GPUShareRegistry(chooseGPUs)
+	for name, factory := range rule.Registry() {
+		registry[name] = factory
+	}
+	return registry, append([]scheduler.Option{scheduler.WithProfiles(profile)}, rule.SchedulerOptions()...), nil
+}
+
+func chooseGPUs(node fragmentation.NodeState, req fragmentation.Request) ([]int, error) {
+	var chosen []int
+	for i, free := range node.GPUFreeMilli {
+		if len(chosen) == req.GPUCount {
+			break
+		}
+		if free >= req.MilliGPU {
+			chosen = append(chosen, i)
+		}
+	}
+	if len(chosen) < req.GPUCount {
+		return nil, fgd.ErrDoesNotFit
+	}
+	return chosen, nil
+}

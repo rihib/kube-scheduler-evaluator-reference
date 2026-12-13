@@ -56,6 +56,7 @@ func runEvaluator(
 		OutDir:               *outDir,
 		Identity:             scenario.Identity(inputID, input.params, scenario.EnvironmentEvaluator),
 		Adapters:             []adapter.Adapter{alibaba.Adapter{}},
+		ExtraSchedulers:      runner.Registry{"name-order": runner.NameOrder()},
 		ConfiguredSchedulers: runner.Registry{"fgd": runner.FGDWithArrivals(fgd.Options{TieBreak: tiebreak.ByName()}, fgd.BaseRequestsFromEvents)},
 		UnschedulablePolicy:  definition.RejectUnschedulable,
 		RecordWriterFactory:  recordWriterFactory,
