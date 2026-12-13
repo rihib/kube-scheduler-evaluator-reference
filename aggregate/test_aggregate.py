@@ -1840,3 +1840,20 @@ def test_run_reads_the_allocation_table_as_the_mean_of_the_samples_whose_arrival
     report = _report_of(_run_texts(("FGD", 0, 5)), "--allocation-table", str(table))
 
     assert "- 投入量 100% の点の割り当て率の平均: 92.50%" in report
+
+
+def test_run_reads_the_allocation_table_from_the_neighbouring_percents_when_no_sample_arrives_at_100_percent(tmp_path: Path) -> None:
+    # Nothing rounds to 100, so the samples at 99% and 101% are used; 90% is not.
+    table = _write_allocation_table(tmp_path / "analysis_allo.csv", 10, [(9000, 8000), (9900, 9000), (10100, 9200)])
+
+    report = _report_of(_run_texts(("FGD", 0, 5)), "--allocation-table", str(table))
+
+    assert "- 投入量 100% の点の割り当て率の平均: 91.00%" in report
+
+
+def test_run_says_the_allocation_is_not_available_when_no_sample_arrives_near_100_percent(tmp_path: Path) -> None:
+    table = _write_allocation_table(tmp_path / "analysis_allo.csv", 10, [(5000, 5000), (9700, 9000)])
+
+    report = _report_of(_run_texts(("FGD", 0, 5)), "--allocation-table", str(table))
+
+    assert "- 投入量 100% の点の割り当て率の平均: n/a" in report
