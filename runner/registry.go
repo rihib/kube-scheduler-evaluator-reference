@@ -69,6 +69,12 @@ func FGD(options fgd.Options) Builder {
 	}
 }
 
+type Arrivals func(events []definition.Event) ([]fragmentation.Request, error)
+
+func FGDWithArrivals(options fgd.Options, arrivals Arrivals) Builder {
+	return FGD(options)
+}
+
 // KubeScheduler assembles a scheduler that runs inside kube-scheduler with registry's
 // out-of-tree plugins and opts.
 func KubeScheduler(description, schedulerName string, registry frameworkruntime.Registry, opts ...scheduler.Option) Assembly {
