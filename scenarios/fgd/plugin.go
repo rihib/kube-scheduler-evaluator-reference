@@ -14,9 +14,13 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 )
 
+// GPUChooser chooses which of a node's GPUs a request takes, among the GPUs the request
+// fits on, or returns ErrDoesNotFit.
+type GPUChooser func(node fragmentation.NodeState, req fragmentation.Request) ([]int, error)
+
 type gpuSharePlugin struct {
 	handle  framework.Handle
-	dist    fragmentation.Distribution
+	choose  GPUChooser
 	pending *pendingGPUAllocations
 }
 
@@ -95,7 +99,7 @@ func (p *gpuSharePlugin) Reserve(_ context.Context, state *framework.CycleState,
 	if err != nil {
 		return framework.AsStatus(err)
 	}
-	_, gpuIndexes, err := ScoreAndGPUIndexes(node, req, p.dist)
+	gpuIndexes, err := p.choose(node, req)
 	if err != nil {
 		return framework.AsStatus(fmt.Errorf("fgd.gpuSharePlugin.Reserve: node %s no longer fits the pod's request: %w", nodeName, err))
 	}
