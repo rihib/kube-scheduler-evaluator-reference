@@ -28,7 +28,7 @@ func BuildDistribution(requests []Request) Distribution {
 		if counts[classes[i]] != counts[classes[j]] {
 			return counts[classes[i]] > counts[classes[j]]
 		}
-		return requestLess(classes[i], classes[j])
+		return requestLess(classes[j], classes[i])
 	})
 
 	total := len(requests)
