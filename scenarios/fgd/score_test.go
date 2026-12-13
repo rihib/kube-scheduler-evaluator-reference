@@ -179,8 +179,7 @@ func originalLogDistribution() fragmentation.Distribution {
 	for cpu := int64(1); len(requests) < allPods; cpu++ {
 		requests = append(requests, fragmentation.Request{MilliCPU: cpu, MilliGPU: 1000, GPUCount: 1})
 	}
-	dist := fragmentation.BuildDistribution(requests)
-	return dist
+	return fragmentation.BuildDistribution(requests)
 }
 
 func TestScoreAndGPUIndexes_CPUOnlyRequestOnNodesWithOnlyFragmentedGPUs_ScoresTheWayTheOriginalSimulatorLogged(t *testing.T) {
