@@ -51,8 +51,8 @@ const (
 	fragQ2LackGPU
 	fragQ3Satisfied
 	fragQ4LackCPU
-	fragXLSatisfied
-	fragXRLackCPU
+	fragCPUOnlyFits
+	fragCPUOnlyLacksCPU
 	fragNoAccess
 	fragTypeCount
 )
@@ -61,9 +61,9 @@ func fragTypeOf(node NodeState, req Request) fragType {
 	cpuEnough := node.MilliCPUFree >= req.MilliCPU
 	if req.GPUCount == 0 {
 		if cpuEnough {
-			return fragXLSatisfied
+			return fragCPUOnlyFits
 		}
-		return fragXRLackCPU
+		return fragCPUOnlyLacksCPU
 	}
 	if !gpuTypeMatches(req.GPUType, node.GPUType) {
 		return fragNoAccess
