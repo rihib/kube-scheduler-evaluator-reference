@@ -290,20 +290,20 @@ func TestRun_NamesEveryConfiguredSchedulerThatIsNotACommonOneInSortedOrder(t *te
 	}
 }
 
-func TestRun_ExternalModeRefusesAConfiguredKubeSchedulerThatAddsPlugins(t *testing.T) {
+func TestRun_ExternalModeRefusesACommonSchedulerThatAnExperimentReplacedWithOneThatAddsPlugins(t *testing.T) {
 	store := &fakeRecordStore{}
 	var stderr bytes.Buffer
-	p := baseParams(store, &stderr, "fgd")
+	p := baseParams(store, &stderr, "default")
 	p.External = true
-	p.ConfiguredSchedulers = Registry{"fgd": FGD(fgd.Options{RankTieBreak: true, Seed: 7})}
+	p.ConfiguredSchedulers = Registry{"default": FGD(fgd.Options{})}
 
 	code := Run(context.Background(), p)
 
 	if code != 2 || len(store.runs) != 0 {
 		t.Fatalf("exit code = %d, runs = %d, want 2 and no run", code, len(store.runs))
 	}
-	if !strings.Contains(stderr.String(), "fgd") {
-		t.Errorf("stderr = %q, want it to name fgd", stderr.String())
+	if !strings.Contains(stderr.String(), "default") {
+		t.Errorf("stderr = %q, want it to name default", stderr.String())
 	}
 }
 
