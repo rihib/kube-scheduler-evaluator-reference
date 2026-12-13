@@ -64,6 +64,10 @@ func RequestsFromEvents(events []definition.Event) ([]fragmentation.Request, err
 	return requests, nil
 }
 
+func BaseRequestsFromEvents(events []definition.Event) ([]fragmentation.Request, error) {
+	return nil, nil
+}
+
 func requestFromPod(pod *v1.Pod) (fragmentation.Request, error) {
 	req, err := RequestFromAnnotations(pod.Spec.Containers, pod.Annotations)
 	if err != nil {

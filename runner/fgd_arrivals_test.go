@@ -139,3 +139,37 @@ func TestRun_TheCommonFGDBuildsItsDistributionFromEveryPodOfTheInput(t *testing.
 		}
 	}
 }
+
+func addedJob(name string, cpuMilli, gpuMilli int64) definition.Event {
+	e := gpuJob(name, cpuMilli, gpuMilli)
+	alibaba.MarkAdded(e.Object().(*appsv1.ReplicaSet))
+	return e
+}
+
+func TestRun_FGDWithArrivalsOfTheBasePodsIgnoresAPodAddedToTheTraceWhenBuildingTheDistribution(t *testing.T) {
+	options := fgd.Options{RankTieBreak: true, Seed: rankPrefersNode0Seed}
+	events := func() []definition.Event {
+		return []definition.Event{
+			gpuNode("node-0", 3500), gpuNode("node-1", 100000),
+			gpuJob("job-0", 1000, 500), gpuJob("job-1", 3000, 500), addedJob("job-2", 100000, 500),
+		}
+	}
+	cases := []struct {
+		name     string
+		arrivals Arrivals
+		want     string
+	}{
+		{"the base pods only: the 3000-milli class makes node 0 score lower", fgd.BaseRequestsFromEvents, "node-1"},
+		{"every pod: the added 100000-milli class makes node 1 score as low, so node 0 wins", fgd.RequestsFromEvents, "node-0"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := firstAssignedNode(t, events(), func(p *Params) {
+				p.ConfiguredSchedulers = Registry{"fgd": FGDWithArrivals(options, tc.arrivals)}
+			})
+			if got != tc.want {
+				t.Errorf("the first pod was placed on %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
