@@ -1857,3 +1857,23 @@ def test_run_says_the_allocation_is_not_available_when_no_sample_arrives_near_10
     report = _report_of(_run_texts(("FGD", 0, 5)), "--allocation-table", str(table))
 
     assert "- 投入量 100% の点の割り当て率の平均: n/a" in report
+
+
+def test_run_has_no_allocation_section_when_no_allocation_table_is_given() -> None:
+    report = _report_of(_run_texts(("FGD", 0, 5)))
+
+    assert "付属の結果と照らす値" not in report
+
+
+def test_run_fails_when_the_allocation_table_is_not_one_it_can_read(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    table = tmp_path / "analysis_allo.csv"
+    table.write_text("a,b\n1,2\n", encoding="utf-8")
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--allocation-table", str(table)],
+        read_record_texts=lambda _: _run_texts(("FGD", 0, 5)),
+        writer_factory=lambda _: FakeReportWriter(),
+    )
+
+    assert code == 1
+    assert str(table) in capsys.readouterr().err
