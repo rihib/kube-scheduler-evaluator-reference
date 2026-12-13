@@ -87,6 +87,9 @@ func tuneUp(trace, submitted []clusterdata.PodRecord, capacityMilli int64, infla
 		return nil, fmt.Errorf("scenario: the pods already ask for %d milli GPU, more than the %v milli the inflation allows; the original simulator removes pods then, which this experiment does not rebuild", total, target)
 	}
 	var tuned []clusterdata.PodRecord
+	if float64(total) == target {
+		return tuned, nil
+	}
 	for {
 		picked := trace[rng.Intn(len(trace))]
 		picked.Name = fmt.Sprintf("%s-tuned-%d", picked.Name, len(tuned))
