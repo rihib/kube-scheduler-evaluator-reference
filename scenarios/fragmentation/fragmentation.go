@@ -24,10 +24,10 @@ func FragmentationAmount(node NodeState, dist Distribution) float64 {
 	for _, cw := range dist {
 		if t := fragTypeOf(node, cw.Request); t == fragQ3Satisfied {
 			tooSmall := tooSmallGPUFreeMilli(node, cw.Request)
-			byType[fragQ2LackGPU] += float64(cw.Weight * float64(tooSmall))
-			byType[fragQ3Satisfied] += float64(cw.Weight * float64(gpuFreeTotal-tooSmall))
+			byType[fragQ2LackGPU] += roundedProduct(cw.Weight, float64(tooSmall))
+			byType[fragQ3Satisfied] += roundedProduct(cw.Weight, float64(gpuFreeTotal-tooSmall))
 		} else {
-			byType[t] += float64(cw.Weight * float64(gpuFreeTotal))
+			byType[t] += roundedProduct(cw.Weight, float64(gpuFreeTotal))
 		}
 	}
 
@@ -38,6 +38,10 @@ func FragmentationAmount(node NodeState, dist Distribution) float64 {
 		}
 	}
 	return amount
+}
+
+func roundedProduct(a, b float64) float64 {
+	return float64(a * b)
 }
 
 type fragType int
