@@ -45,6 +45,8 @@ func BySeed(seed int64) Rule { return Rule{kind: seeded, seed: seed} }
 
 func ByName() Rule { return Rule{kind: named} }
 
+func ByRandom(seed int64) Rule { return Rule{} }
+
 func (r Rule) IsSet() bool { return r.kind != none }
 
 func (r Rule) Registry() frameworkruntime.Registry {
