@@ -79,6 +79,20 @@ func TestRun_FGDRandomTieBreakPlacesTheFirstPodOnANodeOtherThanTheSmallestNameAm
 	}
 }
 
+func TestRun_FGDRandomTieBreakWritesARecordWhoseHeaderTellsItFromFGD(t *testing.T) {
+	random := runScheduler(t, "fgd-random-tie-break", identicalGPUNodes(2), wholeGPUPods(1), "5", "0.5")
+	plain := runScheduler(t, "fgd", identicalGPUNodes(2), wholeGPUPods(1), "5", "0.5")
+
+	got, plainProfile := nested(random.header, "scheduler", "profile"), nested(plain.header, "scheduler", "profile")
+
+	if got != "FGDRandomTieBreak" {
+		t.Errorf("scheduler profile = %v, want FGDRandomTieBreak", got)
+	}
+	if plainProfile != "FGD" {
+		t.Errorf("FGD's scheduler profile = %v, want FGD", plainProfile)
+	}
+}
+
 func TestRun_FGDRandomTieBreakPlacesEveryPodOnTheSameNodesForTheSameSeedAndOnOtherNodesForAnotherSeed(t *testing.T) {
 	place := func(seed string) []string {
 		return placements(runScheduler(t, "fgd-random-tie-break", identicalGPUNodes(250), wholeGPUPods(1), seed, "0.08"))
