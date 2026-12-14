@@ -8,10 +8,12 @@ FGD の公開の変換でできた `openb_pod_list_default` の YAML を `.cache
 
 ## 手順
 
-1. evaluator で流す: `go run ./experiments/fgd-sim-crosscheck run --out <evaluator の記録の置き場>`（FGD と名前順を 1 つずつ流す。全トレースで 1 つあたり 16 分ほど。`--schedulers=fgd` のように 1 つに絞れる）。名前順は、点を付けずに、ノード名の小さい順に選ぶスケジューラ（`scenarios/alibabanameorder`）で、元のシミュレータが点のプラグインを付けずに流したものに当たる。
+1. evaluator で流す: `go run ./experiments/fgd-sim-crosscheck run --out <evaluator の記録の置き場>`（FGD と名前順を 1 つずつ流す。全トレースで 1 つあたり 16 分ほど。`--schedulers=fgd` のように 1 つに絞れる。`--schedulers=fgd-random-tie-break,alibaba-random` で、同点を乱数で割る FGD と Random を流す。乱数の種は `--seed` と同じ）。名前順は、点を付けずに、ノード名の小さい順に選ぶスケジューラ（`scenarios/alibabanameorder`）で、元のシミュレータが点のプラグインを付けずに流したものに当たる。
 2. 元のシミュレータを、FGD は FGD の旗（`-y` で最初の Pod の状態を書き出す）、名前順は `-gpusel best`（点のプラグインを付けない）で流し、`log-*.log` と `snapshot/yaml/InitSchedule/pod-snapshot.yaml` を得る。
 3. 元の側の記録に直す: `convert --log=<log> --snapshot=<pod-snapshot.yaml> --scheduler=<fgd か alibaba-name-order> --original-commit=<commit> --out=<元の記録の置き場>`。
 4. 突き合わせる: `compare --evaluator-dir=<evaluator の記録の置き場> --original-dir=<元の記録の置き場>`。Pod ごとに選ばれたノードを順に比べ、食い違いを先頭から出す。
-5. 集計する: 各記録を `cmd/fragrate` に通して `aggregate/aggregate.py --report-text=experiments/fgd-sim-crosscheck/report.json` で報告にする。4 つの記録（2 つの環境 × FGD と名前順）を 1 つのフォルダに置いて 1 回で流すと、環境ごとの列と、環境ごとの FGD と名前順の差が出る。投入量 100% の時点の値は、元の側の FGD も記録から求め、付属の結果の割り当て率とは `1 - 割り当てられないGPUの割合` で照らす。
+5. 集計する: 各記録を `cmd/fragrate` に通して `aggregate/aggregate.py --report-text=experiments/fgd-sim-crosscheck/report.json` で報告にする。4 つの記録（2 つの環境 × FGD と名前順）、同点を乱数で割る FGD と Random を足した 8 つの記録を 1 つのフォルダに置いて 1 回で流すと、環境ごとの列と、環境ごとのスケジューラの間の差が出る。`report.json` の R1・R2 の行が、割り当てられないGPUの割合の「同点を乱数で割るFGD − FGD」「同点を乱数で割るFGD − Random」を出す。投入量 100% の時点の値は、元の側の FGD も記録から求め、付属の結果の割り当て率とは `1 - 割り当てられないGPUの割合` で照らす。
+
+同点を乱数で割る FGD と Random の記録は、2 つの環境で乱数の引き方が揃わないので、`compare` で 1 件ずつの一致を求めない（`compare` にかけた結果は、どこから食い違うかを見るのに使える）。
 
 比べ方と、付属の結果と照らす規則は `testdata/README.md` に書いてある。
