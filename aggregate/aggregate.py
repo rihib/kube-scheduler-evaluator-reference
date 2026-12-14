@@ -426,8 +426,8 @@ def _parse_args(argv: list[str]):
         "--report-text",
         default=None,
         help="JSON file with the text of the report that belongs to the experiment: its title, "
-        "where each metric comes from, the predictions and the limitations. Without it, the report has "
-        "a neutral title and neither predictions nor limitations.",
+        "where each metric comes from, the comparisons and the limitations. Without it, the report has "
+        "a neutral title and neither comparisons nor limitations.",
     )
     return parser.parse_args(argv)
 
@@ -1115,9 +1115,9 @@ def _metric_rows(runs: Sequence[RunMetrics], submission_point_percent: float | N
 
 
 @dataclass(frozen=True)
-class Prediction:
-    """A claim written before the runs, about the difference of one metric between two
-    schedulers (left minus right)."""
+class Comparison:
+    """The difference of one metric between two schedulers (left minus right), either a
+    claim written before the runs or only the direction the report reads it in."""
 
     id: str
     metric: str
@@ -1132,9 +1132,9 @@ class ReportText:
 
     title: str
     metric_origins: dict[str, str]
-    predictions_intro: str
-    predictions: tuple[Prediction, ...]
-    predictions_note: str
+    comparisons_intro: str
+    comparisons: tuple[Comparison, ...]
+    comparisons_note: str
     limitations: tuple[str, ...]
     submission_point_percent: float | None = None
     metrics: tuple[str, ...] | None = None
@@ -1163,8 +1163,8 @@ def _unplaceable_free_resource(key: str) -> str | None:
     return key.removeprefix(prefix) or None
 
 
-def _is_prediction_metric_key(key: str) -> bool:
-    """Whether key names a metric a prediction can compare: a scalar one, or one resource
+def _is_comparison_metric_key(key: str) -> bool:
+    """Whether key names a metric a comparison can use: a scalar one, or one resource
     of unplaceable_free ("unplaceable_free:<resource>"), as a row of the report does."""
     return _is_scalar_metric_key(key) or _unplaceable_free_resource(key) is not None
 
@@ -1177,7 +1177,7 @@ def _text_field(obj: dict, name: str, where: str) -> str:
 
 
 def parse_report_text(text: str) -> ReportText:
-    """Parses the JSON text of a report: {"title", "metric_origins", "predictions":
+    """Parses the JSON text of a report: {"title", "metric_origins", "comparisons":
     {"intro", "items": [{"id", "metric", "left", "right", "claim"}], "note"}, "limitations",
     "submission_point_percent", "metrics"}.
     Only the title is required. Raises ValueError for anything else the report cannot use."""
@@ -1188,18 +1188,20 @@ def parse_report_text(text: str) -> ReportText:
     origins = doc.get("metric_origins", {})
     if not isinstance(origins, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in origins.items()):
         raise ValueError("'metric_origins' is not an object of strings")
-    predictions_doc = doc.get("predictions", {})
-    if not isinstance(predictions_doc, dict):
-        raise ValueError("'predictions' is not an object")  # noqa: TRY004
-    items = predictions_doc.get("items", [])
+    if "predictions" in doc:
+        raise ValueError("'predictions' was renamed to 'comparisons'")
+    comparisons_doc = doc.get("comparisons", {})
+    if not isinstance(comparisons_doc, dict):
+        raise ValueError("'comparisons' is not an object")  # noqa: TRY004
+    items = comparisons_doc.get("items", [])
     if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
-        raise ValueError("'predictions.items' is not a list of objects")
-    predictions = tuple(
-        Prediction(*(_text_field(item, name, "a prediction") for name in ("id", "metric", "left", "right", "claim"))) for item in items
+        raise ValueError("'comparisons.items' is not a list of objects")
+    comparisons = tuple(
+        Comparison(*(_text_field(item, name, "a comparison") for name in ("id", "metric", "left", "right", "claim"))) for item in items
     )
     for name in ("intro", "note"):
-        if not isinstance(predictions_doc.get(name, ""), str):
-            raise ValueError(f"'predictions.{name}' is not a string")  # noqa: TRY004
+        if not isinstance(comparisons_doc.get(name, ""), str):
+            raise ValueError(f"'comparisons.{name}' is not a string")  # noqa: TRY004
     percent = doc.get("submission_point_percent")
     if percent is not None and (
         isinstance(percent, bool) or not isinstance(percent, int | float) or not math.isfinite(percent) or percent <= 0
@@ -1210,7 +1212,7 @@ def parse_report_text(text: str) -> ReportText:
         raise ValueError("'metrics' is not a list of strings")
     unknown = (
         [m for m in origins if not _is_origin_key(m)]
-        + [p.metric for p in predictions if not _is_prediction_metric_key(p.metric)]
+        + [p.metric for p in comparisons if not _is_comparison_metric_key(p.metric)]
         + [m for m in listed or [] if not _is_origin_key(m)]
     )
     if unknown:
@@ -1221,9 +1223,9 @@ def parse_report_text(text: str) -> ReportText:
     return ReportText(
         title=title,
         metric_origins=dict(origins),
-        predictions_intro=predictions_doc.get("intro", ""),
-        predictions=predictions,
-        predictions_note=predictions_doc.get("note", ""),
+        comparisons_intro=comparisons_doc.get("intro", ""),
+        comparisons=comparisons,
+        comparisons_note=comparisons_doc.get("note", ""),
         limitations=tuple(limitations),
         submission_point_percent=percent,
         metrics=None if listed is None else tuple(listed),
@@ -1312,39 +1314,39 @@ def _missing_row_reason(metric: str) -> str:
     return f"{_unplaceable_free_resource(metric)} がどの記録にも無い"
 
 
-def _render_predictions(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], text: ReportText, *, seed: int) -> list[str]:
+def _render_comparisons(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], text: ReportText, *, seed: int) -> list[str]:
     by_environment = _by_environment(runs)
     several = len(by_environment) > 1
     row_by_key = {row.key: row for row in rows}
-    lines = ["## 予測", ""]
-    if text.predictions_intro:
-        lines += [text.predictions_intro, ""]
-    for prediction in text.predictions:
-        row = row_by_key.get(prediction.metric)
+    lines = ["## 比べる向きと予測", ""]
+    if text.comparisons_intro:
+        lines += [text.comparisons_intro, ""]
+    for comparison in text.comparisons:
+        row = row_by_key.get(comparison.metric)
         for environment, by_scheduler in by_environment.items():
-            label = f"{prediction.id}（{environment}）" if several else prediction.id
-            missing = [name for name in (prediction.left, prediction.right) if name not in by_scheduler]
+            label = f"{comparison.id}（{environment}）" if several else comparison.id
+            missing = [name for name in (comparison.left, comparison.right) if name not in by_scheduler]
             if missing:
-                lines.append(f"- {label}: {prediction.claim} — n/a（{', '.join(missing)} の記録が無い）")
+                lines.append(f"- {label}: {comparison.claim} — n/a（{', '.join(missing)} の記録が無い）")
                 continue
             if row is None:
-                lines.append(f"- {label}: {prediction.claim} — n/a（{_missing_row_reason(prediction.metric)}）")
+                lines.append(f"- {label}: {comparison.claim} — n/a（{_missing_row_reason(comparison.metric)}）")
                 continue
-            diff = _difference(row, by_scheduler[prediction.left], by_scheduler[prediction.right], seed=seed)
+            diff = _difference(row, by_scheduler[comparison.left], by_scheduler[comparison.right], seed=seed)
             if diff is None:
-                lines.append(f"- {label}: {prediction.claim} — n/a（この指標が、どちらかのスケジューラの反復で求まらなかった）")
+                lines.append(f"- {label}: {comparison.claim} — n/a（この指標が、どちらかのスケジューラの反復で求まらなかった）")
             else:
-                direction = _diff_direction(diff, prediction.left, prediction.right)
-                lines.append(f"- {label}: {prediction.claim} — 差 {_format_diff(diff)}（{direction}）")
+                direction = _diff_direction(diff, comparison.left, comparison.right)
+                lines.append(f"- {label}: {comparison.claim} — 差 {_format_diff(diff)}（{direction}）")
     lines.append("")
-    if text.predictions_note:
-        lines += [text.predictions_note, ""]
+    if text.comparisons_note:
+        lines += [text.comparisons_note, ""]
     return lines
 
 
 def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int) -> str:
     """Renders the report of runs, in any number of schedulers and iterations: every run's
-    metrics, the difference between each pair of schedulers, and the predictions and
+    metrics, the difference between each pair of schedulers, and the comparisons and
     limitations the experiment wrote."""
     ordered = sorted(runs, key=lambda run: (run.environment, run.scheduler, run.iteration))
     rows = _metric_rows(ordered, text.submission_point_percent)
@@ -1352,8 +1354,8 @@ def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int) ->
     lines = [f"# {text.title}", ""]
     lines += _render_metrics_table(ordered, shown, text)
     lines += _render_differences(ordered, shown, seed=seed)
-    if text.predictions:
-        lines += _render_predictions(ordered, rows, text, seed=seed)
+    if text.comparisons:
+        lines += _render_comparisons(ordered, rows, text, seed=seed)
     if text.limitations:
         lines += ["## 結果の限界", "", *(f"- {item}" for item in text.limitations), ""]
     return "\n".join(lines)
