@@ -1425,7 +1425,7 @@ def test_run_gives_the_difference_between_the_schedulers_in_each_environment() -
 
 
 def test_run_says_a_prediction_in_each_environment(tmp_path: Path) -> None:
-    report_text = _write_report_text(tmp_path / "report.json", predictions={"items": [_prediction(left="FGD", right="NameOrder")]})
+    report_text = _write_report_text(tmp_path / "report.json", comparisons={"items": [_comparison(left="FGD", right="NameOrder")]})
 
     report = _report_of(_environment_texts(*_TWO_ENVIRONMENTS), "--report-text", str(report_text))
 
@@ -1520,7 +1520,7 @@ def _write_report_text(path: Path, **overrides) -> Path:
     text = {
         "title": "試験の報告",
         "metric_origins": {"wait_time_mean": "試験の出どころ"},
-        "predictions": {
+        "comparisons": {
             "intro": "流す前に書いた予測。",
             "items": [
                 {"id": "P1", "metric": "wait_time_mean", "left": "FGD", "right": "Tetris", "claim": "待機時間はTetrisの方が短い"},
@@ -1544,7 +1544,7 @@ def test_run_takes_the_title_the_origins_the_predictions_and_the_limitations_fro
     assert report.startswith("# 試験の報告")
     waits = next(line for line in report.splitlines() if line.startswith("| 待機時間(秒)"))
     assert "試験の出どころ" in waits
-    predictions = report.split("## 予測")[1].split("## 結果の限界")[0]
+    predictions = report.split("## 比べる向きと予測")[1].split("## 結果の限界")[0]
     assert "流す前に書いた予測。" in predictions
     assert "- P1: 待機時間はTetrisの方が短い — 差 3.0000（Tetrisの方が小さい）" in predictions
     assert "判定はしない。" in predictions
@@ -1576,7 +1576,7 @@ def test_run_writes_a_report_without_predictions_when_no_report_text_is_given() 
 
     report = _report_of(texts)
 
-    assert "## 予測" not in report and "## 結果の限界" not in report
+    assert "## 比べる向きと予測" not in report and "## 結果の限界" not in report
     assert "## 指標" in report
 
 
@@ -1585,7 +1585,7 @@ def test_run_writes_a_report_without_predictions_when_no_report_text_is_given() 
     [
         "not json",
         json.dumps({"metric_origins": {}}),
-        json.dumps({"title": "t", "predictions": {"items": [{"id": "P1"}]}}),
+        json.dumps({"title": "t", "comparisons": {"items": [{"id": "P1"}]}}),
     ],
 )
 def test_run_fails_when_the_report_text_is_not_one_the_report_can_use(
@@ -1604,7 +1604,7 @@ def test_run_fails_when_the_report_text_is_not_one_the_report_can_use(
     assert str(report_text) in capsys.readouterr().err
 
 
-def _prediction(**overrides) -> dict:
+def _comparison(**overrides) -> dict:
     item = {"id": "P1", "metric": "wait_time_mean", "left": "FGD", "right": "Tetris", "claim": "c"}
     item.update(overrides)
     return item
@@ -1613,13 +1613,14 @@ def _prediction(**overrides) -> dict:
 @pytest.mark.parametrize(
     "report_text",
     [
-        {"title": "t", "predictions": {"items": [_prediction(metric="wait_time")]}},
+        {"title": "t", "comparisons": {"items": [_comparison(metric="wait_time")]}},
         {"title": "t", "metric_origins": {"fragmentation": "FGDの論文"}},
         {"title": "t", "metric_origins": {"unplaceable_free:cpu": "共通"}},
-        {"title": "t", "predictions": {"items": [_prediction(metric="unplaceable_free")]}},
-        {"title": "t", "predictions": {"items": [_prediction(metric="unplaceable_free:")]}},
-        {"title": "t", "predictions": {"intro": 3, "items": []}},
-        {"title": "t", "predictions": {"note": ["a"], "items": []}},
+        {"title": "t", "comparisons": {"items": [_comparison(metric="unplaceable_free")]}},
+        {"title": "t", "comparisons": {"items": [_comparison(metric="unplaceable_free:")]}},
+        {"title": "t", "comparisons": {"intro": 3, "items": []}},
+        {"title": "t", "comparisons": {"note": ["a"], "items": []}},
+        {"title": "t", "predictions": {"items": [_comparison()]}},
     ],
     ids=[
         "unknown metric of a prediction",
@@ -1629,6 +1630,7 @@ def _prediction(**overrides) -> dict:
         "a prediction names unplaceable_free with an empty resource",
         "intro is not a string",
         "note is not a string",
+        "the old key predictions is used",
     ],
 )
 def test_run_fails_when_the_report_text_names_a_metric_that_does_not_exist_or_has_text_of_the_wrong_type(
@@ -1649,7 +1651,7 @@ def test_run_fails_when_the_report_text_names_a_metric_that_does_not_exist_or_ha
 
 def test_run_says_a_prediction_names_a_scheduler_that_has_no_record(tmp_path: Path) -> None:
     path = tmp_path / "report.json"
-    path.write_text(json.dumps({"title": "t", "predictions": {"items": [_prediction(right="Nope")]}}), encoding="utf-8")
+    path.write_text(json.dumps({"title": "t", "comparisons": {"items": [_comparison(right="Nope")]}}), encoding="utf-8")
 
     report = _report_of(_run_texts(("FGD", 0, 5), ("Tetris", 0, 2)), "--report-text", str(path))
 
@@ -1659,7 +1661,7 @@ def test_run_says_a_prediction_names_a_scheduler_that_has_no_record(tmp_path: Pa
 
 def test_run_says_a_prediction_names_a_resource_of_unplaceable_free_that_no_record_has(tmp_path: Path) -> None:
     path = tmp_path / "report.json"
-    path.write_text(json.dumps({"title": "t", "predictions": {"items": [_prediction(metric="unplaceable_free:fpga")]}}), encoding="utf-8")
+    path.write_text(json.dumps({"title": "t", "comparisons": {"items": [_comparison(metric="unplaceable_free:fpga")]}}), encoding="utf-8")
 
     report = _report_of(_run_texts(("FGD", 0, 5), ("Tetris", 0, 2)), "--report-text", str(path))
 
@@ -1669,7 +1671,7 @@ def test_run_says_a_prediction_names_a_resource_of_unplaceable_free_that_no_reco
 
 def test_run_gives_the_difference_of_a_prediction_on_one_resource_of_unplaceable_free(tmp_path: Path) -> None:
     path = tmp_path / "report.json"
-    path.write_text(json.dumps({"title": "t", "predictions": {"items": [_prediction(metric="unplaceable_free:cpu")]}}), encoding="utf-8")
+    path.write_text(json.dumps({"title": "t", "comparisons": {"items": [_comparison(metric="unplaceable_free:cpu")]}}), encoding="utf-8")
 
     report = _report_of(_run_texts(("FGD", 0, 5), ("Tetris", 0, 2)), "--report-text", str(path))
 
@@ -1749,7 +1751,7 @@ def test_run_gives_the_difference_of_the_metrics_at_the_point_between_the_schedu
 def test_run_says_the_direction_of_a_prediction_on_a_metric_at_the_point(tmp_path: Path) -> None:
     report_text = _write_point_report_text(
         tmp_path / "report.json",
-        predictions={"items": [_prediction(metric="point_unallocatable_gpu_fraction", claim="割り当てられないGPUの割合はFGDの方が小さい")]},
+        comparisons={"items": [_comparison(metric="point_unallocatable_gpu_fraction", claim="割り当てられないGPUの割合はFGDの方が小さい")]},
     )
 
     report = _report_of(_point_run_texts(), "--report-text", str(report_text))
@@ -1771,7 +1773,7 @@ def test_run_leaves_the_metrics_at_the_point_out_of_a_report_whose_text_names_no
 def test_run_says_a_prediction_on_a_metric_at_the_point_is_not_available_when_the_report_text_names_no_percent(tmp_path: Path) -> None:
     path = tmp_path / "report.json"
     path.write_text(
-        json.dumps({"title": "t", "predictions": {"items": [_prediction(metric="point_used_node_count")]}}),
+        json.dumps({"title": "t", "comparisons": {"items": [_comparison(metric="point_used_node_count")]}}),
         encoding="utf-8",
     )
 
@@ -1807,7 +1809,7 @@ def test_run_still_gives_the_difference_of_a_prediction_on_a_metric_the_list_lea
     report_text = _write_point_report_text(
         tmp_path / "report.json",
         metrics=["point_used_node_count"],
-        predictions={"items": [_prediction(metric="point_waiting_task_count", claim="待つタスクはFGDの方が少ない")]},
+        comparisons={"items": [_comparison(metric="point_waiting_task_count", claim="待つタスクはFGDの方が少ない")]},
     )
 
     report = _report_of(_point_run_texts(), "--report-text", str(report_text))
@@ -1990,7 +1992,7 @@ def test_run_writes_the_report_to_a_real_output_dir_from_real_records_and_series
     assert code == 0
     report = (output_dir / "report.md").read_text(encoding="utf-8")
     assert "FGD #1" in report and "Tetris #1" in report
-    assert "## 予測" in report
+    assert "## 比べる向きと予測" in report
 
 
 if __name__ == "__main__":
