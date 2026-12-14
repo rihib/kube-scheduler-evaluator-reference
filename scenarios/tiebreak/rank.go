@@ -146,6 +146,14 @@ func rankableNodeNames(handle framework.Handle) ([]string, error) {
 	return names, nil
 }
 
+func keysFromRanks(names []string, ranks []int) map[string]int64 {
+	keyByNode := make(map[string]int64, len(names))
+	for i, name := range names {
+		keyByNode[name] = int64(len(names) - 1 - ranks[i])
+	}
+	return keyByNode
+}
+
 func (r *rankKeys) randomKey(handle framework.Handle, state *framework.CycleState, nodeName string) (int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -157,11 +165,7 @@ func (r *rankKeys) randomKey(handle framework.Handle, state *framework.CycleStat
 		}
 		sort.Strings(names)
 		ranks := r.rng.Perm(len(names))
-		keyByNode := make(map[string]int64, len(names))
-		for i, name := range names {
-			keyByNode[name] = int64(len(names) - 1 - ranks[i])
-		}
-		data = &podKeys{keyByNode: keyByNode}
+		data = &podKeys{keyByNode: keysFromRanks(names, ranks)}
 		state.Write(podKeysStateKey, data)
 	}
 	key, ok := data.(*podKeys).keyByNode[nodeName]
@@ -188,10 +192,7 @@ func (r *rankKeys) key(handle framework.Handle, state *framework.CycleState, nod
 		return 0, fmt.Errorf("tiebreak.rankKeys.key: %w", err)
 	}
 	ranks := r.ranks(names)
-	keyByNode := make(map[string]int64, len(names))
-	for i, name := range names {
-		keyByNode[name] = int64(len(names) - 1 - ranks[i])
-	}
+	keyByNode := keysFromRanks(names, ranks)
 	r.keyByNode = keyByNode
 	key, ok := keyByNode[nodeName]
 	if !ok {
