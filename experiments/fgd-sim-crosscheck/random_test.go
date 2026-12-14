@@ -129,6 +129,26 @@ func TestRun_RandomPlacesEachPodOnANodeDrawnAnewSoThatThePodsSpreadOverManyNodes
 	}
 }
 
+func TestRun_RandomPutsSharedGPUPodsOnDifferentGPUsOfTheNode(t *testing.T) {
+	pods := []gpuPod{{"a", 1, 100}, {"b", 1, 100}, {"c", 1, 100}, {"d", 1, 100}}
+	allocations := allocationsOnOneNode(t, "alibaba-random", 8, pods, "1", "0.05")
+
+	used := map[string]bool{}
+	for _, allocation := range allocations {
+		for key := range allocation.(map[string]any) {
+			if strings.HasPrefix(key, "gpu#") {
+				used[key] = true
+			}
+		}
+	}
+	if len(allocations) != 4 {
+		t.Fatalf("allocations = %v, want 4", allocations)
+	}
+	if len(used) < 2 {
+		t.Errorf("the 4 pods of 100 milli took GPUs %v, want at least 2 of the node's 8 GPUs (best fit would stack them on GPU 0)", used)
+	}
+}
+
 func TestRun_RandomPutsASharedGPUPodOnlyOnAGPUWhoseFreeShareStillFitsIt(t *testing.T) {
 	pods := []gpuPod{{"a", 1, 600}, {"b", 1, 600}, {"c", 1, 300}, {"d", 1, 300}}
 	allocations := allocationsOnOneNode(t, "alibaba-random", 2, pods, "3", "0.9")
