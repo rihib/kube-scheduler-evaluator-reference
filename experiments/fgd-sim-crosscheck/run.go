@@ -18,7 +18,18 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 )
 
-const fgdRandomTieBreakName = "fgd-random-tie-break"
+const (
+	fgdRandomTieBreakName    = "fgd-random-tie-break"
+	fgdRandomTieBreakProfile = "FGDRandomTieBreak"
+)
+
+func described(description string, builder runner.Builder) runner.Builder {
+	return func(events []definition.Event, adapters []adapter.Adapter) (runner.Assembly, error) {
+		assembly, err := builder(events, adapters)
+		assembly.Description = description
+		return assembly, err
+	}
+}
 
 func runEvaluator(
 	args []string, stderr io.Writer,
@@ -61,7 +72,7 @@ func runEvaluator(
 		Adapters:   []adapter.Adapter{alibaba.Adapter{}},
 		ExtraSchedulers: runner.Registry{
 			alibabanameorder.Name: runner.AlibabaNameOrder(),
-			fgdRandomTieBreakName: runner.FGDWithArrivals(fgd.Options{TieBreak: tiebreak.ByRandom(input.params.Seed)}, fgd.BaseRequestsFromEvents),
+			fgdRandomTieBreakName: described(fgdRandomTieBreakProfile, runner.FGDWithArrivals(fgd.Options{TieBreak: tiebreak.ByRandom(input.params.Seed)}, fgd.BaseRequestsFromEvents)),
 		},
 		ConfiguredSchedulers: runner.Registry{"fgd": runner.FGDWithArrivals(fgd.Options{TieBreak: tiebreak.ByName()}, fgd.BaseRequestsFromEvents)},
 		UnschedulablePolicy:  definition.RejectUnschedulable,
