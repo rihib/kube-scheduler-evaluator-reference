@@ -52,17 +52,5 @@ func (c *gpuChooser) choose(node fragmentation.NodeState, req fragmentation.Requ
 		defer c.mu.Unlock()
 		return []int{fitting[c.rng.Intn(len(fitting))]}, nil
 	}
-	var chosen []int
-	for i, free := range node.GPUFreeMilli {
-		if len(chosen) == req.GPUCount {
-			break
-		}
-		if free == alibaba.GPUMilli {
-			chosen = append(chosen, i)
-		}
-	}
-	if len(chosen) < req.GPUCount {
-		return nil, fgd.ErrDoesNotFit
-	}
-	return chosen, nil
+	return fgd.FirstIdleGPUs(node, req.GPUCount)
 }
