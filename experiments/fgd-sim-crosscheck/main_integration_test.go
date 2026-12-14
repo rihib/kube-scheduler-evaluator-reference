@@ -16,7 +16,10 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator-reference/internal/gitrepo"
 )
 
-const originalSimulatorCommit = "8f3d6417353c5083c6d56617f255fadd8dc306bc"
+const (
+	originalSimulatorCommit = "8f3d6417353c5083c6d56617f255fadd8dc306bc"
+	forkSimulatorCommit     = "0ee71433661d6b95ea605ceff40cfafec79b0308"
+)
 
 func absolute(t *testing.T, path string) string {
 	t.Helper()
@@ -63,21 +66,21 @@ func TestRun_FlowsTheFourSchedulersInTheEvaluatorConvertsTheOriginalSimulatorsOu
 	if code := run([]string{"run", "--nodes=" + nodesPath, "--pods=" + podsPath, "--schedulers=fgd-random-tie-break,alibaba-random", "--out=" + evaluatorRandomDir}, &stdout, &stderr, nil, nil); code != 0 {
 		t.Fatalf("run the two schedulers that break ties at random: exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}
-	convert := func(name, originalOutput, outDir string) {
+	convert := func(name, originalOutput, commit, outDir string) {
 		t.Helper()
 		if code := run([]string{
 			"convert", "--nodes=" + nodesPath, "--pods=" + podsPath,
 			"--log=" + filepath.Join(originalOutput, "log.txt"), "--snapshot=" + filepath.Join(originalOutput, "pod-snapshot.yaml"),
-			"--scheduler=" + name, "--original-commit=" + originalSimulatorCommit, "--out=" + outDir,
+			"--scheduler=" + name, "--original-commit=" + commit, "--out=" + outDir,
 		}, &stdout, &stderr, nil, nil); code != 0 {
 			t.Fatalf("convert %s: exit code = %d, want 0 (stderr: %s)", name, code, stderr.String())
 		}
 	}
 	for _, sch := range schedulers {
-		convert(sch.name, sch.original, originalDir)
+		convert(sch.name, sch.original, originalSimulatorCommit, originalDir)
 	}
 	for _, sch := range randomSchedulers {
-		convert(sch.name, sch.original, originalRandomDir)
+		convert(sch.name, sch.original, forkSimulatorCommit, originalRandomDir)
 	}
 	if got := len(recordFiles(t, evaluatorDir)); got != len(schedulers) {
 		t.Fatalf("the evaluator's records = %d, want %d (one per scheduler)", got, len(schedulers))
