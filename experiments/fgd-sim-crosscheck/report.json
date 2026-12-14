@@ -6,6 +6,26 @@
     "point_waiting_task_count": "FGDの論文",
     "point_fragmentation_rate": "FGDの論文"
   },
+  "predictions": {
+    "intro": "名前順に割ることをやめたときの差を、環境ごとに次の向き（左 − 右）で見る。予測を立てたものではなく、読む向きを決めたもの。",
+    "items": [
+      {
+        "id": "R1",
+        "metric": "point_unallocatable_gpu_fraction",
+        "left": "FGDRandomTieBreak",
+        "right": "FGD",
+        "claim": "割り当てられないGPUの割合の、同点を乱数で割るFGD − FGD"
+      },
+      {
+        "id": "R2",
+        "metric": "point_unallocatable_gpu_fraction",
+        "left": "FGDRandomTieBreak",
+        "right": "Random",
+        "claim": "割り当てられないGPUの割合の、同点を乱数で割るFGD − Random"
+      }
+    ],
+    "note": "同点を乱数で割る FGD と Random は、種 42 で 1 回ずつ流した値で、種による揺れは測っていない。2 つの環境で乱数の引き方は揃っていないので、記録の 1 件ずつの一致は求めない。"
+  },
   "submission_point_percent": 100,
   "metrics": [
     "point_unallocatable_gpu_fraction",
