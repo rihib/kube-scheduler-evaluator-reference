@@ -8,7 +8,7 @@ FGD の公開の変換でできた `openb_pod_list_default` の YAML を `.cache
 
 ## 手順
 
-1. evaluator で流す: `go run ./experiments/fgd-sim-crosscheck run --out <evaluator の記録の置き場>`（FGD と名前順を 1 つずつ流す。全トレースで 1 つあたり 16 分ほど。`--schedulers=fgd` のように 1 つに絞れる。`--schedulers=fgd-random-tie-break,alibaba-random` で、同点を乱数で割る FGD と Random を流す。乱数の種は `--seed` と同じ）。名前順は、点を付けずに、ノード名の小さい順に選ぶスケジューラ（`scenarios/alibabanameorder`）で、元のシミュレータが点のプラグインを付けずに流したものに当たる。
+1. evaluator で流す: `go run ./experiments/fgd-sim-crosscheck run --out <evaluator の記録の置き場>`（FGD と名前順を 1 つずつ流す。全トレースで 1 つあたり 16 分ほど。`--schedulers=fgd` のように 1 つに絞れる。`--schedulers=fgd-random-tie-break,alibaba-random` で、同点を乱数で割る FGD と Random を流す。同点を割る乱数と Random の種には `--seed` の値を使う）。名前順は、点を付けずに、ノード名の小さい順に選ぶスケジューラ（`scenarios/alibabanameorder`）で、元のシミュレータが点のプラグインを付けずに流したものに当たる。
 2. 元のシミュレータを、FGD は FGD の旗（`-y` で最初の Pod の状態を書き出す）、名前順は `-gpusel best`（点のプラグインを付けない）で流す（commit 8f3d641、コードは変えない）。同点を乱数で割る FGD と Random は、同点の割り方を切り替えられるフォーク（`rihib/kubernetes-scheduler-simulator`）で流す: 同点を乱数で割る FGD は FGD の旗に `--tie-break random` を足し、Random は `-Random 1000 -gpusel random`（同点の割り方は既定）。旗の全体は `testdata/README.md`。どれも `log-*.log` と `snapshot/yaml/InitSchedule/pod-snapshot.yaml` を得る。
 3. 元の側の記録に直す: `convert --log=<log> --snapshot=<pod-snapshot.yaml> --scheduler=<fgd・alibaba-name-order・fgd-random-tie-break・alibaba-random のどれか> --original-commit=<commit> --out=<元の記録の置き場>`。`--original-commit` には、流した元のシミュレータの commit を渡す（FGD と名前順は 8f3d641、同点を乱数で割る FGD と Random はフォークの commit。記録の先頭の行に載る）。
 4. 突き合わせる: `compare --evaluator-dir=<evaluator の記録の置き場> --original-dir=<元の記録の置き場>`。Pod ごとに選ばれたノードを順に比べ、食い違いを先頭から出す。
