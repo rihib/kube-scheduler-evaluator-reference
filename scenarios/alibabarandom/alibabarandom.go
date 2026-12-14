@@ -1,3 +1,10 @@
+// Package alibabarandom is the Random scheduler: it gives the highest score to one node
+// drawn uniformly from the nodes that fit a Pod, and chooses the GPU of a shared-GPU Pod
+// at random among the GPUs it fits (the original simulator's -gpusel random). The seed
+// decides the result.
+//
+// It reads GPUs from Alibaba's annotations, so it only runs an input in Alibaba's shape,
+// and is not one of the schedulers every experiment can choose from.
 package alibabarandom
 
 import (
@@ -14,10 +21,14 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tiebreak"
 )
 
+// Profile is how a record's header names this scheduler.
 const Profile = "Random"
 
+// Name is what an experiment chooses this scheduler by.
 const Name = "alibaba-random"
 
+// SchedulerOptions returns the registry and scheduler.Options that run Random under
+// kube-scheduler on schedulerName, drawing from random numbers initialized once from seed.
 func SchedulerOptions(schedulerName string, seed int64) (frameworkruntime.Registry, []scheduler.Option, error) {
 	rule := tiebreak.ByRandom(seed)
 	profile, err := fgd.GPUShareProfile(schedulerName, rule.RankPlugins())
