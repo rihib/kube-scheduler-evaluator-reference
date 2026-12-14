@@ -23,7 +23,7 @@
     "makespan",
     "wait_time_mean"
   ],
-  "predictions": {
+  "comparisons": {
     "intro": "流す前に書いた3つの予測と、結果の差（FGD − Tetris）の向きと大きさ。",
     "items": [
       {
