@@ -8,6 +8,7 @@ import (
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabanameorder"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabarandom"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tetris"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
@@ -90,6 +91,19 @@ func AlibabaNameOrder() Builder {
 			return Assembly{}, err
 		}
 		return KubeScheduler(alibabanameorder.Profile, alibabanameorder.Name, registry, opts...), nil
+	}
+}
+
+// AlibabaRandom assembles the Random scheduler, which draws from random numbers
+// seeded with seed. Like AlibabaNameOrder, it only runs an input in Alibaba's shape and is
+// not in DefaultRegistry (package alibabarandom).
+func AlibabaRandom(seed int64) Builder {
+	return func([]definition.Event, []adapter.Adapter) (Assembly, error) {
+		registry, opts, err := alibabarandom.SchedulerOptions(alibabarandom.Name, seed)
+		if err != nil {
+			return Assembly{}, err
+		}
+		return KubeScheduler(alibabarandom.Profile, alibabarandom.Name, registry, opts...), nil
 	}
 }
 
