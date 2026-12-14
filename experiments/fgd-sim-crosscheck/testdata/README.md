@@ -2,8 +2,10 @@
 
 A small input (5 GPU nodes, 28 pods) and what the original simulator
 (hkust-adsl/kubernetes-scheduler-simulator, commit 8f3d6417353c5083c6d56617f255fadd8dc306bc,
-its code unchanged) wrote when it ran that input. The tests read these files; they never run the
-original simulator.
+its code unchanged) wrote when it ran that input with FGD and with no score plugin
+(`original/fgd`, `original/fgd-14-nodes`, `original/name-order`). `original/fgd-random-tie-break` and
+`original/random` are what the fork of the simulator wrote (see below). The tests read these files; they
+never run the simulator.
 
 ## Input
 
@@ -38,6 +40,26 @@ python3 scripts/generate_config_and_run.py -d <dir> -e -b -f <path of openb_pod_
 ```
 
 - `original/name-order/log.txt` and `original/name-order/pod-snapshot.yaml`.
+
+The same input run by the fork of the simulator (`rihib/kubernetes-scheduler-simulator`, commit
+0ee71433661d6b95ea605ceff40cfafec79b0308, which can break FGD's ties at random), with the same flags plus the two settings below. Only the log and the
+final-state file are kept.
+
+```
+# FGD that breaks ties at random
+python3 scripts/generate_config_and_run.py -d <dir> -e -b -f <path of openb_pod_list_small> \
+  -FGD 1000 -gpusel FGD -dimext share -norm max --tie-break random -tune 1.3 -tuneseed 42 --shuffle-pod=true \
+  -y <dir>/snapshot/yaml
+# Random, as the simulator's own scripts run it
+python3 scripts/generate_config_and_run.py -d <dir> -e -b -f <path of openb_pod_list_small> \
+  -Random 1000 -gpusel random -tune 1.3 -tuneseed 42 --shuffle-pod=true -y <dir>/snapshot/yaml
+```
+
+- `original/fgd-random-tie-break/` and `original/random/`: `log.txt` (the time stamps of the lines dropped)
+  and `pod-snapshot.yaml`. The directory holds only the pod and node files of `openb_pod_list_small`
+  (the two node lists would be read together). The tests only check that `convert` can read these
+  two; the placements are not compared, since the original simulator's Random does not place the same
+  pods the same way twice.
 
 In both logs the working directory of the run is written as `/work`.
 

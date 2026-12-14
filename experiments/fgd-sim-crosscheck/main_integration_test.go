@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,7 +16,10 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator-reference/internal/gitrepo"
 )
 
-const originalSimulatorCommit = "8f3d6417353c5083c6d56617f255fadd8dc306bc"
+const (
+	originalSimulatorCommit = "8f3d6417353c5083c6d56617f255fadd8dc306bc"
+	forkSimulatorCommit     = "0ee71433661d6b95ea605ceff40cfafec79b0308"
+)
 
 func absolute(t *testing.T, path string) string {
 	t.Helper()
@@ -35,7 +39,7 @@ func recordFiles(t *testing.T, dir string) []string {
 	return files
 }
 
-func TestRun_FlowsFGDAndNameOrderInTheEvaluatorConvertsTheOriginalSimulatorsOutputAndMatchesThemAllThroughToAggregation(t *testing.T) {
+func TestRun_FlowsTheFourSchedulersInTheEvaluatorConvertsTheOriginalSimulatorsOutputMatchesTheTwoThatBreakTiesByNameAndAggregatesAllEightRecords(t *testing.T) {
 	repoRoot := absolute(t, filepath.Join("..", ".."))
 	input := absolute(t, filepath.Join("testdata", "openb_pod_list_small"))
 	original := absolute(t, filepath.Join("testdata", "original", "fgd"))
@@ -45,22 +49,38 @@ func TestRun_FlowsFGDAndNameOrderInTheEvaluatorConvertsTheOriginalSimulatorsOutp
 	}
 	nodesPath := filepath.Join(input, "openb_node_list_gpu_node.yaml")
 	podsPath := filepath.Join(input, "openb_pod_list_small.yaml")
+	randomSchedulers := []struct{ name, original string }{
+		{"fgd-random-tie-break", absolute(t, filepath.Join("testdata", "original", "fgd-random-tie-break"))},
+		{"alibaba-random", absolute(t, filepath.Join("testdata", "original", "random"))},
+	}
 	gitrepo.Init(t)
 	evaluatorDir := t.TempDir()
 	originalDir := t.TempDir()
+	evaluatorRandomDir := t.TempDir()
+	originalRandomDir := t.TempDir()
 
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"run", "--nodes=" + nodesPath, "--pods=" + podsPath, "--out=" + evaluatorDir}, &stdout, &stderr, nil, nil); code != 0 {
 		t.Fatalf("run: exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}
-	for _, sch := range schedulers {
+	if code := run([]string{"run", "--nodes=" + nodesPath, "--pods=" + podsPath, "--schedulers=fgd-random-tie-break,alibaba-random", "--out=" + evaluatorRandomDir}, &stdout, &stderr, nil, nil); code != 0 {
+		t.Fatalf("run the two schedulers that break ties at random: exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	convert := func(name, originalOutput, commit, outDir string) {
+		t.Helper()
 		if code := run([]string{
 			"convert", "--nodes=" + nodesPath, "--pods=" + podsPath,
-			"--log=" + filepath.Join(sch.original, "log.txt"), "--snapshot=" + filepath.Join(sch.original, "pod-snapshot.yaml"),
-			"--scheduler=" + sch.name, "--original-commit=" + originalSimulatorCommit, "--out=" + originalDir,
+			"--log=" + filepath.Join(originalOutput, "log.txt"), "--snapshot=" + filepath.Join(originalOutput, "pod-snapshot.yaml"),
+			"--scheduler=" + name, "--original-commit=" + commit, "--out=" + outDir,
 		}, &stdout, &stderr, nil, nil); code != 0 {
-			t.Fatalf("convert %s: exit code = %d, want 0 (stderr: %s)", sch.name, code, stderr.String())
+			t.Fatalf("convert %s: exit code = %d, want 0 (stderr: %s)", name, code, stderr.String())
 		}
+	}
+	for _, sch := range schedulers {
+		convert(sch.name, sch.original, originalSimulatorCommit, originalDir)
+	}
+	for _, sch := range randomSchedulers {
+		convert(sch.name, sch.original, forkSimulatorCommit, originalRandomDir)
 	}
 	if got := len(recordFiles(t, evaluatorDir)); got != len(schedulers) {
 		t.Fatalf("the evaluator's records = %d, want %d (one per scheduler)", got, len(schedulers))
@@ -95,7 +115,14 @@ func TestRun_FlowsFGDAndNameOrderInTheEvaluatorConvertsTheOriginalSimulatorsOutp
 	recordsDir := t.TempDir()
 	seriesDir := t.TempDir()
 	reportDir := t.TempDir()
-	for _, recordPath := range append(recordFiles(t, evaluatorDir), recordFiles(t, originalDir)...) {
+	var allRecords []string
+	for _, dir := range []string{evaluatorDir, originalDir, evaluatorRandomDir, originalRandomDir} {
+		allRecords = append(allRecords, recordFiles(t, dir)...)
+	}
+	if len(allRecords) != 8 {
+		t.Fatalf("records to aggregate = %d, want 8 (two environments, four schedulers)", len(allRecords))
+	}
+	for _, recordPath := range allRecords {
 		content, err := os.ReadFile(recordPath)
 		if err != nil {
 			t.Fatalf("failed to read the record %s: %v", recordPath, err)
@@ -112,24 +139,30 @@ func TestRun_FlowsFGDAndNameOrderInTheEvaluatorConvertsTheOriginalSimulatorsOutp
 		"--records-dir="+recordsDir, "--fragmentation-dir="+seriesDir, "--output-dir="+reportDir,
 		"--report-text="+filepath.Join(repoRoot, "experiments", "fgd-sim-crosscheck", "report.json"))
 	if out, err := aggregate.CombinedOutput(); err != nil {
-		t.Fatalf("aggregate.py could not aggregate the four records: %v (output: %s)", err, out)
+		t.Fatalf("aggregate.py could not aggregate the eight records: %v (output: %s)", err, out)
 	}
 	report, err := os.ReadFile(filepath.Join(reportDir, "report.md"))
 	if err != nil {
 		t.Fatalf("failed to read the report aggregate.py wrote: %v", err)
 	}
-	for _, column := range []string{"evaluator FGD #0", "evaluator NameOrder #0", "original-simulator FGD #0", "original-simulator NameOrder #0"} {
-		if !strings.Contains(string(report), column) {
-			t.Errorf("the report has no column %q:\n%s", column, report)
+	for _, environment := range []string{"evaluator", "original-simulator"} {
+		for _, profile := range []string{"FGD", "FGDRandomTieBreak", "NameOrder", "Random"} {
+			if column := environment + " " + profile + " #0"; !strings.Contains(string(report), column) {
+				t.Errorf("the report has no column %q:\n%s", column, report)
+			}
 		}
-	}
-	for _, heading := range []string{"### evaluator: FGD − NameOrder", "### original-simulator: FGD − NameOrder"} {
-		if !strings.Contains(string(report), heading) {
+		if heading := "### " + environment + ": FGD − NameOrder"; !strings.Contains(string(report), heading) {
 			t.Errorf("the report has no section %q:\n%s", heading, report)
 		}
+		for i, versus := range []string{"FGD", "Random"} {
+			line := fmt.Sprintf("- R%d（%s）: 割り当てられないGPUの割合の、同点を乱数で割るFGD − %s — 差 ", i+1, environment, versus)
+			if !strings.Contains(string(report), line) {
+				t.Errorf("the report has no line %q (the difference of the random-tie FGD against %s the experimenter reads):\n%s", line, versus, report)
+			}
+		}
 	}
-	const unallocatableRow = "| 投入量 100% の時点の割り当てられないGPUの割合 | FGDの論文 | 0.0369 | 0.0369 | 0.0369 | 0.0369 |"
+	const unallocatableRow = "| 投入量 100% の時点の割り当てられないGPUの割合 | FGDの論文 | 0.0369 |"
 	if !strings.Contains(string(report), unallocatableRow) {
-		t.Errorf("the report has no row %q (0.0369 is 1 - 0.9631, the allocation the simulator's merge rule reads from testdata/original/fgd/analysis_allo.csv):\n%s", unallocatableRow, report)
+		t.Errorf("the report has no row starting %q (0.0369 is 1 - 0.9631, the allocation the simulator's merge rule reads from testdata/original/fgd/analysis_allo.csv, the first column of FGD):\n%s", unallocatableRow, report)
 	}
 }
