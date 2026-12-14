@@ -273,6 +273,11 @@ type gpuPod struct {
 
 func nameOrderAllocationsOnOneNode(t *testing.T, gpus int, pods []gpuPod, seed string, inflation string) []any {
 	t.Helper()
+	return allocationsOnOneNode(t, "alibaba-name-order", gpus, pods, seed, inflation)
+}
+
+func allocationsOnOneNode(t *testing.T, scheduler string, gpus int, pods []gpuPod, seed string, inflation string) []any {
+	t.Helper()
 	node := fmt.Sprintf("apiVersion: v1\nkind: Node\nmetadata:\n  name: n0\nstatus:\n  capacity:\n    alibabacloud.com/gpu-count: '%d'\n    cpu: 64000m\n    memory: 65536Mi\n    pods: '110'\n", gpus)
 	var podYAMLs []string
 	for _, p := range pods {
@@ -283,7 +288,7 @@ func nameOrderAllocationsOnOneNode(t *testing.T, gpus int, pods []gpuPod, seed s
 
 	code := run([]string{
 		"run", "--nodes=" + writeFile(t, "openb_nodes.yaml", node), "--pods=" + writeFile(t, "openb_pods.yaml", strings.Join(podYAMLs, "---\n")),
-		"--seed=" + seed, "--inflation=" + inflation, "--schedulers=alibaba-name-order",
+		"--seed=" + seed, "--inflation=" + inflation, "--schedulers=" + scheduler,
 	}, &stdout, &stderr, store.factory, fakeCommit)
 
 	if code != 0 {

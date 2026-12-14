@@ -34,6 +34,7 @@ const (
 	none kind = iota
 	seeded
 	named
+	random
 )
 
 type Rule struct {
@@ -45,6 +46,11 @@ func BySeed(seed int64) Rule { return Rule{kind: seeded, seed: seed} }
 
 func ByName() Rule { return Rule{kind: named} }
 
+// ByRandom ranks the nodes anew for every Pod, in an order drawn from one random number
+// generator seeded when the run starts, so the node chosen among equal scores is uniform
+// over the nodes that score alike.
+func ByRandom(seed int64) Rule { return Rule{kind: random, seed: seed} }
+
 func (r Rule) IsSet() bool { return r.kind != none }
 
 func (r Rule) Registry() frameworkruntime.Registry {
@@ -52,6 +58,9 @@ func (r Rule) Registry() frameworkruntime.Registry {
 		return nil
 	}
 	keys := &rankKeys{rule: r}
+	if r.kind == random {
+		keys.rng = rand.New(rand.NewSource(r.seed))
+	}
 	return frameworkruntime.Registry{
 		highName: func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
 			return &rankScorePlugin{name: highName, handle: h, keys: keys, digit: func(key int64) int64 { return key / digitBase }}, nil
@@ -85,7 +94,7 @@ func (r Rule) RankPlugins() []schedulerapi.Plugin {
 }
 
 func (r Rule) SchedulerOptions() []scheduler.Option {
-	if r.kind != named {
+	if r.kind != named && r.kind != random {
 		return nil
 	}
 	percentage := int32(100)
@@ -97,7 +106,14 @@ type rankKeys struct {
 
 	mu        sync.Mutex
 	keyByNode map[string]int64
+	rng       *rand.Rand
 }
+
+const podKeysStateKey framework.StateKey = "tiebreak-pod-keys"
+
+type podKeys struct{ keyByNode map[string]int64 }
+
+func (d *podKeys) Clone() framework.StateData { return d }
 
 func (r *rankKeys) ranks(names []string) []int {
 	if r.rule.kind == seeded {
@@ -115,7 +131,54 @@ func (r *rankKeys) ranks(names []string) []int {
 	return ranks
 }
 
-func (r *rankKeys) key(handle framework.Handle, nodeName string) (int64, error) {
+func rankableNodeNames(handle framework.Handle) ([]string, error) {
+	nodes, err := handle.SnapshotSharedLister().NodeInfos().List()
+	if err != nil {
+		return nil, err
+	}
+	if len(nodes) > maxRankedNodeCount {
+		return nil, fmt.Errorf("%d nodes cannot be ranked by two scores of 0 to %d, at most %d can", len(nodes), maxPrimaryScore, maxRankedNodeCount)
+	}
+	names := make([]string, len(nodes))
+	for i, nodeInfo := range nodes {
+		names[i] = nodeInfo.Node().Name
+	}
+	return names, nil
+}
+
+func keysFromRanks(names []string, ranks []int) map[string]int64 {
+	keyByNode := make(map[string]int64, len(names))
+	for i, name := range names {
+		keyByNode[name] = int64(len(names) - 1 - ranks[i])
+	}
+	return keyByNode
+}
+
+func (r *rankKeys) randomKey(handle framework.Handle, state *framework.CycleState, nodeName string) (int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	data, err := state.Read(podKeysStateKey)
+	if err != nil {
+		names, err := rankableNodeNames(handle)
+		if err != nil {
+			return 0, fmt.Errorf("tiebreak.rankKeys.randomKey: %w", err)
+		}
+		sort.Strings(names)
+		ranks := r.rng.Perm(len(names))
+		data = &podKeys{keyByNode: keysFromRanks(names, ranks)}
+		state.Write(podKeysStateKey, data)
+	}
+	key, ok := data.(*podKeys).keyByNode[nodeName]
+	if !ok {
+		return 0, fmt.Errorf("tiebreak.rankKeys.randomKey: node %s is not in the scheduler's node list", nodeName)
+	}
+	return key, nil
+}
+
+func (r *rankKeys) key(handle framework.Handle, state *framework.CycleState, nodeName string) (int64, error) {
+	if r.rule.kind == random {
+		return r.randomKey(handle, state, nodeName)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if key, ok := r.keyByNode[nodeName]; ok {
@@ -124,22 +187,12 @@ func (r *rankKeys) key(handle framework.Handle, nodeName string) (int64, error) 
 	if r.keyByNode != nil {
 		return 0, fmt.Errorf("tiebreak.rankKeys.key: node %s appeared after the nodes were ranked, so the ranks would change mid-run", nodeName)
 	}
-	nodes, err := handle.SnapshotSharedLister().NodeInfos().List()
+	names, err := rankableNodeNames(handle)
 	if err != nil {
 		return 0, fmt.Errorf("tiebreak.rankKeys.key: %w", err)
 	}
-	if len(nodes) > maxRankedNodeCount {
-		return 0, fmt.Errorf("tiebreak.rankKeys.key: %d nodes cannot be ranked by two scores of 0 to %d, at most %d can", len(nodes), maxPrimaryScore, maxRankedNodeCount)
-	}
-	names := make([]string, len(nodes))
-	for i, nodeInfo := range nodes {
-		names[i] = nodeInfo.Node().Name
-	}
 	ranks := r.ranks(names)
-	keyByNode := make(map[string]int64, len(nodes))
-	for i, name := range names {
-		keyByNode[name] = int64(len(nodes) - 1 - ranks[i])
-	}
+	keyByNode := keysFromRanks(names, ranks)
 	r.keyByNode = keyByNode
 	key, ok := keyByNode[nodeName]
 	if !ok {
@@ -159,8 +212,8 @@ var _ framework.ScorePlugin = &rankScorePlugin{}
 
 func (p *rankScorePlugin) Name() string { return p.name }
 
-func (p *rankScorePlugin) Score(_ context.Context, _ *framework.CycleState, _ *v1.Pod, nodeName string) (int64, *framework.Status) {
-	key, err := p.keys.key(p.handle, nodeName)
+func (p *rankScorePlugin) Score(_ context.Context, state *framework.CycleState, _ *v1.Pod, nodeName string) (int64, *framework.Status) {
+	key, err := p.keys.key(p.handle, state, nodeName)
 	if err != nil {
 		return 0, framework.AsStatus(err)
 	}
