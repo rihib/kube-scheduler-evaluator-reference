@@ -131,21 +131,29 @@ func (r *rankKeys) ranks(names []string) []int {
 	return ranks
 }
 
+func rankableNodeNames(handle framework.Handle) ([]string, error) {
+	nodes, err := handle.SnapshotSharedLister().NodeInfos().List()
+	if err != nil {
+		return nil, err
+	}
+	if len(nodes) > maxRankedNodeCount {
+		return nil, fmt.Errorf("%d nodes cannot be ranked by two scores of 0 to %d, at most %d can", len(nodes), maxPrimaryScore, maxRankedNodeCount)
+	}
+	names := make([]string, len(nodes))
+	for i, nodeInfo := range nodes {
+		names[i] = nodeInfo.Node().Name
+	}
+	return names, nil
+}
+
 func (r *rankKeys) randomKey(handle framework.Handle, state *framework.CycleState, nodeName string) (int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	data, err := state.Read(podKeysStateKey)
 	if err != nil {
-		nodes, err := handle.SnapshotSharedLister().NodeInfos().List()
+		names, err := rankableNodeNames(handle)
 		if err != nil {
 			return 0, fmt.Errorf("tiebreak.rankKeys.randomKey: %w", err)
-		}
-		if len(nodes) > maxRankedNodeCount {
-			return 0, fmt.Errorf("tiebreak.rankKeys.randomKey: %d nodes cannot be ranked by two scores of 0 to %d, at most %d can", len(nodes), maxPrimaryScore, maxRankedNodeCount)
-		}
-		names := make([]string, len(nodes))
-		for i, nodeInfo := range nodes {
-			names[i] = nodeInfo.Node().Name
 		}
 		sort.Strings(names)
 		ranks := r.rng.Perm(len(names))
@@ -175,21 +183,14 @@ func (r *rankKeys) key(handle framework.Handle, state *framework.CycleState, nod
 	if r.keyByNode != nil {
 		return 0, fmt.Errorf("tiebreak.rankKeys.key: node %s appeared after the nodes were ranked, so the ranks would change mid-run", nodeName)
 	}
-	nodes, err := handle.SnapshotSharedLister().NodeInfos().List()
+	names, err := rankableNodeNames(handle)
 	if err != nil {
 		return 0, fmt.Errorf("tiebreak.rankKeys.key: %w", err)
 	}
-	if len(nodes) > maxRankedNodeCount {
-		return 0, fmt.Errorf("tiebreak.rankKeys.key: %d nodes cannot be ranked by two scores of 0 to %d, at most %d can", len(nodes), maxPrimaryScore, maxRankedNodeCount)
-	}
-	names := make([]string, len(nodes))
-	for i, nodeInfo := range nodes {
-		names[i] = nodeInfo.Node().Name
-	}
 	ranks := r.ranks(names)
-	keyByNode := make(map[string]int64, len(nodes))
+	keyByNode := make(map[string]int64, len(names))
 	for i, name := range names {
-		keyByNode[name] = int64(len(nodes) - 1 - ranks[i])
+		keyByNode[name] = int64(len(names) - 1 - ranks[i])
 	}
 	r.keyByNode = keyByNode
 	key, ok := keyByNode[nodeName]
