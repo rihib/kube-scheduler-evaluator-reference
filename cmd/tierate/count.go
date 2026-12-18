@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	scoredMessage = `"Plugin scored node for pod"`
-	boundMessage  = `"Successfully bound pod to node"`
+	scoredMessage  = `"Plugin scored node for pod"`
+	attemptMessage = `"Attempting to schedule pod"`
+	boundMessage   = `"Successfully bound pod to node"`
 )
 
 var fieldPattern = regexp.MustCompile(`(\w+)=("(?:[^"\\]|\\.)*"|\S+)`)
@@ -82,10 +83,12 @@ func (t *tally) add(line string) error {
 			return fmt.Errorf("the score is not an integer in the line %q", strings.TrimRight(line, "\n"))
 		}
 		pod := fields["pod"]
-		if _, scoredBefore := t.scoresOfPod[pod][fields["node"]]; scoredBefore || t.scoresOfPod[pod] == nil {
+		if t.scoresOfPod[pod] == nil {
 			t.scoresOfPod[pod] = map[string]int{}
 		}
 		t.scoresOfPod[pod][fields["node"]] = score
+	case strings.Contains(line, attemptMessage):
+		delete(t.scoresOfPod, fieldsOf(line)["pod"])
 	case strings.Contains(line, boundMessage):
 		t.counts.placements++
 		fields := fieldsOf(line)
