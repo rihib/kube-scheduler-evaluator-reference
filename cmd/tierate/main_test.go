@@ -138,3 +138,13 @@ func TestRun_ScoresOfTwoPodsThatTheLogInterleavesAreCountedPerPod(t *testing.T) 
 
 	requireCounts(t, code, stderr, row, map[string]string{"placements": "2", "tied_placements": "2", "tie_rate": "1"})
 }
+
+func TestRun_APlacementWithOneNodeThatCouldHoldThePodHasNoScoreAndIsCountedAsNotTied(t *testing.T) {
+	log := (&logBuilder{}).bound("p1", "n1", 1)
+
+	code, stderr, row := runTierate(t, log.text())
+
+	requireCounts(t, code, stderr, row, map[string]string{
+		"placements": "1", "single_candidate_placements": "1", "tied_placements": "0", "tie_rate": "0", "median_top_scored_nodes": "1",
+	})
+}
