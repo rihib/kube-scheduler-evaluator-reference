@@ -21,14 +21,16 @@ type Request struct {
 	GPUType  string // "" if unconstrained to any particular GPU model
 }
 
-// NodeState is the slice of a Node's state FGD's fragmentation calculation and GPU
-// selection need: its free CPU, which GPU model it has (for GPUType matching; "" if it
-// has no GPU or the experiment does not constrain by model), and the free share of each
-// of its GPUs, in index order.
+// NodeState is the slice of a Node's state FGD's fragmentation calculation, GPU selection
+// and the scores of the schedulers FGD is compared with need: its free CPU, which GPU model
+// it has (for GPUType matching; "" if it has no GPU or the experiment does not constrain by
+// model), the free share of each of its GPUs, in index order, and the requests of the Pods
+// on it that ask for a GPU (only GpuClustering's score reads those).
 type NodeState struct {
 	MilliCPUFree int64
 	GPUType      string
-	GPUFreeMilli []int64 // in GPU index order; GPUFreeMilli[i] is GPU i's free share, 0-1000
+	GPUFreeMilli []int64   // in GPU index order; GPUFreeMilli[i] is GPU i's free share, 0-1000
+	GPUPods      []Request // the requests of the Pods on the node that ask for a GPU
 }
 
 // ClassWeight is one class of FGD's arrival task distribution (BuildDistribution): a

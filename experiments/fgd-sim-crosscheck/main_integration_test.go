@@ -179,6 +179,10 @@ func TestRun_GpuPackingInTheEvaluatorMatchesTheOriginalSimulatorsOutputOnTheSmal
 	requireTheEvaluatorToMatchTheOriginalSimulatorOnTheSmallInput(t, "gpupacking", "GpuPacking")
 }
 
+func TestRun_GpuClusteringInTheEvaluatorMatchesTheOriginalSimulatorsOutputOnTheSmallInput(t *testing.T) {
+	requireTheEvaluatorToMatchTheOriginalSimulatorOnTheSmallInput(t, "gpuclustering", "GpuClustering")
+}
+
 func requireTheEvaluatorToMatchTheOriginalSimulatorOnTheSmallInput(t *testing.T, scheduler, profile string) {
 	t.Helper()
 	input := absolute(t, filepath.Join("testdata", "openb_pod_list_small"))

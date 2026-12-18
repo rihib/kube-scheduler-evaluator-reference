@@ -100,6 +100,19 @@ python3 scripts/generate_config_and_run.py -d <dir> -e -b -f <path of openb_pod_
 
 - `original/gpupacking/` (8f3d641) and `original/gpupacking-random-tie-break/` (the fork): `log.txt` and `pod-snapshot.yaml`, each run from a directory that holds only the pod file and the node file of `openb_pod_list_small`. The tests compare `original/gpupacking` with the evaluator's GpuPacking; `original/gpupacking-random-tie-break` is only checked to be convertible. GpuPacking's score is an integer calculation, so, unlike DotProd's, the comparison does not depend on the architecture.
 
+GpuClustering, with the flag the simulator's `generate_run_scripts.py` gives it, and the fork run with the tie-break setting:
+
+```
+# original simulator (8f3d641, code unchanged)
+python3 scripts/generate_config_and_run.py -d <dir> -e -b -f <path of openb_pod_list_small> \
+  -GpuClustering 1000 -tune 1.3 -tuneseed 42 --shuffle-pod=true -y <dir>/snapshot/yaml
+# fork (0ee7143), GpuClustering that breaks ties at random
+python3 scripts/generate_config_and_run.py -d <dir> -e -b -f <path of openb_pod_list_small> \
+  -GpuClustering 1000 --tie-break random -tune 1.3 -tuneseed 42 --shuffle-pod=true -y <dir>/snapshot/yaml
+```
+
+- `original/gpuclustering/` (8f3d641) and `original/gpuclustering-random-tie-break/` (the fork): `log.txt` and `pod-snapshot.yaml`, each run from a directory that holds only the pod file and the node file of `openb_pod_list_small`. The tests compare `original/gpuclustering` with the evaluator's GpuClustering; `original/gpuclustering-random-tie-break` is only checked to be convertible. GpuClustering's score is an integer calculation, so the comparison does not depend on the architecture.
+
 In every log the working directory of the run is written as `/work`.
 
 ## Second node list
