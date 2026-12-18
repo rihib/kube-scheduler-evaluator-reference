@@ -21,10 +21,11 @@ type Request struct {
 	GPUType  string // "" if unconstrained to any particular GPU model
 }
 
-// NodeState is the slice of a Node's state FGD's fragmentation calculation and GPU
-// selection need: its free CPU, which GPU model it has (for GPUType matching; "" if it
-// has no GPU or the experiment does not constrain by model), and the free share of each
-// of its GPUs, in index order, and the requests of the Pods that hold its GPUs.
+// NodeState is the slice of a Node's state FGD's fragmentation calculation, GPU selection
+// and the scores of the schedulers FGD is compared with need: its free CPU, which GPU model
+// it has (for GPUType matching; "" if it has no GPU or the experiment does not constrain by
+// model), the free share of each of its GPUs, in index order, and the requests of the Pods
+// on it that ask for a GPU (only GpuClustering's score reads those).
 type NodeState struct {
 	MilliCPUFree int64
 	GPUType      string
