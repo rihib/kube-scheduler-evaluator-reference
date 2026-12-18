@@ -84,3 +84,16 @@ func TestScore_LeavesTheCompilerToFuseTheMultiplyAndTheAddLikeTheOriginalCodeIsC
 		t.Errorf("score = %d, want 45 (arm64 rounds n1*p1 + ip once; without fusing it is 44)", got)
 	}
 }
+func TestScore_IsZeroWhenTheNodeHasLessCPUThanThePodAsksFor(t *testing.T) {
+	node := fragmentation.NodeState{MilliCPUFree: 1000, GPUFreeMilli: gpus(1000)}
+	req := fragmentation.Request{MilliCPU: 2000, MilliGPU: 500, GPUCount: 1}
+
+	got, err := score(node, req)
+
+	if err != nil {
+		t.Fatalf("score error = %v, want nil", err)
+	}
+	if got != 0 {
+		t.Errorf("score = %d, want 0", got)
+	}
+}
