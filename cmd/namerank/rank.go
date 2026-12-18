@@ -123,51 +123,90 @@ func placementRanks(recordText string) ([]float64, error) {
 }
 
 func (r *replay) apply(tr transitionlog.Line) error {
-	switch {
-	case tr.Operation == "register_node" && tr.State == "resource_capacity":
+	handler, ok := replayHandlers[tr.Operation]
+	if !ok {
+		return nil
+	}
+	return handler(r, tr)
+}
+
+type replayHandler func(*replay, transitionlog.Line) error
+
+var replayHandlers = map[string]replayHandler{
+	"register_node":   (*replay).registerNode,
+	"create_task":     (*replay).createTask,
+	"deregister_node": (*replay).deregisterNode,
+	"release":         (*replay).release,
+	"assign_node":     (*replay).place,
+}
+
+func (r *replay) registerNode(tr transitionlog.Line) error {
+	switch tr.State {
+	case "resource_capacity":
 		m, err := transitionlog.ParseResourceMap(tr.After)
 		if err != nil {
 			return fmt.Errorf("node %s: %w", tr.ComponentID, err)
 		}
 		r.nodeOf(tr.ComponentID).capacity = m
-	case tr.Operation == "register_node" && tr.State == "node_attribute":
+	case "node_attribute":
 		var labels map[string]string
 		if err := json.Unmarshal(tr.After, &labels); err != nil {
 			return fmt.Errorf("node %s: the node's labels are not a map of strings: %w", tr.ComponentID, err)
 		}
 		r.nodeOf(tr.ComponentID).gpuModel = labels[alibaba.ModelKey]
-	case tr.Operation == "create_task" && tr.State == "instance_status":
-		request, err := requestOf(tr)
-		if err != nil {
-			return err
-		}
-		r.tasks[tr.TaskID] = request
-	case tr.Operation == "deregister_node":
-		delete(r.nodes, tr.ComponentID)
-	case tr.Operation == "release" && tr.State == "allocated_resource":
-		m, err := transitionlog.ParseResourceMap(tr.Before)
-		if err != nil {
-			return fmt.Errorf("node %s: %w", tr.ComponentID, err)
-		}
-		if n, ok := r.nodes[tr.ComponentID]; ok {
-			n.release(m)
-		}
-	case tr.Operation == "assign_node" && tr.State == "allocated_resource":
-		m, err := transitionlog.ParseResourceMap(tr.After)
-		if err != nil {
-			return fmt.Errorf("node %s: %w", tr.ComponentID, err)
-		}
-		request, ok := r.tasks[tr.TaskID]
-		if !ok {
-			return fmt.Errorf("task %s is placed on %s but the record never created it", tr.TaskID, tr.ComponentID)
-		}
-		rank, err := rankOf(r.nodes, request, tr.ComponentID)
-		if err != nil {
-			return fmt.Errorf("task %s: %w", tr.TaskID, err)
-		}
-		r.ranks = append(r.ranks, rank)
-		r.nodes[tr.ComponentID].allocate(m)
 	}
+	return nil
+}
+
+func (r *replay) createTask(tr transitionlog.Line) error {
+	if tr.State != "instance_status" {
+		return nil
+	}
+	request, err := requestOf(tr)
+	if err != nil {
+		return err
+	}
+	r.tasks[tr.TaskID] = request
+	return nil
+}
+
+func (r *replay) deregisterNode(tr transitionlog.Line) error {
+	delete(r.nodes, tr.ComponentID)
+	return nil
+}
+
+func (r *replay) release(tr transitionlog.Line) error {
+	if tr.State != "allocated_resource" {
+		return nil
+	}
+	m, err := transitionlog.ParseResourceMap(tr.Before)
+	if err != nil {
+		return fmt.Errorf("node %s: %w", tr.ComponentID, err)
+	}
+	if n, ok := r.nodes[tr.ComponentID]; ok {
+		n.release(m)
+	}
+	return nil
+}
+
+func (r *replay) place(tr transitionlog.Line) error {
+	if tr.State != "allocated_resource" {
+		return nil
+	}
+	m, err := transitionlog.ParseResourceMap(tr.After)
+	if err != nil {
+		return fmt.Errorf("node %s: %w", tr.ComponentID, err)
+	}
+	request, ok := r.tasks[tr.TaskID]
+	if !ok {
+		return fmt.Errorf("task %s is placed on %s but the record never created it", tr.TaskID, tr.ComponentID)
+	}
+	rank, err := rankOf(r.nodes, request, tr.ComponentID)
+	if err != nil {
+		return fmt.Errorf("task %s: %w", tr.TaskID, err)
+	}
+	r.ranks = append(r.ranks, rank)
+	r.nodes[tr.ComponentID].allocate(m)
 	return nil
 }
 
