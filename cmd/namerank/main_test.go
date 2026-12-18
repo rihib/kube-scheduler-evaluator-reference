@@ -390,3 +390,19 @@ func TestRun_AMultiGPUPodNeedsWholeIdleGPUsEvenWhenEachShareIsSmall(t *testing.T
 
 	wantResult(t, got, 1, 0, 0)
 }
+
+func TestRun_APodConstrainedToGPUModelsFitsOnlyNodesOfThoseModels(t *testing.T) {
+	either := `{"gpu":{"model":"T4|V100M32","shares":["500"]}}`
+	v100 := `{"gpu":{"model":"V100M32","shares":["500"]}}`
+	record := newRecord().
+		registerNode("n0", twoGPUs).labelNode("n0", "T4").
+		registerNode("n1", twoGPUs).labelNode("n1", "V100M32").
+		registerNode("n2", twoGPUs).labelNode("n2", "A10").
+		createTask("i1", "t1", onePod, either).bind("i1", "t1", "n1", usedHalf).
+		createTask("i2", "t2", onePod, either).bind("i2", "t2", "n0", usedHalf).
+		createTask("i3", "t3", onePod, v100).bind("i3", "t3", "n1", usedHalf)
+
+	got := mustRun(t, record)
+
+	wantResult(t, got, 3, 0, 0.5/3)
+}
