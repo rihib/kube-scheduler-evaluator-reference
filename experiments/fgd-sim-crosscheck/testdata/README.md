@@ -87,6 +87,19 @@ python3 scripts/generate_config_and_run.py -d <dir> -e -b -f <path of openb_pod_
 
 - `original/dotprod/` (8f3d641) and `original/dotprod-random-tie-break/` (the fork): `log.txt` and `pod-snapshot.yaml`, each run from a directory that holds only the pod file and the node file of `openb_pod_list_small`. The tests compare `original/dotprod` with the evaluator's DotProd; `original/dotprod-random-tie-break` is only checked to be convertible. DotProd's score is computed in float64, and the Go compiler fuses a multiply and an add on arm64 (not on amd64): these outputs were written on arm64, and the comparison holds on arm64 only.
 
+GpuPacking, with the flag the simulator's `generate_run_scripts.py` gives it, and the fork run with the tie-break setting:
+
+```
+# original simulator (8f3d641, code unchanged)
+python3 scripts/generate_config_and_run.py -d <dir> -e -b -f <path of openb_pod_list_small> \
+  -GpuPacking 1000 -tune 1.3 -tuneseed 42 --shuffle-pod=true -y <dir>/snapshot/yaml
+# fork (0ee7143), GpuPacking that breaks ties at random
+python3 scripts/generate_config_and_run.py -d <dir> -e -b -f <path of openb_pod_list_small> \
+  -GpuPacking 1000 --tie-break random -tune 1.3 -tuneseed 42 --shuffle-pod=true -y <dir>/snapshot/yaml
+```
+
+- `original/gpupacking/` (8f3d641) and `original/gpupacking-random-tie-break/` (the fork): `log.txt` and `pod-snapshot.yaml`, each run from a directory that holds only the pod file and the node file of `openb_pod_list_small`. The tests compare `original/gpupacking` with the evaluator's GpuPacking; `original/gpupacking-random-tie-break` is only checked to be convertible. GpuPacking's score is an integer calculation, so, unlike DotProd's, the comparison does not depend on the architecture.
+
 In every log the working directory of the run is written as `/work`.
 
 ## Second node list
