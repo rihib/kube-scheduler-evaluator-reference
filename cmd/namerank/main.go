@@ -23,7 +23,11 @@ func run(args []string, stderr io.Writer) int {
 	outputPath := fs.String("output", "", "path to write the rank summary to, as CSV")
 	_ = fs.Parse(args)
 
-	recordText, _ := os.ReadFile(*recordPath)
+	recordText, err := os.ReadFile(*recordPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "namerank: %v\n", err)
+		return 1
+	}
 	ranks, _ := placementRanks(string(recordText))
 	_ = writeSummaryCSV(*outputPath, ranks)
 	return 0
