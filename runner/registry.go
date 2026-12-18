@@ -12,6 +12,7 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabarandom"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tetris"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tiebreak"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 	"k8s.io/kubernetes/pkg/scheduler"
@@ -108,15 +109,26 @@ func AlibabaRandom(seed int64) Builder {
 	}
 }
 
-// AlibabaBestFit assembles BestFit. Like AlibabaNameOrder, it only runs an input in
-// Alibaba's shape and is not in DefaultRegistry (package alibababestfit).
+// AlibabaBestFit assembles BestFit, which breaks ties by node name. Like AlibabaNameOrder,
+// it only runs an input in Alibaba's shape and is not in DefaultRegistry (package
+// alibababestfit).
 func AlibabaBestFit() Builder {
+	return alibabaBestFit(alibababestfit.Name, alibababestfit.Profile, tiebreak.ByName())
+}
+
+// AlibabaBestFitRandomTieBreak assembles BestFit, which breaks ties at random with random
+// numbers seeded with seed.
+func AlibabaBestFitRandomTieBreak(seed int64) Builder {
+	return alibabaBestFit(alibababestfit.NameRandomTieBreak, alibababestfit.ProfileRandomTieBreak, tiebreak.ByRandom(seed))
+}
+
+func alibabaBestFit(name, profile string, rule tiebreak.Rule) Builder {
 	return func([]definition.Event, []adapter.Adapter) (Assembly, error) {
-		registry, opts, err := alibababestfit.SchedulerOptions(alibababestfit.Name)
+		registry, opts, err := alibababestfit.SchedulerOptions(name, rule)
 		if err != nil {
 			return Assembly{}, err
 		}
-		return KubeScheduler(alibababestfit.Profile, alibababestfit.Name, registry, opts...), nil
+		return KubeScheduler(profile, name, registry, opts...), nil
 	}
 }
 

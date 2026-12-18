@@ -39,11 +39,13 @@ const (
 	Profile = "BestFit"
 	Name    = "bestfit"
 
+	ProfileRandomTieBreak = "BestFitRandomTieBreak"
+	NameRandomTieBreak    = "bestfit-random-tie-break"
+
 	scoreName = "BestFitScore"
 )
 
-func SchedulerOptions(schedulerName string) (frameworkruntime.Registry, []scheduler.Option, error) {
-	rule := tiebreak.ByName()
+func SchedulerOptions(schedulerName string, rule tiebreak.Rule) (frameworkruntime.Registry, []scheduler.Option, error) {
 	profile, err := fgd.GPUShareProfile(schedulerName, rule.ScorePlugins(scoreName))
 	if err != nil {
 		return nil, nil, fmt.Errorf("alibababestfit.SchedulerOptions: %w", err)
