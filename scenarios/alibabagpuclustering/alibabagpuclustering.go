@@ -2,10 +2,11 @@
 // that already holds GPU Pods of the same kind, so that the nodes hold one kind each. A
 // Pod's kind is a share of one GPU, or a number of whole GPUs. A node whose GPU Pods are
 // all of the Pod's kind scores 75, a node that holds the Pod's kind and another 50, a node
-// with no GPU Pod 25 and a node that holds only other kinds 0, plus up to 25 for the share of
-// GPUs in use (counted against 8 GPUs whatever the node has). A Pod that asks for no GPU scores 0 on every node. It chooses the
-// GPUs of a shared-GPU Pod like the public FGD implementation's -gpusel best does. It is
-// the score of the public implementation run with -GpuClustering.
+// with no GPU Pod 25 and a node that holds only other kinds 0, plus up to 25 for the share
+// of GPUs in use (counted against 8 GPUs whatever the node has). A Pod that asks for no GPU
+// scores 0 on every node. It chooses the GPUs of a shared-GPU Pod like the public FGD
+// implementation's -gpusel best does. It is the score of the public implementation run with
+// -GpuClustering.
 //
 // It reads GPUs from Alibaba's annotations, so it only runs an input in Alibaba's shape,
 // and is not one of the schedulers every experiment can choose from.
