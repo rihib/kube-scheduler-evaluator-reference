@@ -77,3 +77,26 @@ func TestScore_ARequestThatHasToTakeIdleGPUsOfANodeInUseScoresLowerTheMoreIdleGP
 		})
 	}
 }
+
+func TestScore_ACPUOnlyRequestScoresZeroOnEveryNode(t *testing.T) {
+	req := fragmentation.Request{MilliCPU: 2000}
+	for _, c := range []struct {
+		name string
+		node fragmentation.NodeState
+	}{
+		{"on a node whose GPUs are all idle", fragmentation.NodeState{MilliCPUFree: 8000, GPUFreeMilli: gpus(1000, 1000)}},
+		{"on a node with a GPU in use", fragmentation.NodeState{MilliCPUFree: 8000, GPUFreeMilli: gpus(300, 1000)}},
+		{"on a node with no GPU", fragmentation.NodeState{MilliCPUFree: 8000}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := score(c.node, req)
+
+			if err != nil {
+				t.Fatalf("score error = %v, want nil", err)
+			}
+			if got != 0 {
+				t.Errorf("score = %d, want 0", got)
+			}
+		})
+	}
+}
