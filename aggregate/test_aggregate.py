@@ -2020,5 +2020,14 @@ def test_run_puts_the_machine_the_records_were_run_on_right_after_the_title(tmp_
     assert report.startswith("# 試験の報告\n\n## 流した計算機\n\n```text\ncpu: Apple M1\nuname: Darwin 27.2.0 arm64\n```\n")
 
 
+@pytest.mark.integration
+def test_run_fails_without_writing_the_report_when_machine_txt_is_not_utf8(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, report_path = _machine_report(tmp_path, b"\xff\xfe")
+
+    assert code == 1
+    assert not report_path.exists()
+    assert "machine.txt" in capsys.readouterr().err
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
