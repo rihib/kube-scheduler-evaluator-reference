@@ -85,9 +85,6 @@ func countPlacements(logText, scorer string) (placementCounts, error) {
 }
 
 func median(values []int) float64 {
-	if len(values) == 0 {
-		return 0
-	}
 	sorted := append([]int(nil), values...)
 	sort.Ints(sorted)
 	middle := len(sorted) / 2
