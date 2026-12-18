@@ -8,6 +8,7 @@ import (
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibababestfit"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabadotprod"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabanameorder"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabarandom"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
@@ -129,6 +130,18 @@ func alibabaBestFit(name, profile string, rule tiebreak.Rule) Builder {
 			return Assembly{}, err
 		}
 		return KubeScheduler(profile, name, registry, opts...), nil
+	}
+}
+
+// AlibabaDotProd assembles DotProd. Like AlibabaBestFit, it only runs an input in
+// Alibaba's shape and is not in DefaultRegistry (package alibabadotprod).
+func AlibabaDotProd() Builder {
+	return func([]definition.Event, []adapter.Adapter) (Assembly, error) {
+		registry, opts, err := alibabadotprod.SchedulerOptions(alibabadotprod.Name)
+		if err != nil {
+			return Assembly{}, err
+		}
+		return KubeScheduler(alibabadotprod.Profile, alibabadotprod.Name, registry, opts...), nil
 	}
 }
 
