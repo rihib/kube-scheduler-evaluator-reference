@@ -9,11 +9,12 @@ import (
 )
 
 const (
-	maxSpecGPUMilli = 8000
-	maxScore        = 100
-	noGPUPodScore   = maxScore / 4
-	mixedTagScore   = maxScore * 2 / 4
-	onlyOwnTagScore = maxScore * 3 / 4
+	gpuCapacityMilli = 1000
+	maxSpecGPUMilli  = 8000
+	maxScore         = 100
+	noGPUPodScore    = maxScore / 4
+	mixedTagScore    = maxScore * 2 / 4
+	onlyOwnTagScore  = maxScore * 3 / 4
 )
 
 func score(node fragmentation.NodeState, req fragmentation.Request) (int64, error) {
@@ -43,5 +44,8 @@ func score(node fragmentation.NodeState, req fragmentation.Request) (int64, erro
 }
 
 func tag(req fragmentation.Request) string {
+	if req.GPUCount == 1 && req.MilliGPU < gpuCapacityMilli {
+		return "share-gpu"
+	}
 	return fmt.Sprintf("%d-gpu", req.GPUCount)
 }
