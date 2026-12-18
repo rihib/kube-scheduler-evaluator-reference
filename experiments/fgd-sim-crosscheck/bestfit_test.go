@@ -94,3 +94,30 @@ func TestRun_BestFitStillPlacesAPodWhenTheNodesAreLargerThanTheSizeItsScoreAssum
 		t.Errorf("placements = %v, want the pod on b-large (the node with the least CPU left)", got)
 	}
 }
+
+func TestRun_BestFitRandomTieBreakPlacesTheFirstPodOnANodeOtherThanTheSmallestNameAmongEqualScores(t *testing.T) {
+	run := runScheduler(t, "bestfit-random-tie-break", identicalGPUNodes(250), wholeGPUPods(1), "5", "0.02")
+
+	got := placements(run)
+
+	if len(got) == 0 {
+		t.Fatalf("no pod was placed")
+	}
+	if smallest := smallestNodeName(run); got[0] == smallest {
+		t.Errorf("the first pod was placed on %q, the node with the smallest name, want a node drawn at random among the 250 nodes that score alike", smallest)
+	}
+}
+
+func TestRun_BestFitRandomTieBreakWritesARecordWhoseHeaderTellsItFromBestFit(t *testing.T) {
+	random := runScheduler(t, "bestfit-random-tie-break", identicalGPUNodes(2), wholeGPUPods(1), "5", "0.5")
+	plain := runScheduler(t, "bestfit", identicalGPUNodes(2), wholeGPUPods(1), "5", "0.5")
+
+	got, plainProfile := nested(random.header, "scheduler", "profile"), nested(plain.header, "scheduler", "profile")
+
+	if got != "BestFitRandomTieBreak" {
+		t.Errorf("scheduler profile = %v, want BestFitRandomTieBreak", got)
+	}
+	if plainProfile != "BestFit" {
+		t.Errorf("BestFit's scheduler profile = %v, want BestFit", plainProfile)
+	}
+}
