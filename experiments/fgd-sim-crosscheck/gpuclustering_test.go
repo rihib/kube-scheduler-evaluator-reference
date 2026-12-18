@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -87,5 +88,24 @@ func TestRun_GpuClusteringRandomTieBreakWritesARecordWhoseHeaderTellsItFromGpuCl
 	}
 	if plainProfile != "GpuClustering" {
 		t.Errorf("GpuClustering's scheduler profile = %v, want GpuClustering", plainProfile)
+	}
+}
+
+func gpuPodYAML(name string, count, milli int) string {
+	return fmt.Sprintf("apiVersion: v1\nkind: Pod\nmetadata:\n  name: %s\n  annotations:\n    alibabacloud.com/gpu-count: '%d'\n    alibabacloud.com/gpu-milli: '%d'\nspec:\n  containers:\n  - name: main\n    resources:\n      requests:\n        cpu: 1000m\n        memory: 1024Mi\n", name, count, milli)
+}
+
+func TestRun_GpuClusteringKeepsAPodOffANodeThatHoldsAGPUPodOfAnotherKind(t *testing.T) {
+	nodes := nodeWithCPUAndGPUs("x-two-gpus", 64000, 2) + nodeWithCPUAndGPUs("y-eight-gpus", 64000, 8)
+	pods := gpuPodYAML("whole", 1, 1000) + "---\n" + gpuPodYAML("share", 1, 400)
+
+	run := runScheduler(t, "gpuclustering", nodes, pods, "1", "0.15")
+
+	got := placements(run)
+	if len(got) != 2 {
+		t.Fatalf("placements = %v, want 2", got)
+	}
+	if !strings.HasSuffix(got[0], "x-two-gpus") || !strings.HasSuffix(got[1], "y-eight-gpus") {
+		t.Errorf("placements = %v, want the first pod on x-two-gpus and the second on y-eight-gpus (the first pod leaves x-two-gpus holding one kind of GPU pod, so a pod of the other kind scores 21 or 20 there, the share of its GPUs in use alone, and 25 on the idle y-eight-gpus; ignoring the kind it would score 46 or 45 on x-two-gpus)", got)
 	}
 }
