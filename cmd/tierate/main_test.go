@@ -205,3 +205,19 @@ func TestRun_AMissingFlagIsRefusedWithExitCode2(t *testing.T) {
 		}
 	}
 }
+
+func TestRun_ALogWithNoPlacementIsAnErrorBecauseTheRateHasNoDenominator(t *testing.T) {
+	log := (&logBuilder{}).scored("p1", scorer, "n1", 10).scored("p1", scorer, "n2", 10)
+
+	code, stderr, row := runTierate(t, log.text())
+
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1 (stderr: %s)", code, stderr)
+	}
+	if !strings.Contains(stderr, "no placement") {
+		t.Errorf("stderr = %q, want it to say the log has no placement", stderr)
+	}
+	if row != nil {
+		t.Errorf("counts were written for a log with no placement: %v", row)
+	}
+}
