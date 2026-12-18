@@ -21,3 +21,21 @@ func TestScore_ANodeHoldingNoGPUPodScoresTwentyFivePlusTheShareOfItsGPUsInUse(t 
 		t.Errorf("score = %d, want 37 (25 for a node with no GPU Pod, plus 25*(8000-4000)/8000 = 12, because the share is counted against 8 GPUs whatever the node has)", got)
 	}
 }
+
+func TestScore_ANodeWhoseGPUPodsAllHaveThePodsOwnTagScoresSeventyFivePlusTheShareOfItsGPUsInUse(t *testing.T) {
+	node := fragmentation.NodeState{
+		MilliCPUFree: 1000,
+		GPUFreeMilli: gpus(600, 1000, 1000, 1000),
+		GPUPods:      []fragmentation.Request{{MilliCPU: 100, MilliGPU: 400, GPUCount: 1}},
+	}
+	req := fragmentation.Request{MilliCPU: 100, MilliGPU: 400, GPUCount: 1}
+
+	got, err := score(node, req)
+
+	if err != nil {
+		t.Fatalf("score error = %v, want nil", err)
+	}
+	if got != 88 {
+		t.Errorf("score = %d, want 88 (75 for a node whose only tag is the Pod's, plus 25*(8000-3600)/8000 = 13)", got)
+	}
+}
