@@ -56,3 +56,17 @@ func TestRun_ARunAfterOneWithSchedulerLogVerbosityLogsNoScoresWhenItGivesNoVerbo
 		t.Errorf("the second run logged a plugin scoring a node although it gave no verbosity (%d bytes logged by it)", len(got))
 	}
 }
+
+func TestRun_ANegativeSchedulerLogVerbosityIsRefusedBeforeAnyRunStarts(t *testing.T) {
+	store, code, stderr := runOnSmallInput(t, "--schedulers=bestfit", "--scheduler-log-verbosity=-1")
+
+	if code != 2 {
+		t.Errorf("exit code = %d, want 2 (stderr: %s)", code, stderr)
+	}
+	if !strings.Contains(stderr, "scheduler log verbosity must be 0 or greater") {
+		t.Errorf("stderr = %q, want it to say the verbosity must be 0 or greater", stderr)
+	}
+	if len(store.runs) != 0 {
+		t.Errorf("runs started = %d, want 0", len(store.runs))
+	}
+}
