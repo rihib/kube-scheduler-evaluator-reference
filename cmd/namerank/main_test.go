@@ -421,3 +421,16 @@ func TestRun_FailsWhenTheChosenNodeDoesNotFitThePodByTheRecord(t *testing.T) {
 		t.Errorf("stderr = %q, want a message that the chosen node n2 does not fit", stderr)
 	}
 }
+
+func TestRun_FailsWhenAPlacementIsOfATaskTheRecordNeverCreated(t *testing.T) {
+	record := fourRoomyNodes().bind("i1", "t1", "n2", usedOne)
+
+	code, stderr, _ := runNamerank(t, record.text())
+
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "t1") || !strings.Contains(stderr, "never created") {
+		t.Errorf("stderr = %q, want a message that task t1 was never created", stderr)
+	}
+}
