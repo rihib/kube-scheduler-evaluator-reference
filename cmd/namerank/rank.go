@@ -157,7 +157,11 @@ func (r *replay) apply(tr transitionlog.Line) error {
 		if err != nil {
 			return fmt.Errorf("node %s: %w", tr.ComponentID, err)
 		}
-		rank, err := rankOf(r.nodes, r.tasks[tr.TaskID], tr.ComponentID)
+		request, ok := r.tasks[tr.TaskID]
+		if !ok {
+			return fmt.Errorf("task %s is placed on %s but the record never created it", tr.TaskID, tr.ComponentID)
+		}
+		rank, err := rankOf(r.nodes, request, tr.ComponentID)
 		if err != nil {
 			return fmt.Errorf("task %s: %w", tr.TaskID, err)
 		}
