@@ -36,6 +36,9 @@ func (r *replay) apply(tr transitionlog.Line) {
 }
 
 func summarize(ranks []float64) (median, mean string) {
+	if len(ranks) == 0 {
+		return "", ""
+	}
 	sorted := append([]float64(nil), ranks...)
 	sort.Float64s(sorted)
 	var sum float64
