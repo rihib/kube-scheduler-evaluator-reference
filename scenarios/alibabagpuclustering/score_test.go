@@ -125,3 +125,35 @@ func TestScore_ARequestForSeveralGPUsThatAsksForLessThanAWholeOneIsAnError(t *te
 		t.Errorf("score = %d, error = nil, want an error (the public implementation panics: such a Pod has no tag)", got)
 	}
 }
+
+func TestScore_SharesOfDifferentSizeAreTheSameTag(t *testing.T) {
+	node := fragmentation.NodeState{
+		MilliCPUFree: 1000,
+		GPUFreeMilli: gpus(600, 1000, 1000, 1000),
+		GPUPods:      []fragmentation.Request{{MilliCPU: 100, MilliGPU: 400, GPUCount: 1}},
+	}
+	req := fragmentation.Request{MilliCPU: 100, MilliGPU: 900, GPUCount: 1}
+
+	got, err := score(node, req)
+
+	if err != nil {
+		t.Fatalf("score error = %v, want nil", err)
+	}
+	if got != 88 {
+		t.Errorf("score = %d, want 88 (both are shares of a GPU, so the node holds only the Pod's tag: 75 + 13)", got)
+	}
+}
+
+func TestScore_TheShareOfGPUsInUseIsCutDownToAWholeNumberAfterTheMultiplication(t *testing.T) {
+	node := fragmentation.NodeState{MilliCPUFree: 1000, GPUFreeMilli: gpus(1000, 1000, 1000, 968)}
+	req := fragmentation.Request{MilliCPU: 100, MilliGPU: 400, GPUCount: 1}
+
+	got, err := score(node, req)
+
+	if err != nil {
+		t.Fatalf("score error = %v, want nil", err)
+	}
+	if got != 37 {
+		t.Errorf("score = %d, want 37 (25 for a node with no GPU Pod, plus 25*(8000-3968)/8000 = 12.6 cut down to 12)", got)
+	}
+}
