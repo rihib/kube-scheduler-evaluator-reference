@@ -45,11 +45,13 @@ const (
 	Profile = "DotProd"
 	Name    = "dotprod"
 
+	ProfileRandomTieBreak = "DotProdRandomTieBreak"
+	NameRandomTieBreak    = "dotprod-random-tie-break"
+
 	scoreName = "DotProductScore"
 )
 
-func SchedulerOptions(schedulerName string) (frameworkruntime.Registry, []scheduler.Option, error) {
-	rule := tiebreak.ByName()
+func SchedulerOptions(schedulerName string, rule tiebreak.Rule) (frameworkruntime.Registry, []scheduler.Option, error) {
 	profile, err := fgd.GPUShareProfile(schedulerName, rule.ScorePlugins(scoreName))
 	if err != nil {
 		return nil, nil, fmt.Errorf("alibabadotprod.SchedulerOptions: %w", err)
