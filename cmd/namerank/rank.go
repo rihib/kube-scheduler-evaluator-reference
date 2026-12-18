@@ -89,6 +89,8 @@ func (r *replay) apply(tr transitionlog.Line) error {
 			return err
 		}
 		r.tasks[tr.TaskID] = request
+	case tr.Operation == "deregister_node":
+		delete(r.nodes, tr.ComponentID)
 	case tr.Operation == "release" && tr.State == "allocated_resource":
 		m, err := transitionlog.ParseResourceMap(tr.Before)
 		if err != nil {
