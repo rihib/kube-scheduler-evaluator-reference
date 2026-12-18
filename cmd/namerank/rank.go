@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 
@@ -41,13 +42,26 @@ func (n *node) fits(r request) bool {
 	if n.free("cpu") < r.cpu || n.free("memory") < r.memory {
 		return false
 	}
-	enough := 0
+	var free []int64
 	for key := range n.capacity {
-		if kind, _, ok := adapter.ParseKey(key); ok && kind == alibaba.Kind && n.free(key) >= r.gpu.MilliGPU {
-			enough++
+		if kind, _, ok := adapter.ParseKey(key); ok && kind == alibaba.Kind {
+			free = append(free, n.free(key))
 		}
 	}
-	return enough >= r.gpu.GPUCount
+	return gpusFit(free, r.gpu)
+}
+
+func gpusFit(free []int64, g fragmentation.Request) bool {
+	if g.GPUCount == 1 && g.MilliGPU < alibaba.GPUMilli {
+		return slices.ContainsFunc(free, func(f int64) bool { return f >= g.MilliGPU })
+	}
+	idle := 0
+	for _, f := range free {
+		if f == alibaba.GPUMilli {
+			idle++
+		}
+	}
+	return idle >= g.GPUCount
 }
 
 type replay struct {
