@@ -502,11 +502,15 @@ def _read_fragmentation_rows(path: Path) -> list[FragmentationRow] | None:
     return None
 
 
-def _read_machine_text(records_dir: str) -> str:
+def _read_machine_text(records_dir: str) -> str | None:
     path = Path(records_dir) / MACHINE_FILE_NAME
-    if not path.exists():
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return ""
-    return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"error: failed to read the machine description from {path}: {e}", file=sys.stderr)
+        return None
 
 
 def _read_report_text(path: str | None) -> ReportText | None:
@@ -592,6 +596,8 @@ def run(
         print(f"warning: --fragmentation-dir not given; {unavailable} will be n/a", file=sys.stderr)
 
     machine = _read_machine_text(args.records_dir)
+    if machine is None:
+        return 1
 
     runs = _run_metrics(records, args.fragmentation_dir, report_text.submission_point_percent)
     if runs is None:
