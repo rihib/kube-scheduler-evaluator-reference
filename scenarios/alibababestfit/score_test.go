@@ -2,6 +2,7 @@ package alibababestfit
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
@@ -105,5 +106,27 @@ func TestScore_ErrorsWhenTheNodeHasLessCPUOrLessGPUShareThanThePodAsksFor(t *tes
 				t.Errorf("score error = %v, want fgd.ErrDoesNotFit", err)
 			}
 		})
+	}
+}
+
+func TestNormalize_StretchesTheLowestAndHighestScoresToZeroAndOneHundred(t *testing.T) {
+	scores := []int64{-99, -53, -80}
+
+	normalize(scores)
+
+	want := []int64{0, 100, 41}
+	if !reflect.DeepEqual(scores, want) {
+		t.Errorf("scores = %v, want %v ((s - lowest) * 100 / (highest - lowest), truncated: 19*100/46 = 41)", scores, want)
+	}
+}
+
+func TestNormalize_GivesEveryNodeZeroWhenAllScoresAreEqual(t *testing.T) {
+	scores := []int64{40, 40, 40}
+
+	normalize(scores)
+
+	want := []int64{0, 0, 0}
+	if !reflect.DeepEqual(scores, want) {
+		t.Errorf("scores = %v, want %v", scores, want)
 	}
 }

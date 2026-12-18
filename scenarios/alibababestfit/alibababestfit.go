@@ -54,3 +54,5 @@ func SchedulerOptions(schedulerName string) (frameworkruntime.Registry, []schedu
 	}
 	return registry, append([]scheduler.Option{scheduler.WithProfiles(profile)}, rule.SchedulerOptions()...), nil
 }
+
+func normalize(scores []int64) {}
