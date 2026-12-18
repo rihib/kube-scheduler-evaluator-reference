@@ -192,22 +192,24 @@ func TestRun_AMissingFlagIsRefusedWithExitCode2(t *testing.T) {
 	logPath := writeTempFile(t, "kube-scheduler.log", (&logBuilder{}).bound("p1", "n1", 1).text())
 	outputPath := filepath.Join(t.TempDir(), "ties.csv")
 	for _, missing := range []string{"log", "scorer", "output"} {
-		args := map[string]string{"log": logPath, "scorer": scorer, "output": outputPath}
-		delete(args, missing)
-		var argv []string
-		for name, value := range args {
-			argv = append(argv, "--"+name+"="+value)
-		}
+		t.Run(missing, func(t *testing.T) {
+			args := map[string]string{"log": logPath, "scorer": scorer, "output": outputPath}
+			delete(args, missing)
+			var argv []string
+			for name, value := range args {
+				argv = append(argv, "--"+name+"="+value)
+			}
 
-		var stderr bytes.Buffer
-		code := run(argv, &stderr)
+			var stderr bytes.Buffer
+			code := run(argv, &stderr)
 
-		if code != 2 {
-			t.Errorf("without --%s: exit code = %d, want 2 (stderr: %s)", missing, code, stderr.String())
-		}
-		if !strings.Contains(stderr.String(), "--log, --scorer and --output are required") {
-			t.Errorf("without --%s: stderr = %q, want it to say all three are required", missing, stderr.String())
-		}
+			if code != 2 {
+				t.Errorf("exit code = %d, want 2 (stderr: %s)", code, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), "--log, --scorer and --output are required") {
+				t.Errorf("stderr = %q, want it to say all three are required", stderr.String())
+			}
+		})
 	}
 }
 

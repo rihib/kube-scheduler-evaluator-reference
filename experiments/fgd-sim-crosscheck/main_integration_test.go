@@ -273,8 +273,14 @@ func TestRun_TheKubeSchedulersLogOfBestFitShowsPlacementsWhereTheHighestScoreWas
 	for i, name := range header {
 		row[name] = values[i]
 	}
-	placements, _ := strconv.Atoi(row["placements"])
-	tied, _ := strconv.Atoi(row["tied_placements"])
+	placements, err := strconv.Atoi(row["placements"])
+	if err != nil {
+		t.Fatalf("placements = %q is not an integer: %v", row["placements"], err)
+	}
+	tied, err := strconv.Atoi(row["tied_placements"])
+	if err != nil {
+		t.Fatalf("tied_placements = %q is not an integer: %v", row["tied_placements"], err)
+	}
 	if placements == 0 || tied == 0 {
 		t.Errorf("placements = %d, tied placements = %d, want both above 0 (BestFit's own score is shared by several nodes on this input) (counts: %s)", placements, tied, content)
 	}
