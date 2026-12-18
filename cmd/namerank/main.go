@@ -33,7 +33,10 @@ func run(args []string, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "namerank: %s: %v\n", *recordPath, err)
 		return 1
 	}
-	_ = writeSummaryCSV(*outputPath, ranks)
+	if err := writeSummaryCSV(*outputPath, ranks); err != nil {
+		fmt.Fprintf(stderr, "namerank: %v\n", err)
+		return 1
+	}
 	return 0
 }
 
