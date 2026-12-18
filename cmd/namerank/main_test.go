@@ -434,3 +434,14 @@ func TestRun_FailsWhenAPlacementIsOfATaskTheRecordNeverCreated(t *testing.T) {
 		t.Errorf("stderr = %q, want a message that task t1 was never created", stderr)
 	}
 }
+
+func TestRun_TheMedianOfAnEvenNumberOfPlacementsIsTheMeanOfTheMiddleTwo(t *testing.T) {
+	record := newRecord().
+		registerNode("n0", roomy).registerNode("n1", roomy).
+		createTask("i1", "t1", onePod, "").bind("i1", "t1", "n0", usedOne).
+		createTask("i2", "t2", onePod, "").bind("i2", "t2", "n1", usedOne)
+
+	got := mustRun(t, record)
+
+	wantResult(t, got, 2, 0.25, 0.25)
+}
