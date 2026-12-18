@@ -50,7 +50,10 @@ func countPlacements(logText, scorer string) (placementCounts, error) {
 			if fields["plugin"] != scorer {
 				continue
 			}
-			score, _ := strconv.Atoi(fields["score"])
+			score, err := strconv.Atoi(fields["score"])
+			if err != nil {
+				return placementCounts{}, fmt.Errorf("the score is not an integer in the line %q", line)
+			}
 			pod := fields["pod"]
 			if scoresOfPod[pod] == nil {
 				scoresOfPod[pod] = map[string]int{}
