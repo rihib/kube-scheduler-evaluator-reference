@@ -34,36 +34,7 @@ const (
 // SchedulerOptions returns the registry and scheduler.Options that run GpuClustering under
 // kube-scheduler on schedulerName, breaking ties of the score by rule.
 func SchedulerOptions(schedulerName string, rule tiebreak.Rule) (frameworkruntime.Registry, []scheduler.Option, error) {
-	return fgd.ScorerSchedulerOptions(schedulerName, mostFreeGPUs, fgd.NodeScorer{Name: scoreName, Score: score}, rule)
-}
-
-func mostFreeGPUs(node fragmentation.NodeState, req fragmentation.Request) ([]int, error) {
-	var chosen []int
-	for len(chosen) < req.GPUCount {
-		best := -1
-		for i, free := range node.GPUFreeMilli {
-			if free < req.MilliGPU || contains(chosen, i) {
-				continue
-			}
-			if best < 0 || free > node.GPUFreeMilli[best] {
-				best = i
-			}
-		}
-		if best < 0 {
-			return nil, fmt.Errorf("alibabagpuclustering: %w", fgd.ErrDoesNotFit)
-		}
-		chosen = append(chosen, best)
-	}
-	return chosen, nil
-}
-
-func contains(indexes []int, i int) bool {
-	for _, j := range indexes {
-		if j == i {
-			return true
-		}
-	}
-	return false
+	return fgd.ScorerSchedulerOptions(schedulerName, fgd.LeastFreeGPUs, fgd.NodeScorer{Name: scoreName, Score: score}, rule)
 }
 
 const (
