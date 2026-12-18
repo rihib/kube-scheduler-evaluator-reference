@@ -1,0 +1,150 @@
+package main
+
+import (
+	"bytes"
+	"encoding/csv"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+type recordBuilder struct {
+	lines []string
+}
+
+func newRecord() *recordBuilder {
+	return &recordBuilder{lines: []string{`{"evaluation_id":"e","scenario_id":"s","iteration":0,"scheduler":{"kind":"custom","profile":"Any"}}`}}
+}
+
+func (r *recordBuilder) add(fields string) *recordBuilder {
+	r.lines = append(r.lines, fmt.Sprintf(`{"time":"2024-01-01T00:00:00.000000000Z","seq":%d,%s}`, len(r.lines), fields))
+	return r
+}
+
+func (r *recordBuilder) registerNode(node, capacity string) *recordBuilder {
+	return r.add(fmt.Sprintf(`"operation":"register_node","component_id":%q,"state":"resource_capacity","after":%s`, node, capacity))
+}
+
+func (r *recordBuilder) labelNode(node, model string) *recordBuilder {
+	return r.add(fmt.Sprintf(`"operation":"register_node","component_id":%q,"state":"node_attribute","after":{"alibabacloud.com/gpu-card-model":%q}`, node, model))
+}
+
+func (r *recordBuilder) createTask(instance, task, request, detail string) *recordBuilder {
+	immutable := fmt.Sprintf(`"resource_request":%s`, request)
+	if detail != "" {
+		immutable += fmt.Sprintf(`,"request_detail":%s`, detail)
+	}
+	return r.add(fmt.Sprintf(`"operation":"create_task","component_id":%q,"task_id":%q,"state":"instance_status","after":"pending","task_immutable":{%s}`, instance, task, immutable))
+}
+
+func (r *recordBuilder) bind(instance, task, node, allocated string) *recordBuilder {
+	r.add(fmt.Sprintf(`"operation":"assign_node","component_id":%q,"task_id":%q,"state":"assigned_node","after":%q`, instance, task, node))
+	return r.add(fmt.Sprintf(`"operation":"assign_node","component_id":%q,"task_id":%q,"state":"allocated_resource","state_key":%q,"after":%s`, node, task, instance, allocated))
+}
+
+func (r *recordBuilder) release(instance, task, node, allocated string) *recordBuilder {
+	r.add(fmt.Sprintf(`"operation":"complete","component_id":%q,"task_id":%q,"state":"instance_status","before":"running","after":"completed"`, instance, task))
+	return r.add(fmt.Sprintf(`"operation":"release","component_id":%q,"task_id":%q,"state":"allocated_resource","state_key":%q,"before":%s,"after":null`, node, task, instance, allocated))
+}
+
+func (r *recordBuilder) deregisterNode(node string) *recordBuilder {
+	return r.add(fmt.Sprintf(`"operation":"deregister_node","component_id":%q,"state":"node_information","before":true,"after":null`, node))
+}
+
+func (r *recordBuilder) text() string { return strings.Join(r.lines, "\n") + "\n" }
+
+type result struct {
+	placements int
+	median     string
+	mean       string
+}
+
+func runNamerank(t *testing.T, record string) (code int, stderr string, got *result) {
+	t.Helper()
+	dir := t.TempDir()
+	recordPath := filepath.Join(dir, "record.jsonl")
+	if err := os.WriteFile(recordPath, []byte(record), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outputPath := filepath.Join(dir, "out", "rank.csv")
+
+	var errBuf bytes.Buffer
+	code = run([]string{"--record=" + recordPath, "--output=" + outputPath}, &errBuf)
+	file, err := os.Open(outputPath)
+	if err != nil {
+		return code, errBuf.String(), nil
+	}
+	defer file.Close()
+	rows, err := csv.NewReader(file).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || strings.Join(rows[0], ",") != "placements,median_rank,mean_rank" {
+		t.Fatalf("rows = %q, want the header and one row", rows)
+	}
+	placements, err := strconv.Atoi(rows[1][0])
+	if err != nil {
+		t.Fatalf("placements %q is not a number: %v", rows[1][0], err)
+	}
+	return code, errBuf.String(), &result{placements, rows[1][1], rows[1][2]}
+}
+
+func mustRun(t *testing.T, record *recordBuilder) *result {
+	t.Helper()
+	code, stderr, got := runNamerank(t, record.text())
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	if got == nil {
+		t.Fatalf("the output was not written")
+	}
+	return got
+}
+
+func wantResult(t *testing.T, got *result, placements int, median, mean float64) {
+	t.Helper()
+	if got.placements != placements {
+		t.Errorf("placements = %d, want %d", got.placements, placements)
+	}
+	wantNumber(t, "median", got.median, median)
+	wantNumber(t, "mean", got.mean, mean)
+}
+
+func wantNumber(t *testing.T, name, got string, want float64) {
+	t.Helper()
+	value, err := strconv.ParseFloat(got, 64)
+	if err != nil {
+		t.Errorf("%s = %q is not a number", name, got)
+		return
+	}
+	if math.Abs(value-want) > 1e-9 {
+		t.Errorf("%s = %v, want %v", name, value, want)
+	}
+}
+
+const (
+	roomy   = `{"cpu":"4","memory":"4Mi"}`
+	onePod  = `{"cpu":"1","memory":"1Mi"}`
+	usedOne = `{"cpu":"1","memory":"1Mi"}`
+)
+
+func fourRoomyNodes() *recordBuilder {
+	return newRecord().
+		registerNode("n0", roomy).registerNode("n1", roomy).
+		registerNode("n2", roomy).registerNode("n3", roomy)
+}
+
+func TestRun_RanksTheChosenNodeByNameAmongTheNodesThePodFits(t *testing.T) {
+	record := fourRoomyNodes().
+		createTask("i1", "t1", onePod, "").bind("i1", "t1", "n3", usedOne).
+		createTask("i2", "t2", onePod, "").bind("i2", "t2", "n0", usedOne).
+		createTask("i3", "t3", onePod, "").bind("i3", "t3", "n1", usedOne)
+
+	got := mustRun(t, record)
+
+	wantResult(t, got, 3, 0.25, (0.75+0+0.25)/3)
+}
