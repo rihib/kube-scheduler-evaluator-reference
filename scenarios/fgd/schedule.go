@@ -51,6 +51,9 @@ func GPUShareRegistry(choose GPUChooser) frameworkruntime.Registry {
 type NodeScorer struct {
 	Name  string
 	Score func(node fragmentation.NodeState, req fragmentation.Request) (int64, error)
+	// Normalize, if set, rewrites the scores of all the nodes that fit a Pod in place,
+	// once they are scored.
+	Normalize func(scores []int64)
 }
 
 // GPUShareRegistryWithScorer registers GPUShareName, choosing the GPUs of a request with

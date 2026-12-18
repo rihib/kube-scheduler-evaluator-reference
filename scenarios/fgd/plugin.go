@@ -209,4 +209,21 @@ func (p *nodeScorePlugin) Score(_ context.Context, _ *framework.CycleState, pod 
 	return score, nil
 }
 
-func (p *nodeScorePlugin) ScoreExtensions() framework.ScoreExtensions { return nil }
+func (p *nodeScorePlugin) ScoreExtensions() framework.ScoreExtensions {
+	if p.scorer.Normalize == nil {
+		return nil
+	}
+	return p
+}
+
+func (p *nodeScorePlugin) NormalizeScore(_ context.Context, _ *framework.CycleState, _ *v1.Pod, scores framework.NodeScoreList) *framework.Status {
+	values := make([]int64, len(scores))
+	for i, s := range scores {
+		values[i] = s.Score
+	}
+	p.scorer.Normalize(values)
+	for i := range scores {
+		scores[i].Score = values[i]
+	}
+	return nil
+}

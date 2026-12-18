@@ -48,7 +48,7 @@ func SchedulerOptions(schedulerName string) (frameworkruntime.Registry, []schedu
 	if err != nil {
 		return nil, nil, fmt.Errorf("alibababestfit.SchedulerOptions: %w", err)
 	}
-	registry := fgd.GPUShareRegistryWithScorer(fgd.LeastFreeGPUs, fgd.NodeScorer{Name: scoreName, Score: score})
+	registry := fgd.GPUShareRegistryWithScorer(fgd.LeastFreeGPUs, fgd.NodeScorer{Name: scoreName, Score: score, Normalize: normalize})
 	for name, factory := range rule.Registry() {
 		registry[name] = factory
 	}
