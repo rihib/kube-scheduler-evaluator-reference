@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibababestfit"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabanameorder"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabarandom"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
@@ -104,6 +105,18 @@ func AlibabaRandom(seed int64) Builder {
 			return Assembly{}, err
 		}
 		return KubeScheduler(alibabarandom.Profile, alibabarandom.Name, registry, opts...), nil
+	}
+}
+
+// AlibabaBestFit assembles BestFit. Like AlibabaNameOrder, it only runs an input in
+// Alibaba's shape and is not in DefaultRegistry (package alibababestfit).
+func AlibabaBestFit() Builder {
+	return func([]definition.Event, []adapter.Adapter) (Assembly, error) {
+		registry, opts, err := alibababestfit.SchedulerOptions(alibababestfit.Name)
+		if err != nil {
+			return Assembly{}, err
+		}
+		return KubeScheduler(alibababestfit.Profile, alibababestfit.Name, registry, opts...), nil
 	}
 }
 

@@ -3,8 +3,12 @@ package alibababestfit
 import (
 	"fmt"
 
+	"k8s.io/kubernetes/pkg/scheduler"
+	frameworkruntime "k8s.io/kubernetes/pkg/scheduler/framework/runtime"
+
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fragmentation"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tiebreak"
 )
 
 const (
@@ -29,4 +33,25 @@ func score(node fragmentation.NodeState, req fragmentation.Request) (int64, erro
 	sum += float64(node.MilliCPUFree-req.MilliCPU) / maxSpecCPU * weight
 	sum += float64(gpuFree-gpuRequested) / maxSpecGPU * weight
 	return int64((1.0 - sum) * maxScore), nil
+}
+
+const (
+	Profile = "BestFit"
+	Name    = "bestfit"
+
+	scoreName = "BestFitScore"
+)
+
+func SchedulerOptions(schedulerName string) (frameworkruntime.Registry, []scheduler.Option, error) {
+	rule := tiebreak.Rule{}
+	profile, err := fgd.GPUShareProfile(schedulerName, rule.ScorePlugins(scoreName))
+	if err != nil {
+		return nil, nil, fmt.Errorf("alibababestfit.SchedulerOptions: %w", err)
+	}
+	registry := fgd.GPUShareRegistryWithScorer(chooseGPUs, fgd.NodeScorer{Name: scoreName, Score: score})
+	return registry, []scheduler.Option{scheduler.WithProfiles(profile)}, nil
+}
+
+func chooseGPUs(node fragmentation.NodeState, req fragmentation.Request) ([]int, error) {
+	return fgd.FirstIdleGPUs(node, req.GPUCount)
 }

@@ -178,3 +178,35 @@ func (p *fgdScorePlugin) Score(_ context.Context, _ *framework.CycleState, pod *
 }
 
 func (p *fgdScorePlugin) ScoreExtensions() framework.ScoreExtensions { return nil }
+
+type nodeScorePlugin struct {
+	handle  framework.Handle
+	scorer  NodeScorer
+	pending *pendingGPUAllocations
+}
+
+var _ framework.ScorePlugin = &nodeScorePlugin{}
+
+func (p *nodeScorePlugin) Name() string { return p.scorer.Name }
+
+func (p *nodeScorePlugin) Score(_ context.Context, _ *framework.CycleState, pod *v1.Pod, nodeName string) (int64, *framework.Status) {
+	req, err := requestFromPod(pod)
+	if err != nil {
+		return 0, framework.AsStatus(err)
+	}
+	nodeInfo, err := p.handle.SnapshotSharedLister().NodeInfos().Get(nodeName)
+	if err != nil {
+		return 0, framework.AsStatus(fmt.Errorf("fgd.nodeScorePlugin.Score: %w", err))
+	}
+	node, err := p.pending.settledNodeState(nodeInfo)
+	if err != nil {
+		return 0, framework.AsStatus(err)
+	}
+	score, err := p.scorer.Score(node, req)
+	if err != nil {
+		return 0, framework.AsStatus(fmt.Errorf("fgd.nodeScorePlugin.Score: %s: node %s: %w", p.scorer.Name, nodeName, err))
+	}
+	return score, nil
+}
+
+func (p *nodeScorePlugin) ScoreExtensions() framework.ScoreExtensions { return nil }
