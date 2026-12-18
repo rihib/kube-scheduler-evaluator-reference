@@ -27,11 +27,19 @@ func score(node fragmentation.NodeState, req fragmentation.Request) (int64, erro
 	}
 	bonus := maxScore / 4 * (maxSpecGPUMilli - left) / maxSpecGPUMilli
 
+	own, err := tag(req)
+	if err != nil {
+		return 0, err
+	}
 	tags := make(map[string]bool)
 	for _, pod := range node.GPUPods {
-		tags[tag(pod)] = true
+		podTag, err := tag(pod)
+		if err != nil {
+			return 0, err
+		}
+		tags[podTag] = true
 	}
-	if tags[tag(req)] {
+	if tags[own] {
 		if len(tags) == 1 {
 			return bonus + onlyOwnTagScore, nil
 		}
@@ -43,9 +51,12 @@ func score(node fragmentation.NodeState, req fragmentation.Request) (int64, erro
 	return bonus, nil
 }
 
-func tag(req fragmentation.Request) string {
-	if req.GPUCount == 1 && req.MilliGPU < gpuCapacityMilli {
-		return "share-gpu"
+func tag(req fragmentation.Request) (string, error) {
+	switch {
+	case req.GPUCount == 1 && req.MilliGPU < gpuCapacityMilli:
+		return "share-gpu", nil
+	case req.GPUCount >= 1 && req.MilliGPU == gpuCapacityMilli:
+		return fmt.Sprintf("%d-gpu", req.GPUCount), nil
 	}
-	return fmt.Sprintf("%d-gpu", req.GPUCount)
+	return "", fmt.Errorf("alibabagpuclustering: a Pod that asks for %d GPUs of %d milli each has no tag", req.GPUCount, req.MilliGPU)
 }
