@@ -74,6 +74,19 @@ python3 scripts/generate_config_and_run.py -d <dir> -e -b -f <path of openb_pod_
 
 - `original/bestfit/` (8f3d641) and `original/bestfit-random-tie-break/` (the fork): `log.txt` (the time stamps of the lines dropped) and `pod-snapshot.yaml`, each run from a directory that holds only the pod file and the node file of `openb_pod_list_small`. The tests compare `original/bestfit` with the evaluator's BestFit; like `original/random`, `original/bestfit-random-tie-break` is only checked to be convertible.
 
+DotProd, with the flags the simulator's `generate_run_scripts.py` gives it (`-dimext merge -norm max` is the combination of the results that come with the simulator), and the fork run with the tie-break setting:
+
+```
+# original simulator (8f3d641, code unchanged)
+python3 scripts/generate_config_and_run.py -d <dir> -e -b -f <path of openb_pod_list_small> \
+  -DotProd 1000 -gpusel best -dimext merge -norm max -tune 1.3 -tuneseed 42 --shuffle-pod=true -y <dir>/snapshot/yaml
+# fork (0ee7143), DotProd that breaks ties at random
+python3 scripts/generate_config_and_run.py -d <dir> -e -b -f <path of openb_pod_list_small> \
+  -DotProd 1000 -gpusel best -dimext merge -norm max --tie-break random -tune 1.3 -tuneseed 42 --shuffle-pod=true -y <dir>/snapshot/yaml
+```
+
+- `original/dotprod/` (8f3d641) and `original/dotprod-random-tie-break/` (the fork): `log.txt` and `pod-snapshot.yaml`, each run from a directory that holds only the pod file and the node file of `openb_pod_list_small`. The tests compare `original/dotprod` with the evaluator's DotProd; `original/dotprod-random-tie-break` is only checked to be convertible. DotProd's score is computed in float64, and the Go compiler fuses a multiply and an add on arm64 (not on amd64): these outputs were written on arm64, and the comparison holds on arm64 only.
+
 In every log the working directory of the run is written as `/work`.
 
 ## Second node list

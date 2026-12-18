@@ -168,22 +168,31 @@ func TestRun_FlowsTheFourSchedulersInTheEvaluatorConvertsTheOriginalSimulatorsOu
 }
 
 func TestRun_BestFitInTheEvaluatorMatchesTheOriginalSimulatorsOutputOnTheSmallInput(t *testing.T) {
+	requireTheEvaluatorToMatchTheOriginalSimulatorOnTheSmallInput(t, "bestfit", "BestFit")
+}
+
+func TestRun_DotProdInTheEvaluatorMatchesTheOriginalSimulatorsOutputOnTheSmallInput(t *testing.T) {
+	requireTheEvaluatorToMatchTheOriginalSimulatorOnTheSmallInput(t, "dotprod", "DotProd")
+}
+
+func requireTheEvaluatorToMatchTheOriginalSimulatorOnTheSmallInput(t *testing.T, scheduler, profile string) {
+	t.Helper()
 	input := absolute(t, filepath.Join("testdata", "openb_pod_list_small"))
 	nodesPath := filepath.Join(input, "openb_node_list_gpu_node.yaml")
 	podsPath := filepath.Join(input, "openb_pod_list_small.yaml")
-	originalOutput := absolute(t, filepath.Join("testdata", "original", "bestfit"))
+	originalOutput := absolute(t, filepath.Join("testdata", "original", scheduler))
 	gitrepo.Init(t)
 	evaluatorDir := t.TempDir()
 	originalDir := t.TempDir()
 
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"run", "--nodes=" + nodesPath, "--pods=" + podsPath, "--schedulers=bestfit", "--out=" + evaluatorDir}, &stdout, &stderr, nil, nil); code != 0 {
+	if code := run([]string{"run", "--nodes=" + nodesPath, "--pods=" + podsPath, "--schedulers=" + scheduler, "--out=" + evaluatorDir}, &stdout, &stderr, nil, nil); code != 0 {
 		t.Fatalf("run: exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}
 	if code := run([]string{
 		"convert", "--nodes=" + nodesPath, "--pods=" + podsPath,
 		"--log=" + filepath.Join(originalOutput, "log.txt"), "--snapshot=" + filepath.Join(originalOutput, "pod-snapshot.yaml"),
-		"--scheduler=bestfit", "--original-commit=" + originalSimulatorCommit, "--out=" + originalDir,
+		"--scheduler=" + scheduler, "--original-commit=" + originalSimulatorCommit, "--out=" + originalDir,
 	}, &stdout, &stderr, nil, nil); code != 0 {
 		t.Fatalf("convert: exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}
@@ -193,13 +202,13 @@ func TestRun_BestFitInTheEvaluatorMatchesTheOriginalSimulatorsOutputOnTheSmallIn
 	if code != 0 {
 		t.Errorf("compare: exit code = %d, want 0 (the records match) (stdout: %s)", code, stdout.String())
 	}
-	summary := regexp.MustCompile(`BestFit: compared (\d+) records, (\d+) matched`).FindStringSubmatch(stdout.String())
+	summary := regexp.MustCompile(profile + `: compared (\d+) records, (\d+) matched`).FindStringSubmatch(stdout.String())
 	if summary == nil {
-		t.Fatalf("compare printed no summary of BestFit: %s", stdout.String())
+		t.Fatalf("compare printed no summary of %s: %s", profile, stdout.String())
 	}
 	compared, _ := strconv.Atoi(summary[1])
 	matched, _ := strconv.Atoi(summary[2])
 	if compared == 0 || matched != compared {
-		t.Errorf("BestFit: compared %d, matched %d, want all of a non-zero number matched (stdout: %s)", compared, matched, stdout.String())
+		t.Errorf("%s: compared %d, matched %d, want all of a non-zero number matched (stdout: %s)", profile, compared, matched, stdout.String())
 	}
 }
