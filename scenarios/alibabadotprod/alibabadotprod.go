@@ -4,6 +4,12 @@
 // GPUs of a shared-GPU Pod like the public FGD implementation's -gpusel best does. It is
 // the score of the public implementation run with -dimext merge -norm max.
 //
+// Like the public implementation, it does not stretch the scores to [0, 100]. On a node
+// much larger than 128 cores and 8 GPUs the dot product of a large Pod exceeds 2 and the
+// score falls below 0 (a Pod that asks for 400 cores on a 512-core node scores -525).
+// kube-scheduler refuses a score outside [0, 100] (framework/runtime/framework.go of
+// k8s.io/kubernetes v1.32.7), so a run whose nodes are that large does not finish.
+//
 // It reads GPUs from Alibaba's annotations, so it only runs an input in Alibaba's shape,
 // and is not one of the schedulers every experiment can choose from.
 package alibabadotprod

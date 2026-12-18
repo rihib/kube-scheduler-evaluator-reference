@@ -17,3 +17,5 @@ FGD の公開の変換でできた `openb_pod_list_default` の YAML を `.cache
 同点を乱数で割る FGD・Random・BestFit・DotProd の記録は、2 つの環境で乱数の引き方が揃わないので、`compare` で 1 件ずつの一致を求めない（`compare` にかけた結果は、どこから食い違うかを見るのに使える）。
 
 比べ方と、付属の結果と照らす規則は `testdata/README.md` に書いてある。
+
+`dotprod` と `dotprod-random-tie-break` は、元のコードと同じく点を 0〜100 に引き直さない。128 コア・8 GPU より大きいノード（openb の入力には無い）で大きな Pod を置くと点が負になり、kube-scheduler が範囲外の点を断って run が終わらない（`scenarios/alibabadotprod` のパッケージの説明）。
