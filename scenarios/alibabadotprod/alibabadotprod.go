@@ -10,6 +10,10 @@ const (
 )
 
 func score(node fragmentation.NodeState, req fragmentation.Request) (int64, error) {
+	if node.MilliCPUFree < req.MilliCPU {
+		return 0, nil
+	}
+
 	var gpuFree int64
 	for _, free := range node.GPUFreeMilli {
 		gpuFree += free
