@@ -1995,5 +1995,30 @@ def test_run_writes_the_report_to_a_real_output_dir_from_real_records_and_series
     assert "## 比べる向きと予測" in report
 
 
+def _machine_report(tmp_path: Path, machine_text: str | bytes | None) -> tuple[int, Path]:
+    records_dir = tmp_path / "records"
+    records_dir.mkdir()
+    output_dir = tmp_path / "out"
+    b = RecordBuilder()
+    b.create_task(0, "task-1", "instance-1")
+    (records_dir / "FGD-0.jsonl").write_text(_run_record_text("FGD", 1.0, b))
+    if isinstance(machine_text, str):
+        (records_dir / "machine.txt").write_text(machine_text, encoding="utf-8")
+    elif machine_text is not None:
+        (records_dir / "machine.txt").write_bytes(machine_text)
+    report_text = _write_report_text(tmp_path / "report.json")
+    code = aggregate.run(["--records-dir", str(records_dir), "--output-dir", str(output_dir), "--report-text", str(report_text)])
+    return code, output_dir / "report.md"
+
+
+@pytest.mark.integration
+def test_run_puts_the_machine_the_records_were_run_on_right_after_the_title(tmp_path: Path) -> None:
+    code, report_path = _machine_report(tmp_path, "cpu: Apple M1\nuname: Darwin 27.2.0 arm64\n")
+
+    assert code == 0
+    report = report_path.read_text(encoding="utf-8")
+    assert report.startswith("# 試験の報告\n\n## 流した計算機\n\n```text\ncpu: Apple M1\nuname: Darwin 27.2.0 arm64\n```\n")
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
