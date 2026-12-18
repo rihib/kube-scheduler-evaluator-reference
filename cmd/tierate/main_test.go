@@ -126,3 +126,15 @@ func TestRun_ATieOfAnotherPluginThatTheSchedulersOwnScoreDoesNotShareIsNotCounte
 
 	requireCounts(t, code, stderr, row, map[string]string{"tied_placements": "0", "median_top_scored_nodes": "1"})
 }
+
+func TestRun_ScoresOfTwoPodsThatTheLogInterleavesAreCountedPerPod(t *testing.T) {
+	log := (&logBuilder{}).
+		scored("p1", scorer, "n1", 10).scored("p2", scorer, "n1", 7).
+		scored("p1", scorer, "n2", 10).scored("p2", scorer, "n2", 7).
+		scored("p1", scorer, "n3", 5).scored("p2", scorer, "n3", 3).
+		bound("p1", "n1", 3).bound("p2", "n2", 3)
+
+	code, stderr, row := runTierate(t, log.text())
+
+	requireCounts(t, code, stderr, row, map[string]string{"placements": "2", "tied_placements": "2", "tie_rate": "1"})
+}
