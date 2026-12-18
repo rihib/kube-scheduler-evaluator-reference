@@ -328,3 +328,16 @@ func TestRun_ANodeWhoseResourcesWereReleasedIsACandidateAgain(t *testing.T) {
 
 	wantResult(t, got, 3, 0, 1.0/6)
 }
+
+func TestRun_ADeregisteredNodeIsNotACandidate(t *testing.T) {
+	record := newRecord().
+		registerNode("n0", roomy).
+		registerNode("n1", roomy).
+		registerNode("n2", roomy).
+		deregisterNode("n0").
+		createTask("i1", "t1", onePod, "").bind("i1", "t1", "n2", usedOne)
+
+	got := mustRun(t, record)
+
+	wantResult(t, got, 1, 0.5, 0.5)
+}
