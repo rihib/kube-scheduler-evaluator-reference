@@ -33,7 +33,10 @@ func score(node fragmentation.NodeState, req fragmentation.Request) (int64, erro
 		}
 		return bonus + mixedTagScore, nil
 	}
-	return bonus + noGPUPodScore, nil
+	if len(tags) == 0 {
+		return bonus + noGPUPodScore, nil
+	}
+	return bonus, nil
 }
 
 func tag(req fragmentation.Request) string {
