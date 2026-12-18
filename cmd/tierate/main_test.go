@@ -15,6 +15,11 @@ type logBuilder struct {
 	lines []string
 }
 
+func (l *logBuilder) attempt(pod string) *logBuilder {
+	l.lines = append(l.lines, fmt.Sprintf(`I1219 04:57:09.849400   19460 schedule_one.go:99] "Attempting to schedule pod" pod=%q`, "ns/"+pod))
+	return l
+}
+
 func (l *logBuilder) scored(pod, plugin, node string, score int) *logBuilder {
 	l.lines = append(l.lines, fmt.Sprintf(`I1219 04:57:09.849516   19460 schedule_one.go:794] "Plugin scored node for pod" pod=%q plugin=%q node=%q score=%d`, "ns/"+pod, plugin, node, score))
 	return l
@@ -261,9 +266,31 @@ func TestRun_ALogLineLongerThanAnyBufferStillLetsThePlacementsAroundItBeCounted(
 
 func TestRun_AScoreOfANodeFromAnEarlierAttemptThatFailedDoesNotCountWhenThePodIsScoredAgain(t *testing.T) {
 	log := (&logBuilder{}).
-		scored("p1", scorer, "n1", 5).scored("p1", scorer, "n2", 5).scored("p1", scorer, "n3", 10).
-		scored("p1", scorer, "n1", 10).scored("p1", scorer, "n2", 4).
+		attempt("p1").scored("p1", scorer, "n1", 5).scored("p1", scorer, "n2", 5).scored("p1", scorer, "n3", 10).
+		attempt("p1").scored("p1", scorer, "n1", 10).scored("p1", scorer, "n2", 4).
 		bound("p1", "n1", 2)
+
+	code, stderr, row := runTierate(t, log.text())
+
+	requireCounts(t, code, stderr, row, map[string]string{"placements": "1", "tied_placements": "0", "median_top_scored_nodes": "1"})
+}
+
+func TestRun_ASecondAttemptWhoseFirstScoredNodeWasNotScoredInTheFirstAttemptIsCountedByItsOwnScoresOnly(t *testing.T) {
+	log := (&logBuilder{}).
+		attempt("p1").scored("p1", scorer, "n1", 10).scored("p1", scorer, "n2", 10).
+		attempt("p1").scored("p1", scorer, "n3", 10).scored("p1", scorer, "n1", 3).scored("p1", scorer, "n2", 3).
+		bound("p1", "n3", 3)
+
+	code, stderr, row := runTierate(t, log.text())
+
+	requireCounts(t, code, stderr, row, map[string]string{"placements": "1", "tied_placements": "0", "median_top_scored_nodes": "1"})
+}
+
+func TestRun_ASecondAttemptThatScoredNoNodeOfTheFirstAttemptIsCountedByItsOwnScoresOnly(t *testing.T) {
+	log := (&logBuilder{}).
+		attempt("p1").scored("p1", scorer, "n1", 10).scored("p1", scorer, "n2", 10).
+		attempt("p1").scored("p1", scorer, "n3", 7).scored("p1", scorer, "n4", 6).
+		bound("p1", "n3", 2)
 
 	code, stderr, row := runTierate(t, log.text())
 
