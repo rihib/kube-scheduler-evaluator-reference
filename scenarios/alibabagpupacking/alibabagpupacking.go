@@ -12,9 +12,14 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tiebreak"
 )
 
+// Profile and Name are how a record's header names GpuPacking and how an experiment
+// chooses it; the ones with RandomTieBreak are GpuPacking that breaks ties at random.
 const (
 	Profile = "GpuPacking"
 	Name    = "gpupacking"
+
+	ProfileRandomTieBreak = "GpuPackingRandomTieBreak"
+	NameRandomTieBreak    = "gpupacking-random-tie-break"
 
 	scoreName = "GpuPackingScore"
 )

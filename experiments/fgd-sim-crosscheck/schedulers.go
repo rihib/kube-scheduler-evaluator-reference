@@ -35,6 +35,7 @@ func extraSchedulers() []crosscheckScheduler {
 		{alibabadotprod.Name, alibabadotprod.Profile, func(int64) runner.Builder { return runner.AlibabaDotProd() }},
 		{alibabadotprod.NameRandomTieBreak, alibabadotprod.ProfileRandomTieBreak, runner.AlibabaDotProdRandomTieBreak},
 		{alibabagpupacking.Name, alibabagpupacking.Profile, func(int64) runner.Builder { return runner.AlibabaGpuPacking() }},
+		{alibabagpupacking.NameRandomTieBreak, alibabagpupacking.ProfileRandomTieBreak, runner.AlibabaGpuPackingRandomTieBreak},
 		{alibabarandom.Name, alibabarandom.Profile, runner.AlibabaRandom},
 		{fgdRandomTieBreakName, fgdRandomTieBreakProfile, func(seed int64) runner.Builder {
 			return described(fgdRandomTieBreakProfile, runner.FGDWithArrivals(fgd.Options{TieBreak: tiebreak.ByRandom(seed)}, fgd.BaseRequestsFromEvents))
