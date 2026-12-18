@@ -176,6 +176,12 @@ func AlibabaGpuClustering() Builder {
 	return alibabaScorer(alibabagpuclustering.Name, alibabagpuclustering.Profile, tiebreak.ByName(), alibabagpuclustering.SchedulerOptions)
 }
 
+// AlibabaGpuClusteringRandomTieBreak assembles GpuClustering, which breaks ties at random
+// with random numbers seeded with seed.
+func AlibabaGpuClusteringRandomTieBreak(seed int64) Builder {
+	return alibabaScorer(alibabagpuclustering.NameRandomTieBreak, alibabagpuclustering.Profile, tiebreak.ByRandom(seed), alibabagpuclustering.SchedulerOptions)
+}
+
 // KubeScheduler assembles a scheduler that runs inside kube-scheduler with registry's
 // out-of-tree plugins and opts.
 func KubeScheduler(description, schedulerName string, registry frameworkruntime.Registry, opts ...scheduler.Option) Assembly {

@@ -23,10 +23,12 @@ import (
 )
 
 // Profile and Name are how a record's header names GpuClustering and how an experiment
-// chooses it.
+// chooses it; the one with RandomTieBreak is GpuClustering that breaks ties at random.
 const (
 	Profile = "GpuClustering"
 	Name    = "gpuclustering"
+
+	NameRandomTieBreak = "gpuclustering-random-tie-break"
 
 	scoreName = "GpuClusteringScore"
 )
