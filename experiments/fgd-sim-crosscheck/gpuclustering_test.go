@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -47,5 +48,17 @@ func TestConvert_WritesAGpuClusteringRecordWhoseHeaderNamesTheSchedulerTheEvalua
 	}
 	if got := nested(header, "scenario_id"); got != "scenario-fgd-sim-crosscheck-gpuclustering" {
 		t.Errorf("scenario id = %v, want the one the evaluator's record has", got)
+	}
+}
+
+func TestRun_GpuClusteringPutsASharedGPUPodOnAGPUWhoseFreeShareIsExactlyWhatItAsksFor(t *testing.T) {
+	allocations := allocationsOnOneNode(t, "gpuclustering", 2, []gpuPod{{"p700", 1, 700}, {"p300", 1, 300}}, "2", "0.5")
+
+	want := []any{
+		map[string]any{"cpu": "1", "gpu#0": "700", "memory": "1Gi"},
+		map[string]any{"cpu": "1", "gpu#0": "300", "memory": "1Gi"},
+	}
+	if !reflect.DeepEqual(allocations, want) {
+		t.Errorf("allocations in the order the pods were tried (700, then 300 milli) = %v, want %v (the 300 milli pod takes GPU 0, whose 300 milli free is exactly what it asks for, not the idle GPU 1)", allocations, want)
 	}
 }
