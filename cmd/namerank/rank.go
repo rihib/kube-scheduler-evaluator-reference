@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/internal/transitionlog"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
@@ -17,6 +19,7 @@ import (
 type node struct {
 	capacity  map[string]int64
 	allocated map[string]int64
+	gpuModel  string
 }
 
 func (n *node) free(name string) int64 { return n.capacity[name] - n.allocated[name] }
@@ -40,6 +43,9 @@ type request struct {
 
 func (n *node) fits(r request) bool {
 	if n.free("cpu") < r.cpu || n.free("memory") < r.memory {
+		return false
+	}
+	if r.gpu.GPUCount > 0 && r.gpu.GPUType != "" && !slices.Contains(strings.Split(r.gpu.GPUType, "|"), n.gpuModel) {
 		return false
 	}
 	var free []int64
@@ -123,7 +129,13 @@ func (r *replay) apply(tr transitionlog.Line) error {
 		if err != nil {
 			return fmt.Errorf("node %s: %w", tr.ComponentID, err)
 		}
-		r.nodes[tr.ComponentID] = &node{capacity: m, allocated: map[string]int64{}}
+		r.nodeOf(tr.ComponentID).capacity = m
+	case tr.Operation == "register_node" && tr.State == "node_attribute":
+		var labels map[string]string
+		if err := json.Unmarshal(tr.After, &labels); err != nil {
+			return fmt.Errorf("node %s: the node's labels are not a map of strings: %w", tr.ComponentID, err)
+		}
+		r.nodeOf(tr.ComponentID).gpuModel = labels[alibaba.ModelKey]
 	case tr.Operation == "create_task" && tr.State == "instance_status":
 		request, err := requestOf(tr)
 		if err != nil {
@@ -149,6 +161,15 @@ func (r *replay) apply(tr transitionlog.Line) error {
 		r.nodes[tr.ComponentID].allocate(m)
 	}
 	return nil
+}
+
+func (r *replay) nodeOf(id string) *node {
+	n, ok := r.nodes[id]
+	if !ok {
+		n = &node{capacity: map[string]int64{}, allocated: map[string]int64{}}
+		r.nodes[id] = n
+	}
+	return n
 }
 
 func rankOf(nodes map[string]*node, r request, chosen string) float64 {
