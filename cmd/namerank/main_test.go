@@ -178,3 +178,11 @@ func TestRun_OrdersNodesByNameAsText(t *testing.T) {
 
 	wantResult(t, got, 1, 1.0/3, 1.0/3)
 }
+
+func TestRun_ARecordWithoutPlacementsWritesZeroPlacementsAndNoRanks(t *testing.T) {
+	got := mustRun(t, fourRoomyNodes())
+
+	if got.placements != 0 || got.median != "" || got.mean != "" {
+		t.Errorf("got %+v, want 0 placements and empty median and mean", got)
+	}
+}
