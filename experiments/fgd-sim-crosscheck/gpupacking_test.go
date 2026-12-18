@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -75,4 +76,34 @@ func TestRun_GpuPackingPutsASharedGPUPodOnAGPUWhoseFreeShareIsExactlyWhatItAsksF
 	if !reflect.DeepEqual(allocations, want) {
 		t.Errorf("allocations in the order the pods were tried (700, then 300 milli) = %v, want %v (the 300 milli pod takes GPU 0, whose 300 milli free is exactly what it asks for, not the idle GPU 1)", allocations, want)
 	}
+}
+
+func TestRun_GpuPackingPlacesACPUOnlyPodOnTheNodeWithTheSmallestName(t *testing.T) {
+	nodes := nodeWithCPUAndGPUs("a-eight-gpus", 64000, 8) + nodeWithCPUAndGPUs("b-one-gpu", 64000, 1)
+
+	run := runScheduler(t, "gpupacking", nodes, cpuOnlyPod("cpu-only")+"---\n"+gpuPods(1, 400), "1", "0.5")
+
+	got := nodeOfTaskInGroup(run, "cpu-only")
+	if smallest := smallestNodeName(run); got != smallest {
+		t.Errorf("the CPU-only pod was placed on %q, want %q (every node scores a CPU-only pod 0, so the node with the smallest name takes it)", got, smallest)
+	}
+}
+
+func cpuOnlyPod(name string) string {
+	return fmt.Sprintf("apiVersion: v1\nkind: Pod\nmetadata:\n  name: %s\nspec:\n  containers:\n  - name: main\n    resources:\n      requests:\n        cpu: 1000m\n        memory: 1024Mi\n", name)
+}
+
+func nodeOfTaskInGroup(run *fakeRun, group string) string {
+	instance := ""
+	for _, tr := range run.transitions {
+		if tr["operation"] == "create_task" && nested(tr, "task_immutable", "group") == group {
+			instance = tr["component_id"].(string)
+		}
+	}
+	for _, tr := range run.transitions {
+		if tr["operation"] == "assign_node" && tr["state"] == "assigned_node" && tr["component_id"] == instance {
+			return tr["after"].(string)
+		}
+	}
+	return ""
 }
