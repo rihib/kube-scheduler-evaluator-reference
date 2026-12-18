@@ -51,10 +51,8 @@ func run(args []string, stderr io.Writer) int {
 }
 
 func writeCountsCSV(path, scorer string, counts placementCounts) error {
-	if dir := filepath.Dir(path); dir != "" {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return fmt.Errorf("failed to create the directory for %s: %w", path, err)
-		}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("failed to create the directory for %s: %w", path, err)
 	}
 	file, err := os.Create(path)
 	if err != nil {
