@@ -21,7 +21,9 @@ func run(args []string, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	recordPath := fs.String("record", "", "path to one scheduler's transition record (JSONL)")
 	outputPath := fs.String("output", "", "path to write the rank summary to, as CSV")
-	_ = fs.Parse(args)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
 
 	recordText, err := os.ReadFile(*recordPath)
 	if err != nil {
