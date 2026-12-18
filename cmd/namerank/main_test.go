@@ -445,3 +445,19 @@ func TestRun_TheMedianOfAnEvenNumberOfPlacementsIsTheMeanOfTheMiddleTwo(t *testi
 
 	wantResult(t, got, 2, 0.25, 0.25)
 }
+
+func TestRun_FailsWhenTheRecordOrTheOutputIsNotGiven(t *testing.T) {
+	for name, args := range map[string][]string{
+		"no record": {"--output=" + filepath.Join(t.TempDir(), "o.csv")},
+		"no output": {"--record=" + filepath.Join(t.TempDir(), "r.jsonl")},
+		"neither":   {},
+	} {
+		var stderr bytes.Buffer
+		if code := run(args, &stderr); code != 2 {
+			t.Errorf("%s: exit code = %d, want 2", name, code)
+		}
+		if !strings.Contains(stderr.String(), "--record and --output are required") {
+			t.Errorf("%s: stderr = %q, want the message about the required flags", name, stderr.String())
+		}
+	}
+}
