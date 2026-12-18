@@ -96,3 +96,21 @@ func TestScore_ACPUOnlyPodScoresZeroOnAnyNode(t *testing.T) {
 		t.Errorf("score = %d, want 0", got)
 	}
 }
+
+func TestScore_AShareOfAGPUAndAWholeGPUAreDifferentTags(t *testing.T) {
+	node := fragmentation.NodeState{
+		MilliCPUFree: 1000,
+		GPUFreeMilli: gpus(0, 1000, 1000, 1000),
+		GPUPods:      []fragmentation.Request{{MilliCPU: 100, MilliGPU: 1000, GPUCount: 1}},
+	}
+	req := fragmentation.Request{MilliCPU: 100, MilliGPU: 400, GPUCount: 1}
+
+	got, err := score(node, req)
+
+	if err != nil {
+		t.Fatalf("score error = %v, want nil", err)
+	}
+	if got != 15 {
+		t.Errorf("score = %d, want 15 (a Pod that asks for a share and one that asks for a whole GPU have different tags, so the node holds only another tag: 25*(8000-3000)/8000 = 15)", got)
+	}
+}
