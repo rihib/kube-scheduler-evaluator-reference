@@ -4,9 +4,26 @@ import (
 	"fmt"
 	"sort"
 
+	"k8s.io/kubernetes/pkg/scheduler"
+	frameworkruntime "k8s.io/kubernetes/pkg/scheduler/framework/runtime"
+
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fragmentation"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tiebreak"
 )
+
+const (
+	Profile = "GpuPacking"
+	Name    = "gpupacking"
+
+	scoreName = "GpuPackingScore"
+)
+
+// SchedulerOptions returns the registry and scheduler.Options that run GpuPacking under
+// kube-scheduler on schedulerName, breaking ties of the score by rule.
+func SchedulerOptions(schedulerName string, rule tiebreak.Rule) (frameworkruntime.Registry, []scheduler.Option, error) {
+	return fgd.ScorerSchedulerOptions(schedulerName, mostFreeGPU, fgd.NodeScorer{Name: scoreName, Score: score}, rule)
+}
 
 const (
 	gpuCapacityMilli = 1000
@@ -62,4 +79,20 @@ func gpusToUse(free []int64, req fragmentation.Request) []int64 {
 		}
 	}
 	return chosen
+}
+
+func mostFreeGPU(node fragmentation.NodeState, req fragmentation.Request) ([]int, error) {
+	if req.GPUCount == 1 && req.MilliGPU < gpuCapacityMilli {
+		best := -1
+		for i, free := range node.GPUFreeMilli {
+			if free >= req.MilliGPU && (best == -1 || free > node.GPUFreeMilli[best]) {
+				best = i
+			}
+		}
+		if best == -1 {
+			return nil, fgd.ErrDoesNotFit
+		}
+		return []int{best}, nil
+	}
+	return fgd.FirstIdleGPUs(node, req.GPUCount)
 }

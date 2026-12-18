@@ -9,6 +9,7 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibababestfit"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabadotprod"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabagpupacking"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabanameorder"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabarandom"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
@@ -154,6 +155,13 @@ func alibabaScorer(name, profile string, rule tiebreak.Rule, schedulerOptions fu
 		}
 		return KubeScheduler(profile, name, registry, opts...), nil
 	}
+}
+
+// AlibabaGpuPacking assembles GpuPacking, which breaks ties by node name. Like
+// AlibabaBestFit, it only runs an input in Alibaba's shape and is not in DefaultRegistry
+// (package alibabagpupacking).
+func AlibabaGpuPacking() Builder {
+	return alibabaScorer(alibabagpupacking.Name, alibabagpupacking.Profile, tiebreak.Rule{}, alibabagpupacking.SchedulerOptions)
 }
 
 // KubeScheduler assembles a scheduler that runs inside kube-scheduler with registry's
