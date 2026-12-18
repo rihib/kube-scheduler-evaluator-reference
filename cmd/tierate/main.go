@@ -27,6 +27,11 @@ func run(args []string, stderr io.Writer) int {
 		return 2
 	}
 
+	if *logPath == "" || *scorer == "" || *outputPath == "" {
+		fmt.Fprintf(stderr, "tierate: --log, --scorer and --output are required\n")
+		return 2
+	}
+
 	logText, err := os.ReadFile(*logPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "tierate: %v\n", err)
