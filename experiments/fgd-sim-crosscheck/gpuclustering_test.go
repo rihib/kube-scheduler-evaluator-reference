@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -29,5 +30,22 @@ func TestRun_GpuClusteringPlacesAPodOnTheNodeWithTheSmallestNameAmongEqualScores
 	}
 	if smallest := smallestNodeName(run); got[0] != smallest {
 		t.Errorf("the first pod was placed on %q, want %q (the node with the smallest name among the 250 that score alike)", got[0], smallest)
+	}
+}
+
+func TestConvert_WritesAGpuClusteringRecordWhoseHeaderNamesTheSchedulerTheEvaluatorsRecordHas(t *testing.T) {
+	out := t.TempDir()
+
+	code, stderr := convertSmallOf(t, "gpuclustering", out)
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	header := readJSONL(t, filepath.Join(out, "original-simulator-gpuclustering.jsonl"))[0]
+	if got := nested(header, "scheduler", "profile"); got != "GpuClustering" {
+		t.Errorf("scheduler profile = %v, want GpuClustering", got)
+	}
+	if got := nested(header, "scenario_id"); got != "scenario-fgd-sim-crosscheck-gpuclustering" {
+		t.Errorf("scenario id = %v, want the one the evaluator's record has", got)
 	}
 }
