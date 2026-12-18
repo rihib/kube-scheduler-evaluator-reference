@@ -94,6 +94,8 @@ def _parsed_resources(raw: dict[str, str] | None) -> dict[str, float]:
 # The key of one GPU, "gpu#<number>": the form scenarios/adapter.Key writes for the GPU adapter.
 _GPU_RESOURCE_KEY_RE = re.compile(r"^gpu#\d+$")
 
+MACHINE_FILE_NAME = "machine.txt"
+
 
 def _gpu_sum(resources: dict[str, float]) -> float:
     """Sums only resources' GPU-indexed entries (keys matching
@@ -500,6 +502,13 @@ def _read_fragmentation_rows(path: Path) -> list[FragmentationRow] | None:
     return None
 
 
+def _read_machine_text(records_dir: str) -> str:
+    path = Path(records_dir) / MACHINE_FILE_NAME
+    if not path.exists():
+        return ""
+    return path.read_text(encoding="utf-8")
+
+
 def _read_report_text(path: str | None) -> ReportText | None:
     if path is None:
         return ReportText.neutral()
@@ -582,13 +591,15 @@ def run(
             unavailable += " and point_fragmentation_rate"
         print(f"warning: --fragmentation-dir not given; {unavailable} will be n/a", file=sys.stderr)
 
+    machine = _read_machine_text(args.records_dir)
+
     runs = _run_metrics(records, args.fragmentation_dir, report_text.submission_point_percent)
     if runs is None:
         return 1
 
     writer = writer_factory(Path(args.output_dir))
     try:
-        writer.write_text("report.md", render_report(runs, report_text, seed=args.seed))
+        writer.write_text("report.md", render_report(runs, report_text, seed=args.seed, machine=machine))
     except OSError as e:
         # Only a failure to write the files themselves is reported as "the report command
         # failed": a bug inside metrics computation propagates and crashes instead of being
@@ -1344,7 +1355,7 @@ def _render_comparisons(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], t
     return lines
 
 
-def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int) -> str:
+def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int, machine: str = "") -> str:
     """Renders the report of runs, in any number of schedulers and iterations: every run's
     metrics, the difference between each pair of schedulers, and the comparisons and
     limitations the experiment wrote."""
@@ -1352,6 +1363,8 @@ def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int) ->
     rows = _metric_rows(ordered, text.submission_point_percent)
     shown = [row for row in rows if text.metrics is None or row.origin_key in text.metrics]
     lines = [f"# {text.title}", ""]
+    if machine:
+        lines += ["## 流した計算機", "", "```text", machine.rstrip("\n"), "```", ""]
     lines += _render_metrics_table(ordered, shown, text)
     lines += _render_differences(ordered, shown, seed=seed)
     if text.comparisons:
