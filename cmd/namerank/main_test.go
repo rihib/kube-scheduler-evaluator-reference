@@ -341,3 +341,17 @@ func TestRun_ADeregisteredNodeIsNotACandidate(t *testing.T) {
 
 	wantResult(t, got, 1, 0.5, 0.5)
 }
+
+func TestRun_AReleaseOnADeregisteredNodeDoesNotBringTheNodeBack(t *testing.T) {
+	record := newRecord().
+		registerNode("n0", roomy).
+		registerNode("n1", roomy).
+		createTask("i1", "t1", onePod, "").bind("i1", "t1", "n0", usedOne).
+		deregisterNode("n0").
+		release("i1", "t1", "n0", usedOne).
+		createTask("i2", "t2", `{"cpu":"0","memory":"0"}`, "").bind("i2", "t2", "n1", `{"cpu":"0","memory":"0"}`)
+
+	got := mustRun(t, record)
+
+	wantResult(t, got, 2, 0, 0)
+}
