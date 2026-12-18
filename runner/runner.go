@@ -131,9 +131,11 @@ func Run(ctx context.Context, p Params) int {
 	}
 
 	if p.SchedulerLogVerbosity != 0 {
-		if err := setSchedulerLogVerbosity(p.SchedulerLogVerbosity); err != nil {
+		restore, err := setSchedulerLogVerbosity(p.SchedulerLogVerbosity)
+		if err != nil {
 			return fail(1, "%v", err)
 		}
+		defer restore()
 	}
 
 	// evaluator.WithRecordWriterFactory takes priority over WithRecordOutputDir, so
