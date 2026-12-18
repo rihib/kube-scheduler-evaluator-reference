@@ -206,5 +206,13 @@ func summarize(ranks []float64) (median, mean string) {
 		sum += r
 	}
 	format := func(v float64) string { return strconv.FormatFloat(v, 'g', -1, 64) }
-	return format(sorted[len(sorted)/2]), format(sum / float64(len(ranks)))
+	return format(medianOf(sorted)), format(sum / float64(len(ranks)))
+}
+
+func medianOf(sorted []float64) float64 {
+	middle := len(sorted) / 2
+	if len(sorted)%2 == 0 {
+		return (sorted[middle-1] + sorted[middle]) / 2
+	}
+	return sorted[middle]
 }
