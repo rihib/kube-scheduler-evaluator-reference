@@ -162,3 +162,23 @@ func TestRun_TheMedianOfTheNumbersOfTopScoredNodesIsTakenOverEveryPlacementAndAv
 		"placements": "4", "single_candidate_placements": "1", "tied_placements": "2", "tie_rate": "0.5", "median_top_scored_nodes": "1.5",
 	})
 }
+
+func TestRun_APlacementAmongSeveralNodesWithNoLineOfTheNamedPluginIsAnError(t *testing.T) {
+	log := (&logBuilder{}).
+		scored("p1", "TieBreakRankHigh", "n1", 0).scored("p1", "TieBreakRankHigh", "n2", 1).
+		bound("p1", "n1", 2)
+
+	code, stderr, row := runTierate(t, log.text())
+
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1 (stderr: %s)", code, stderr)
+	}
+	for _, want := range []string{"ns/p1", scorer} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr = %q, want it to name %q", stderr, want)
+		}
+	}
+	if row != nil {
+		t.Errorf("counts were written although the log did not match the plugin: %v", row)
+	}
+}
