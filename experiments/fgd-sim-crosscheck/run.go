@@ -12,16 +12,10 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabanameorder"
-	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabarandom"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tiebreak"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
-)
-
-const (
-	fgdRandomTieBreakName    = "fgd-random-tie-break"
-	fgdRandomTieBreakProfile = "FGDRandomTieBreak"
 )
 
 func described(description string, builder runner.Builder) runner.Builder {
@@ -65,18 +59,14 @@ func runEvaluator(
 	}
 
 	return runner.Run(context.Background(), runner.Params{
-		Scenario:   runner.Scenario{Name: scenarioName, Events: events},
-		Schedulers: runner.ParseSchedulers(*schedulers),
-		Iterations: 1,
-		OutDir:     *outDir,
-		Identity:   scenario.Identity(inputID, input.params, scenario.EnvironmentEvaluator),
-		Adapters:   []adapter.Adapter{alibaba.Adapter{}},
-		ExtraSchedulers: runner.Registry{
-			alibabanameorder.Name: runner.AlibabaNameOrder(),
-			alibabarandom.Name:    runner.AlibabaRandom(input.params.Seed),
-			fgdRandomTieBreakName: described(fgdRandomTieBreakProfile, runner.FGDWithArrivals(fgd.Options{TieBreak: tiebreak.ByRandom(input.params.Seed)}, fgd.BaseRequestsFromEvents)),
-		},
-		ConfiguredSchedulers: runner.Registry{"fgd": runner.FGDWithArrivals(fgd.Options{TieBreak: tiebreak.ByName()}, fgd.BaseRequestsFromEvents)},
+		Scenario:             runner.Scenario{Name: scenarioName, Events: events},
+		Schedulers:           runner.ParseSchedulers(*schedulers),
+		Iterations:           1,
+		OutDir:               *outDir,
+		Identity:             scenario.Identity(inputID, input.params, scenario.EnvironmentEvaluator),
+		Adapters:             []adapter.Adapter{alibaba.Adapter{}},
+		ExtraSchedulers:      extraRegistry(input.params.Seed),
+		ConfiguredSchedulers: runner.Registry{fgdName: runner.FGDWithArrivals(fgd.Options{TieBreak: tiebreak.ByName()}, fgd.BaseRequestsFromEvents)},
 		UnschedulablePolicy:  definition.RejectUnschedulable,
 		RecordWriterFactory:  recordWriterFactory,
 		ReferenceCommit:      referenceCommitProvider,
