@@ -355,3 +355,26 @@ func TestRun_AReleaseOnADeregisteredNodeDoesNotBringTheNodeBack(t *testing.T) {
 
 	wantResult(t, got, 2, 0, 0)
 }
+
+const (
+	withGPU  = `{"cpu":"4","memory":"4Mi","gpu#0":"1000"}`
+	twoGPUs  = `{"cpu":"4","memory":"4Mi","gpu#0":"1000","gpu#1":"1000"}`
+	halfGPU  = `{"gpu":{"shares":["500"]}}`
+	fullGPU  = `{"gpu":{"shares":["1000"]}}`
+	usedHalf = `{"cpu":"1","memory":"1Mi","gpu#0":"500"}`
+	usedFull = `{"cpu":"1","memory":"1Mi","gpu#0":"1000"}`
+)
+
+func TestRun_AGPUPodFitsOnlyNodesWithEnoughFreeGPUShare(t *testing.T) {
+	record := newRecord().
+		registerNode("n0", roomy).
+		registerNode("n1", withGPU).
+		registerNode("n2", withGPU).
+		createTask("i1", "t1", onePod, halfGPU).bind("i1", "t1", "n2", usedHalf).
+		createTask("i2", "t2", onePod, fullGPU).bind("i2", "t2", "n1", usedFull).
+		createTask("i3", "t3", onePod, "").bind("i3", "t3", "n0", usedOne)
+
+	got := mustRun(t, record)
+
+	wantResult(t, got, 3, 0, 0.5/3)
+}
