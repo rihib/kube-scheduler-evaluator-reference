@@ -96,7 +96,9 @@ func (r *replay) apply(tr transitionlog.Line) error {
 		if err != nil {
 			return fmt.Errorf("node %s: %w", tr.ComponentID, err)
 		}
-		r.nodes[tr.ComponentID].release(m)
+		if n, ok := r.nodes[tr.ComponentID]; ok {
+			n.release(m)
+		}
 	case tr.Operation == "assign_node" && tr.State == "allocated_resource":
 		m, err := transitionlog.ParseResourceMap(tr.After)
 		if err != nil {
