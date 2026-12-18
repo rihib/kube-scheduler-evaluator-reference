@@ -2,12 +2,17 @@
 // implementation run with -GpuClustering.
 package alibabagpuclustering
 
-import "github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fragmentation"
+import (
+	"fmt"
+
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fragmentation"
+)
 
 const (
 	maxSpecGPUMilli = 8000
 	maxScore        = 100
 	noGPUPodScore   = maxScore / 4
+	onlyOwnTagScore = maxScore * 3 / 4
 )
 
 func score(node fragmentation.NodeState, req fragmentation.Request) (int64, error) {
@@ -15,5 +20,18 @@ func score(node fragmentation.NodeState, req fragmentation.Request) (int64, erro
 	for _, free := range node.GPUFreeMilli {
 		left += free
 	}
-	return maxScore/4*(maxSpecGPUMilli-left)/maxSpecGPUMilli + noGPUPodScore, nil
+	bonus := maxScore / 4 * (maxSpecGPUMilli - left) / maxSpecGPUMilli
+
+	tags := make(map[string]bool)
+	for _, pod := range node.GPUPods {
+		tags[tag(pod)] = true
+	}
+	if tags[tag(req)] && len(tags) == 1 {
+		return bonus + onlyOwnTagScore, nil
+	}
+	return bonus + noGPUPodScore, nil
+}
+
+func tag(req fragmentation.Request) string {
+	return fmt.Sprintf("%d-gpu", req.GPUCount)
 }
