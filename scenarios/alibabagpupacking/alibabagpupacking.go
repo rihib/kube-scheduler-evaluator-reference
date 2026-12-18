@@ -1,8 +1,10 @@
 package alibabagpupacking
 
 import (
+	"fmt"
 	"sort"
 
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fragmentation"
 )
 
@@ -23,6 +25,9 @@ func score(node fragmentation.NodeState, req fragmentation.Request) (int64, erro
 	}
 
 	toUse := gpusToUse(node.GPUFreeMilli, req)
+	if len(toUse) < req.GPUCount {
+		return 0, fmt.Errorf("alibabagpupacking: %w", fgd.ErrDoesNotFit)
+	}
 	if idleToUse := idleGPUs(toUse); idleToUse > 0 {
 		return max(idleGPUScore-int64(idleToUse), idleNodeScore), nil
 	}
