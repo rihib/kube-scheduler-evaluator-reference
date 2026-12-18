@@ -249,7 +249,7 @@ func TestRun_ALineOfTheNamedPluginWithAScoreThatIsNotAnIntegerIsAnError(t *testi
 func TestRun_ALogLineLongerThanAnyBufferStillLetsThePlacementsAroundItBeCounted(t *testing.T) {
 	log := (&logBuilder{}).
 		scored("p1", scorer, "n1", 10).scored("p1", scorer, "n2", 10).
-		raw(`I1219 04:57:09.849516   19460 other.go:1] "Something else" detail="` + strings.Repeat("x", 1<<20) + `"`).
+		raw(`I1219 04:57:09.849516   19460 other.go:1] "Something else" detail="`+strings.Repeat("x", 1<<20)+`"`).
 		bound("p1", "n1", 2)
 
 	code, stderr, row := runTierate(t, log.text())
