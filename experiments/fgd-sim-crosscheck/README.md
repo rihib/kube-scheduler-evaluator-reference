@@ -19,3 +19,7 @@ FGD の公開の変換でできた `openb_pod_list_default` の YAML を `.cache
 比べ方と、付属の結果と照らす規則は `testdata/README.md` に書いてある。
 
 `dotprod` と `dotprod-random-tie-break` は、元のコードと同じく点を 0〜100 に引き直さない。128 コア・8 GPU より大きいノード（openb の入力には無い）で大きな Pod を置くと点が負になり、kube-scheduler が範囲外の点を断って run が終わらない（`scenarios/alibabadotprod` のパッケージの説明）。
+
+## 同点の割合を数える
+
+`run` に `--scheduler-log-verbosity=10` を付けると、kube-scheduler がプラグインごとの点を行にして標準エラー出力に書く（klog の `v` を run のあいだだけ 10 にする。0 は変えない）。1 回の run の標準エラー出力をファイルに残し、`go run ./cmd/tierate --log=<そのファイル> --scorer=<スケジューラ自身の点のプラグインの名前> --output=<CSV>` にかけると、置いた配置の数、置けるノードが 1 つで点が付かなかった配置の数、最高点のノードが 2 つ以上あった配置の数とその割合（分母は置いた配置のすべて）、最高点のノードの数の中央値が 1 行の CSV に出る。点のプラグインの名前はログの `plugin=` の値で、FGD は `FGDScore`、BestFit は `BestFitScore`、DotProd は `DotProductScore`、GpuPacking は `GpuPackingScore`、GpuClustering は `GpuClusteringScore`。点の合計の行と、同点を割る順位の点（`TieBreakRankHigh`・`TieBreakRankLow`）の行は数えない。ログは 1 つに 1 回の run だけを入れる。Reserve などで失敗して点付けをやり直した Pod は、`Attempting to schedule pod`（V(3)）の行で試行を区切り、置いた試行の点だけで数える。

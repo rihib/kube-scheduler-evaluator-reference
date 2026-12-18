@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/internal/gitrepo"
+	"k8s.io/klog/v2"
 )
 
 const (
@@ -218,5 +219,69 @@ func requireTheEvaluatorToMatchTheOriginalSimulatorOnTheSmallInput(t *testing.T,
 	matched, _ := strconv.Atoi(summary[2])
 	if compared == 0 || matched != compared {
 		t.Errorf("%s: compared %d, matched %d, want all of a non-zero number matched (stdout: %s)", profile, compared, matched, stdout.String())
+	}
+}
+
+func TestRun_TheKubeSchedulersLogOfBestFitShowsPlacementsWhereTheHighestScoreWasShared(t *testing.T) {
+	repoRoot := absolute(t, filepath.Join("..", ".."))
+	input := absolute(t, filepath.Join("testdata", "openb_pod_list_small"))
+	gitrepo.Init(t)
+	logPath := filepath.Join(t.TempDir(), "kube-scheduler.log")
+	logFile, err := os.Create(logPath)
+	if err != nil {
+		t.Fatalf("failed to create %s: %v", logPath, err)
+	}
+	klog.LogToStderr(false)
+	klog.SetOutput(logFile)
+	t.Cleanup(func() {
+		klog.Flush()
+		klog.SetOutput(os.Stderr)
+		klog.LogToStderr(true)
+		logFile.Close()
+	})
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{
+		"run", "--nodes=" + filepath.Join(input, "openb_node_list_gpu_node.yaml"), "--pods=" + filepath.Join(input, "openb_pod_list_small.yaml"),
+		"--schedulers=bestfit", "--scheduler-log-verbosity=10", "--out=" + t.TempDir(),
+	}, &stdout, &stderr, nil, nil); code != 0 {
+		t.Fatalf("run: exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	klog.Flush()
+
+	tierate := filepath.Join(t.TempDir(), "tierate")
+	build := exec.Command("go", "build", "-o", tierate, "./cmd/tierate")
+	build.Dir = repoRoot
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("failed to build tierate: %v (output: %s)", err, out)
+	}
+	outputPath := filepath.Join(t.TempDir(), "ties.csv")
+	if out, err := exec.Command(tierate, "--log="+logPath, "--scorer=BestFitScore", "--output="+outputPath).CombinedOutput(); err != nil {
+		t.Fatalf("tierate could not read the kube-scheduler's log: %v (output: %s)", err, out)
+	}
+	content, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("tierate wrote no counts: %v", err)
+	}
+	lines := strings.Split(strings.TrimRight(string(content), "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("counts = %q, want a header and one row", content)
+	}
+	row := map[string]string{}
+	header := strings.Split(lines[0], ",")
+	values := strings.Split(lines[1], ",")
+	for i, name := range header {
+		row[name] = values[i]
+	}
+	placements, err := strconv.Atoi(row["placements"])
+	if err != nil {
+		t.Fatalf("placements = %q is not an integer: %v", row["placements"], err)
+	}
+	tied, err := strconv.Atoi(row["tied_placements"])
+	if err != nil {
+		t.Fatalf("tied_placements = %q is not an integer: %v", row["tied_placements"], err)
+	}
+	if placements == 0 || tied == 0 {
+		t.Errorf("placements = %d, tied placements = %d, want both above 0 (BestFit's own score is shared by several nodes on this input) (counts: %s)", placements, tied, content)
 	}
 }
