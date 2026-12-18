@@ -42,11 +42,11 @@ func SchedulerOptions(schedulerName string, rule tiebreak.Rule) (frameworkruntim
 }
 
 const (
-	maxSpecGPUMilli = 8000
-	maxScore        = 100
-	noGPUPodScore   = maxScore / 4
-	mixedTagScore   = maxScore * 2 / 4
-	onlyOwnTagScore = maxScore * 3 / 4
+	maxSpecGPUMilli  = 8000
+	maxScore         = 100
+	noKindScore      = maxScore / 4
+	mixedKindsScore  = maxScore * 2 / 4
+	onlyOwnKindScore = maxScore * 3 / 4
 )
 
 func score(node fragmentation.NodeState, req fragmentation.Request) (int64, error) {
@@ -59,36 +59,36 @@ func score(node fragmentation.NodeState, req fragmentation.Request) (int64, erro
 	}
 	bonus := maxScore / 4 * (maxSpecGPUMilli - left) / maxSpecGPUMilli
 
-	own, err := tag(req)
+	own, err := kindOf(req)
 	if err != nil {
 		return 0, err
 	}
-	tags := make(map[string]bool)
+	kinds := make(map[string]bool)
 	for _, pod := range node.GPUPods {
-		podTag, err := tag(pod)
+		podKind, err := kindOf(pod)
 		if err != nil {
 			return 0, err
 		}
-		tags[podTag] = true
+		kinds[podKind] = true
 	}
-	if tags[own] {
-		if len(tags) == 1 {
-			return bonus + onlyOwnTagScore, nil
+	if kinds[own] {
+		if len(kinds) == 1 {
+			return bonus + onlyOwnKindScore, nil
 		}
-		return bonus + mixedTagScore, nil
+		return bonus + mixedKindsScore, nil
 	}
-	if len(tags) == 0 {
-		return bonus + noGPUPodScore, nil
+	if len(kinds) == 0 {
+		return bonus + noKindScore, nil
 	}
 	return bonus, nil
 }
 
-func tag(req fragmentation.Request) (string, error) {
+func kindOf(req fragmentation.Request) (string, error) {
 	switch {
 	case req.GPUCount == 1 && req.MilliGPU < alibaba.GPUMilli:
 		return "share-gpu", nil
 	case req.GPUCount >= 1 && req.MilliGPU == alibaba.GPUMilli:
 		return fmt.Sprintf("%d-gpu", req.GPUCount), nil
 	}
-	return "", fmt.Errorf("alibabagpuclustering: a Pod that asks for %d GPUs of %d milli each has no tag", req.GPUCount, req.MilliGPU)
+	return "", fmt.Errorf("alibabagpuclustering: a Pod that asks for %d GPUs of %d milli each has no kind", req.GPUCount, req.MilliGPU)
 }

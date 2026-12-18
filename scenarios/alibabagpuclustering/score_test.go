@@ -22,7 +22,7 @@ func TestScore_ANodeHoldingNoGPUPodScoresTwentyFivePlusTheShareOfItsGPUsInUse(t 
 	}
 }
 
-func TestScore_ANodeWhoseGPUPodsAllHaveThePodsOwnTagScoresSeventyFivePlusTheShareOfItsGPUsInUse(t *testing.T) {
+func TestScore_ANodeWhoseGPUPodsAllHaveThePodsOwnKindScoresSeventyFivePlusTheShareOfItsGPUsInUse(t *testing.T) {
 	node := fragmentation.NodeState{
 		MilliCPUFree: 1000,
 		GPUFreeMilli: gpus(600, 1000, 1000, 1000),
@@ -36,11 +36,11 @@ func TestScore_ANodeWhoseGPUPodsAllHaveThePodsOwnTagScoresSeventyFivePlusTheShar
 		t.Fatalf("score error = %v, want nil", err)
 	}
 	if got != 88 {
-		t.Errorf("score = %d, want 88 (75 for a node whose only tag is the Pod's, plus 25*(8000-3600)/8000 = 13)", got)
+		t.Errorf("score = %d, want 88 (75 for a node whose only kind is the Pod's, plus 25*(8000-3600)/8000 = 13)", got)
 	}
 }
 
-func TestScore_ANodeWhoseGPUPodsIncludeThePodsOwnTagAndAnotherScoresFiftyPlusTheShareOfItsGPUsInUse(t *testing.T) {
+func TestScore_ANodeWhoseGPUPodsIncludeThePodsOwnKindAndAnotherScoresFiftyPlusTheShareOfItsGPUsInUse(t *testing.T) {
 	node := fragmentation.NodeState{
 		MilliCPUFree: 1000,
 		GPUFreeMilli: gpus(0, 0, 600, 1000),
@@ -57,11 +57,11 @@ func TestScore_ANodeWhoseGPUPodsIncludeThePodsOwnTagAndAnotherScoresFiftyPlusThe
 		t.Fatalf("score error = %v, want nil", err)
 	}
 	if got != 70 {
-		t.Errorf("score = %d, want 70 (50 for a node that holds the Pod's tag and another, plus 25*(8000-1600)/8000 = 20)", got)
+		t.Errorf("score = %d, want 70 (50 for a node that holds the Pod's kind and another, plus 25*(8000-1600)/8000 = 20)", got)
 	}
 }
 
-func TestScore_ANodeWhoseGPUPodsAllHaveOtherTagsScoresOnlyTheShareOfItsGPUsInUse(t *testing.T) {
+func TestScore_ANodeWhoseGPUPodsAllHaveOtherKindsScoresOnlyTheShareOfItsGPUsInUse(t *testing.T) {
 	node := fragmentation.NodeState{
 		MilliCPUFree: 1000,
 		GPUFreeMilli: gpus(0, 0, 1000, 1000),
@@ -75,7 +75,7 @@ func TestScore_ANodeWhoseGPUPodsAllHaveOtherTagsScoresOnlyTheShareOfItsGPUsInUse
 		t.Fatalf("score error = %v, want nil", err)
 	}
 	if got != 18 {
-		t.Errorf("score = %d, want 18 (no base for a node that holds only other tags, plus 25*(8000-2000)/8000 = 18)", got)
+		t.Errorf("score = %d, want 18 (no base for a node that holds only other kinds, plus 25*(8000-2000)/8000 = 18)", got)
 	}
 }
 
@@ -97,7 +97,7 @@ func TestScore_ACPUOnlyPodScoresZeroOnAnyNode(t *testing.T) {
 	}
 }
 
-func TestScore_AShareOfAGPUAndAWholeGPUAreDifferentTags(t *testing.T) {
+func TestScore_AShareOfAGPUAndAWholeGPUAreDifferentKinds(t *testing.T) {
 	node := fragmentation.NodeState{
 		MilliCPUFree: 1000,
 		GPUFreeMilli: gpus(0, 1000, 1000, 1000),
@@ -111,7 +111,7 @@ func TestScore_AShareOfAGPUAndAWholeGPUAreDifferentTags(t *testing.T) {
 		t.Fatalf("score error = %v, want nil", err)
 	}
 	if got != 15 {
-		t.Errorf("score = %d, want 15 (a Pod that asks for a share and one that asks for a whole GPU have different tags, so the node holds only another tag: 25*(8000-3000)/8000 = 15)", got)
+		t.Errorf("score = %d, want 15 (a Pod that asks for a share and one that asks for a whole GPU have different kinds, so the node holds only another kind: 25*(8000-3000)/8000 = 15)", got)
 	}
 }
 
@@ -122,11 +122,11 @@ func TestScore_ARequestForSeveralGPUsThatAsksForLessThanAWholeOneIsAnError(t *te
 	got, err := score(node, req)
 
 	if err == nil {
-		t.Errorf("score = %d, error = nil, want an error (the public implementation panics: such a Pod has no tag)", got)
+		t.Errorf("score = %d, error = nil, want an error (the public implementation panics: such a Pod has no kind)", got)
 	}
 }
 
-func TestScore_SharesOfDifferentSizeAreTheSameTag(t *testing.T) {
+func TestScore_SharesOfDifferentSizeAreTheSameKind(t *testing.T) {
 	node := fragmentation.NodeState{
 		MilliCPUFree: 1000,
 		GPUFreeMilli: gpus(600, 1000, 1000, 1000),
@@ -140,7 +140,7 @@ func TestScore_SharesOfDifferentSizeAreTheSameTag(t *testing.T) {
 		t.Fatalf("score error = %v, want nil", err)
 	}
 	if got != 88 {
-		t.Errorf("score = %d, want 88 (both are shares of a GPU, so the node holds only the Pod's tag: 75 + 13)", got)
+		t.Errorf("score = %d, want 88 (both are shares of a GPU, so the node holds only the Pod's kind: 75 + 13)", got)
 	}
 }
 
