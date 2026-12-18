@@ -62,7 +62,8 @@ type Params struct {
 	UnschedulablePolicy definition.UnschedulablePolicy
 
 	// SchedulerLogVerbosity is the klog verbosity of the kube-scheduler during Run. Zero
-	// leaves it as it is.
+	// leaves it as it is. klog's setting is process-wide, so Runs that set it must not
+	// overlap.
 	SchedulerLogVerbosity int
 
 	// MetricsURL is where metrics are sent. Empty means no metrics are sent.
