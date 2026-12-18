@@ -6,6 +6,10 @@ import (
 	"strconv"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/internal/transitionlog"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fragmentation"
+	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 	"k8s.io/apimachinery/pkg/api/resource"
 )
 
@@ -30,10 +34,20 @@ func (n *node) allocate(m map[string]int64) {
 
 type request struct {
 	cpu, memory int64
+	gpu         fragmentation.Request
 }
 
 func (n *node) fits(r request) bool {
-	return n.free("cpu") >= r.cpu && n.free("memory") >= r.memory
+	if n.free("cpu") < r.cpu || n.free("memory") < r.memory {
+		return false
+	}
+	enough := 0
+	for key := range n.capacity {
+		if kind, _, ok := adapter.ParseKey(key); ok && kind == alibaba.Kind && n.free(key) >= r.gpu.MilliGPU {
+			enough++
+		}
+	}
+	return enough >= r.gpu.GPUCount
 }
 
 type replay struct {
@@ -58,6 +72,19 @@ func requestOf(tr transitionlog.Line) (request, error) {
 		}
 		*dst = q.MilliValue()
 	}
+	raw, ok := tr.TaskImmutable.RequestDetail[alibaba.Kind]
+	if !ok {
+		return r, nil
+	}
+	detail, err := definition.NewRequestDetail(raw)
+	if err != nil {
+		return request{}, fmt.Errorf("task %s: its %s request detail is not JSON: %w", tr.TaskID, alibaba.Kind, err)
+	}
+	milliGPU, count, model, err := alibaba.ReadDetail(detail)
+	if err != nil {
+		return request{}, fmt.Errorf("task %s: %w", tr.TaskID, err)
+	}
+	r.gpu = fragmentation.Request{MilliGPU: milliGPU, GPUCount: count, GPUType: model}
 	return r, nil
 }
 
