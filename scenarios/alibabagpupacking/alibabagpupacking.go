@@ -10,6 +10,7 @@ const (
 	gpuCapacityMilli = 1000
 
 	allIdleNodeCeiling = 33
+	usedNodeCeiling    = 50
 	maxScore           = 100
 )
 
@@ -18,8 +19,13 @@ func score(node fragmentation.NodeState, req fragmentation.Request) (int64, erro
 		return allIdleNodeCeiling - int64(len(node.GPUFreeMilli)), nil
 	}
 
+	toUse := gpusToUse(node.GPUFreeMilli, req)
+	if idleToUse := idleGPUs(toUse); idleToUse > 0 {
+		return usedNodeCeiling - int64(idleToUse), nil
+	}
+
 	var freeRatio int64
-	for _, free := range gpusToUse(node.GPUFreeMilli, req) {
+	for _, free := range toUse {
 		freeRatio += free * 100 / gpuCapacityMilli
 	}
 	return maxScore - freeRatio/10, nil
