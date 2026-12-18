@@ -145,8 +145,6 @@ func alibabaDotProd(name, profile string, rule tiebreak.Rule) Builder {
 	return alibabaScorer(name, profile, rule, alibabadotprod.SchedulerOptions)
 }
 
-// alibabaScorer assembles a scheduler of the Alibaba shape whose score plugin
-// schedulerOptions builds, under profile in the record's header.
 func alibabaScorer(name, profile string, rule tiebreak.Rule, schedulerOptions func(string, tiebreak.Rule) (frameworkruntime.Registry, []scheduler.Option, error)) Builder {
 	return func([]definition.Event, []adapter.Adapter) (Assembly, error) {
 		registry, opts, err := schedulerOptions(name, rule)
