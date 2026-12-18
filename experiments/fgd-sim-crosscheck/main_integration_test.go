@@ -171,6 +171,10 @@ func TestRun_BestFitInTheEvaluatorMatchesTheOriginalSimulatorsOutputOnTheSmallIn
 	requireTheEvaluatorToMatchTheOriginalSimulatorOnTheSmallInput(t, "bestfit", "BestFit")
 }
 
+func TestRun_DotProdInTheEvaluatorMatchesTheOriginalSimulatorsOutputOnTheSmallInput(t *testing.T) {
+	requireTheEvaluatorToMatchTheOriginalSimulatorOnTheSmallInput(t, "dotprod", "DotProd")
+}
+
 func requireTheEvaluatorToMatchTheOriginalSimulatorOnTheSmallInput(t *testing.T, scheduler, profile string) {
 	t.Helper()
 	input := absolute(t, filepath.Join("testdata", "openb_pod_list_small"))
