@@ -168,3 +168,13 @@ func TestRun_ReadsTheTransitionsInTheOrderOfTheirSequenceNumbers(t *testing.T) {
 	}
 	wantResult(t, got, 1, 0.5, 0.5)
 }
+
+func TestRun_OrdersNodesByNameAsText(t *testing.T) {
+	record := newRecord().
+		registerNode("n1", roomy).registerNode("n2", roomy).registerNode("n10", roomy).
+		createTask("i1", "t1", onePod, "").bind("i1", "t1", "n10", usedOne)
+
+	got := mustRun(t, record)
+
+	wantResult(t, got, 1, 1.0/3, 1.0/3)
+}
