@@ -41,3 +41,16 @@ func TestConvert_WritesABestFitRecordWhoseHeaderNamesTheSchedulerTheEvaluatorsRe
 		t.Errorf("scenario id = %v, want the one the evaluator's record has", got)
 	}
 }
+
+func TestRun_BestFitPlacesAPodOnTheNodeWithTheSmallestNameAmongEqualScoresOfMoreNodesThanOneScoringPassCovers(t *testing.T) {
+	run := runScheduler(t, "bestfit", identicalGPUNodes(250), wholeGPUPods(1), "5", "0.02")
+
+	got := placements(run)
+
+	if len(got) == 0 {
+		t.Fatalf("no pod was placed")
+	}
+	if smallest := smallestNodeName(run); got[0] != smallest {
+		t.Errorf("the first pod was placed on %q, want %q (the node with the smallest name among the 250 that score alike)", got[0], smallest)
+	}
+}
