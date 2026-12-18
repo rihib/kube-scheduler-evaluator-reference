@@ -166,3 +166,40 @@ func TestRun_FlowsTheFourSchedulersInTheEvaluatorConvertsTheOriginalSimulatorsOu
 		t.Errorf("the report has no row starting %q (0.0369 is 1 - 0.9631, the allocation the simulator's merge rule reads from testdata/original/fgd/analysis_allo.csv, the first column of FGD):\n%s", unallocatableRow, report)
 	}
 }
+
+func TestRun_BestFitInTheEvaluatorMatchesTheOriginalSimulatorsOutputOnTheSmallInput(t *testing.T) {
+	input := absolute(t, filepath.Join("testdata", "openb_pod_list_small"))
+	nodesPath := filepath.Join(input, "openb_node_list_gpu_node.yaml")
+	podsPath := filepath.Join(input, "openb_pod_list_small.yaml")
+	originalOutput := absolute(t, filepath.Join("testdata", "original", "bestfit"))
+	gitrepo.Init(t)
+	evaluatorDir := t.TempDir()
+	originalDir := t.TempDir()
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"run", "--nodes=" + nodesPath, "--pods=" + podsPath, "--schedulers=bestfit", "--out=" + evaluatorDir}, &stdout, &stderr, nil, nil); code != 0 {
+		t.Fatalf("run: exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	if code := run([]string{
+		"convert", "--nodes=" + nodesPath, "--pods=" + podsPath,
+		"--log=" + filepath.Join(originalOutput, "log.txt"), "--snapshot=" + filepath.Join(originalOutput, "pod-snapshot.yaml"),
+		"--scheduler=bestfit", "--original-commit=" + originalSimulatorCommit, "--out=" + originalDir,
+	}, &stdout, &stderr, nil, nil); code != 0 {
+		t.Fatalf("convert: exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+
+	stdout.Reset()
+	code := run([]string{"compare", "--evaluator-dir=" + evaluatorDir, "--original-dir=" + originalDir}, &stdout, &stderr, nil, nil)
+	if code != 0 {
+		t.Errorf("compare: exit code = %d, want 0 (the records match) (stdout: %s)", code, stdout.String())
+	}
+	summary := regexp.MustCompile(`BestFit: compared (\d+) records, (\d+) matched`).FindStringSubmatch(stdout.String())
+	if summary == nil {
+		t.Fatalf("compare printed no summary of BestFit: %s", stdout.String())
+	}
+	compared, _ := strconv.Atoi(summary[1])
+	matched, _ := strconv.Atoi(summary[2])
+	if compared == 0 || matched != compared {
+		t.Errorf("BestFit: compared %d, matched %d, want all of a non-zero number matched (stdout: %s)", compared, matched, stdout.String())
+	}
+}
