@@ -9,7 +9,7 @@ import (
 	"k8s.io/klog/v2"
 )
 
-const scoredNodeLine = `"Plugin scored node for pod"`
+const scoredMessage = `"Plugin scored node for pod"`
 
 func captureKubeSchedulerLog(t *testing.T) func() string {
 	t.Helper()
@@ -35,7 +35,7 @@ func TestRun_SchedulerLogVerbosityTenMakesTheKubeSchedulerLogTheScoreEveryPlugin
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
 	}
-	if got := logged(); !strings.Contains(got, scoredNodeLine) || !strings.Contains(got, `plugin="BestFitScore"`) {
+	if got := logged(); !strings.Contains(got, scoredMessage) || !strings.Contains(got, `plugin="BestFitScore"`) {
 		t.Errorf("the kube-scheduler's log (%d bytes) has no line of BestFit's score plugin scoring a node", len(got))
 	}
 }
@@ -52,7 +52,7 @@ func TestRun_SchedulerLogVerbosityOfOneRunDoesNotCarryOverToTheNextRun(t *testin
 	if code != 0 {
 		t.Fatalf("the run without verbosity: exit code = %d, want 0 (stderr: %s)", code, stderr)
 	}
-	if got := logged()[before:]; strings.Contains(got, scoredNodeLine) {
+	if got := logged()[before:]; strings.Contains(got, scoredMessage) {
 		t.Errorf("the second run logged a plugin scoring a node although it gave no verbosity (%d bytes logged by it)", len(got))
 	}
 }
