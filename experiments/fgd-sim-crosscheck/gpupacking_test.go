@@ -107,3 +107,30 @@ func nodeOfTaskInGroup(run *fakeRun, group string) string {
 	}
 	return ""
 }
+
+func TestRun_GpuPackingRandomTieBreakPlacesTheFirstPodOnANodeOtherThanTheSmallestNameAmongEqualScores(t *testing.T) {
+	run := runScheduler(t, "gpupacking-random-tie-break", identicalGPUNodes(250), wholeGPUPods(1), "5", "0.02")
+
+	got := placements(run)
+
+	if len(got) == 0 {
+		t.Fatalf("no pod was placed")
+	}
+	if smallest := smallestNodeName(run); got[0] == smallest {
+		t.Errorf("the first pod was placed on %q, the node with the smallest name, want a node drawn at random among the 250 nodes that score alike", smallest)
+	}
+}
+
+func TestRun_GpuPackingRandomTieBreakWritesARecordWhoseHeaderTellsItFromGpuPacking(t *testing.T) {
+	random := runScheduler(t, "gpupacking-random-tie-break", identicalGPUNodes(2), wholeGPUPods(1), "5", "0.5")
+	plain := runScheduler(t, "gpupacking", identicalGPUNodes(2), wholeGPUPods(1), "5", "0.5")
+
+	got, plainProfile := nested(random.header, "scheduler", "profile"), nested(plain.header, "scheduler", "profile")
+
+	if got != "GpuPackingRandomTieBreak" {
+		t.Errorf("scheduler profile = %v, want GpuPackingRandomTieBreak", got)
+	}
+	if plainProfile != "GpuPacking" {
+		t.Errorf("GpuPacking's scheduler profile = %v, want GpuPacking", plainProfile)
+	}
+}
