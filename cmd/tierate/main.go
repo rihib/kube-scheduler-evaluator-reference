@@ -32,12 +32,13 @@ func run(args []string, stderr io.Writer) int {
 		return 2
 	}
 
-	logText, err := os.ReadFile(*logPath)
+	logFile, err := os.Open(*logPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "tierate: %v\n", err)
 		return 1
 	}
-	counts, err := countPlacements(string(logText), *scorer)
+	defer logFile.Close()
+	counts, err := countPlacements(logFile, *scorer)
 	if err != nil {
 		fmt.Fprintf(stderr, "tierate: %s: %v\n", *logPath, err)
 		return 1

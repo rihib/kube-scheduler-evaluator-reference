@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"sort"
 	"strconv"
@@ -39,49 +41,69 @@ func fieldsOf(line string) map[string]string {
 	return fields
 }
 
-func countPlacements(logText, scorer string) (placementCounts, error) {
-	var counts placementCounts
-	var topCounts []int
-	scoresOfPod := map[string]map[string]int{}
-	for _, line := range strings.Split(logText, "\n") {
-		switch {
-		case strings.Contains(line, scoredMessage):
-			fields := fieldsOf(line)
-			if fields["plugin"] != scorer {
-				continue
-			}
-			score, err := strconv.Atoi(fields["score"])
-			if err != nil {
-				return placementCounts{}, fmt.Errorf("the score is not an integer in the line %q", line)
-			}
-			pod := fields["pod"]
-			if scoresOfPod[pod] == nil {
-				scoresOfPod[pod] = map[string]int{}
-			}
-			scoresOfPod[pod][fields["node"]] = score
-		case strings.Contains(line, boundMessage):
-			counts.placements++
-			fields := fieldsOf(line)
-			pod := fields["pod"]
-			top := topScoredNodes(scoresOfPod[pod])
-			if fields["feasibleNodes"] == "1" {
-				counts.singleCandidate++
-				top = 1
-			} else if top == 0 {
-				return placementCounts{}, fmt.Errorf("pod %s was placed among %s nodes but the log has no line of the plugin %s scoring a node for it", pod, fields["feasibleNodes"], scorer)
-			}
-			if top > 1 {
-				counts.tied++
-			}
-			topCounts = append(topCounts, top)
-			delete(scoresOfPod, pod)
+type tally struct {
+	scorer      string
+	counts      placementCounts
+	topCounts   []int
+	scoresOfPod map[string]map[string]int
+}
+
+func countPlacements(log io.Reader, scorer string) (placementCounts, error) {
+	t := &tally{scorer: scorer, scoresOfPod: map[string]map[string]int{}}
+	reader := bufio.NewReader(log)
+	for {
+		line, err := reader.ReadString('\n')
+		if addErr := t.add(line); addErr != nil {
+			return placementCounts{}, addErr
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return placementCounts{}, fmt.Errorf("failed to read the log: %w", err)
 		}
 	}
-	if counts.placements == 0 {
+	if t.counts.placements == 0 {
 		return placementCounts{}, errors.New("the log has no placement (no line of a pod being bound)")
 	}
-	counts.medianTopScoredNodes = median(topCounts)
-	return counts, nil
+	t.counts.medianTopScoredNodes = median(t.topCounts)
+	return t.counts, nil
+}
+
+func (t *tally) add(line string) error {
+	switch {
+	case strings.Contains(line, scoredMessage):
+		fields := fieldsOf(line)
+		if fields["plugin"] != t.scorer {
+			return nil
+		}
+		score, err := strconv.Atoi(fields["score"])
+		if err != nil {
+			return fmt.Errorf("the score is not an integer in the line %q", strings.TrimRight(line, "\n"))
+		}
+		pod := fields["pod"]
+		if t.scoresOfPod[pod] == nil {
+			t.scoresOfPod[pod] = map[string]int{}
+		}
+		t.scoresOfPod[pod][fields["node"]] = score
+	case strings.Contains(line, boundMessage):
+		t.counts.placements++
+		fields := fieldsOf(line)
+		pod := fields["pod"]
+		top := topScoredNodes(t.scoresOfPod[pod])
+		if fields["feasibleNodes"] == "1" {
+			t.counts.singleCandidate++
+			top = 1
+		} else if top == 0 {
+			return fmt.Errorf("pod %s was placed among %s nodes but the log has no line of the plugin %s scoring a node for it", pod, fields["feasibleNodes"], t.scorer)
+		}
+		if top > 1 {
+			t.counts.tied++
+		}
+		t.topCounts = append(t.topCounts, top)
+		delete(t.scoresOfPod, pod)
+	}
+	return nil
 }
 
 func median(values []int) float64 {
