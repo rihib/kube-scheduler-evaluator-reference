@@ -1,8 +1,10 @@
 package alibabagpupacking
 
 import (
+	"errors"
 	"testing"
 
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fragmentation"
 )
 
@@ -146,4 +148,15 @@ func idleGPUsOf(n int) []int64 {
 		idle[i] = 1000
 	}
 	return idle
+}
+
+func TestScore_ARequestTheNodeCannotHoldIsAnError(t *testing.T) {
+	node := fragmentation.NodeState{MilliCPUFree: 1000, GPUFreeMilli: gpus(300, 500)}
+	req := fragmentation.Request{MilliCPU: 100, MilliGPU: 600, GPUCount: 1}
+
+	_, err := score(node, req)
+
+	if !errors.Is(err, fgd.ErrDoesNotFit) {
+		t.Errorf("score error = %v, want fgd.ErrDoesNotFit (no GPU of the node has 600 milli left)", err)
+	}
 }
