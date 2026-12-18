@@ -48,6 +48,9 @@ func SchedulerOptions(schedulerName string, rule tiebreak.Rule) (frameworkruntim
 const (
 	gpuCapacityMilli = 1000
 
+	percentOfCapacity    = 100
+	percentPerScorePoint = 10
+
 	idleNodeScore = 33
 	idleGPUScore  = 50
 	maxScore      = 100
@@ -69,11 +72,11 @@ func score(node fragmentation.NodeState, req fragmentation.Request) (int64, erro
 		return max(idleGPUScore-int64(idleToUse), idleNodeScore), nil
 	}
 
-	var freeRatio int64
+	var freePercent int64
 	for _, free := range toUse {
-		freeRatio += free * 100 / gpuCapacityMilli
+		freePercent += free * percentOfCapacity / gpuCapacityMilli
 	}
-	return max(maxScore-freeRatio/10, idleGPUScore), nil
+	return max(maxScore-freePercent/percentPerScorePoint, idleGPUScore), nil
 }
 
 func idleGPUs(free []int64) int {
