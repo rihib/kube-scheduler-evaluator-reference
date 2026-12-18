@@ -10,7 +10,16 @@ import (
 )
 
 type node struct {
-	capacity map[string]int64
+	capacity  map[string]int64
+	allocated map[string]int64
+}
+
+func (n *node) free(name string) int64 { return n.capacity[name] - n.allocated[name] }
+
+func (n *node) allocate(m map[string]int64) {
+	for k, v := range m {
+		n.allocated[k] += v
+	}
 }
 
 type request struct {
@@ -18,7 +27,7 @@ type request struct {
 }
 
 func (n *node) fits(r request) bool {
-	return n.capacity["cpu"] >= r.cpu && n.capacity["memory"] >= r.memory
+	return n.free("cpu") >= r.cpu && n.free("memory") >= r.memory
 }
 
 type replay struct {
@@ -67,7 +76,7 @@ func (r *replay) apply(tr transitionlog.Line) error {
 		if err != nil {
 			return fmt.Errorf("node %s: %w", tr.ComponentID, err)
 		}
-		r.nodes[tr.ComponentID] = &node{capacity: m}
+		r.nodes[tr.ComponentID] = &node{capacity: m, allocated: map[string]int64{}}
 	case tr.Operation == "create_task" && tr.State == "instance_status":
 		request, err := requestOf(tr)
 		if err != nil {
@@ -75,7 +84,12 @@ func (r *replay) apply(tr transitionlog.Line) error {
 		}
 		r.tasks[tr.TaskID] = request
 	case tr.Operation == "assign_node" && tr.State == "allocated_resource":
+		m, err := transitionlog.ParseResourceMap(tr.After)
+		if err != nil {
+			return fmt.Errorf("node %s: %w", tr.ComponentID, err)
+		}
 		r.ranks = append(r.ranks, rankOf(r.nodes, r.tasks[tr.TaskID], tr.ComponentID))
+		r.nodes[tr.ComponentID].allocate(m)
 	}
 	return nil
 }
