@@ -100,3 +100,50 @@ func TestScore_ACPUOnlyRequestScoresZeroOnEveryNode(t *testing.T) {
 		})
 	}
 }
+
+func TestScore_AScoreNeverFallsBelowTheFloorOfItsTierHoweverManyGPUsThereAre(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		node fragmentation.NodeState
+		req  fragmentation.Request
+		want int64
+	}{
+		{
+			name: "20 idle GPUs score 20, not 33 - 20 = 13",
+			node: fragmentation.NodeState{MilliCPUFree: 1000, GPUFreeMilli: idleGPUsOf(20)},
+			req:  fragmentation.Request{MilliCPU: 100, MilliGPU: 1000, GPUCount: 1},
+			want: 20,
+		},
+		{
+			name: "18 idle GPUs taken beside a GPU in use score 33, not 50 - 18 = 32",
+			node: fragmentation.NodeState{MilliCPUFree: 1000, GPUFreeMilli: append(gpus(300), idleGPUsOf(18)...)},
+			req:  fragmentation.Request{MilliCPU: 100, MilliGPU: 1000, GPUCount: 18},
+			want: 33,
+		},
+		{
+			name: "six GPUs in use with 900 milli left each score 50, not 100 - 54 = 46",
+			node: fragmentation.NodeState{MilliCPUFree: 1000, GPUFreeMilli: gpus(900, 900, 900, 900, 900, 900)},
+			req:  fragmentation.Request{MilliCPU: 100, MilliGPU: 100, GPUCount: 6},
+			want: 50,
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := score(c.node, c.req)
+
+			if err != nil {
+				t.Fatalf("score error = %v, want nil", err)
+			}
+			if got != c.want {
+				t.Errorf("score = %d, want %d", got, c.want)
+			}
+		})
+	}
+}
+
+func idleGPUsOf(n int) []int64 {
+	idle := make([]int64, n)
+	for i := range idle {
+		idle[i] = 1000
+	}
+	return idle
+}
