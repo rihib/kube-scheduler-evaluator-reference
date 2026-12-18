@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -72,6 +73,9 @@ func countPlacements(logText, scorer string) (placementCounts, error) {
 			topCounts = append(topCounts, top)
 			delete(scoresOfPod, pod)
 		}
+	}
+	if counts.placements == 0 {
+		return placementCounts{}, errors.New("the log has no placement (no line of a pod being bound)")
 	}
 	counts.medianTopScoredNodes = median(topCounts)
 	return counts, nil
