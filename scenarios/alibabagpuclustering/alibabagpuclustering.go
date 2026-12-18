@@ -12,6 +12,7 @@ const (
 	maxSpecGPUMilli = 8000
 	maxScore        = 100
 	noGPUPodScore   = maxScore / 4
+	mixedTagScore   = maxScore * 2 / 4
 	onlyOwnTagScore = maxScore * 3 / 4
 )
 
@@ -26,8 +27,11 @@ func score(node fragmentation.NodeState, req fragmentation.Request) (int64, erro
 	for _, pod := range node.GPUPods {
 		tags[tag(pod)] = true
 	}
-	if tags[tag(req)] && len(tags) == 1 {
-		return bonus + onlyOwnTagScore, nil
+	if tags[tag(req)] {
+		if len(tags) == 1 {
+			return bonus + onlyOwnTagScore, nil
+		}
+		return bonus + mixedTagScore, nil
 	}
 	return bonus + noGPUPodScore, nil
 }
