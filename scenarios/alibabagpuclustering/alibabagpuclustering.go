@@ -17,6 +17,9 @@ const (
 )
 
 func score(node fragmentation.NodeState, req fragmentation.Request) (int64, error) {
+	if req.GPUCount == 0 {
+		return 0, nil
+	}
 	var left int64
 	for _, free := range node.GPUFreeMilli {
 		left += free
