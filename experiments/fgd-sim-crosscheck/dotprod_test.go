@@ -62,3 +62,30 @@ func TestRun_DotProdPutsASharedGPUPodOnAGPUWhoseFreeShareIsExactlyWhatItAsksFor(
 		t.Errorf("allocations in the order the pods were tried (700, then 300 milli) = %v, want %v (the 300 milli pod takes GPU 0, whose 300 milli free is exactly what it asks for, not the idle GPU 1)", allocations, want)
 	}
 }
+
+func TestRun_DotProdRandomTieBreakPlacesTheFirstPodOnANodeOtherThanTheSmallestNameAmongEqualScores(t *testing.T) {
+	run := runScheduler(t, "dotprod-random-tie-break", identicalGPUNodes(250), wholeGPUPods(1), "5", "0.02")
+
+	got := placements(run)
+
+	if len(got) == 0 {
+		t.Fatalf("no pod was placed")
+	}
+	if smallest := smallestNodeName(run); got[0] == smallest {
+		t.Errorf("the first pod was placed on %q, the node with the smallest name, want a node drawn at random among the 250 nodes that score alike", smallest)
+	}
+}
+
+func TestRun_DotProdRandomTieBreakWritesARecordWhoseHeaderTellsItFromDotProd(t *testing.T) {
+	random := runScheduler(t, "dotprod-random-tie-break", identicalGPUNodes(2), wholeGPUPods(1), "5", "0.5")
+	plain := runScheduler(t, "dotprod", identicalGPUNodes(2), wholeGPUPods(1), "5", "0.5")
+
+	got, plainProfile := nested(random.header, "scheduler", "profile"), nested(plain.header, "scheduler", "profile")
+
+	if got != "DotProdRandomTieBreak" {
+		t.Errorf("scheduler profile = %v, want DotProdRandomTieBreak", got)
+	}
+	if plainProfile != "DotProd" {
+		t.Errorf("DotProd's scheduler profile = %v, want DotProd", plainProfile)
+	}
+}
