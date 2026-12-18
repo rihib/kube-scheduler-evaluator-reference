@@ -32,7 +32,7 @@ func run(args []string, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "tierate: %v\n", err)
 		return 1
 	}
-	counts := countPlacements(string(logText))
+	counts := countPlacements(string(logText), *scorer)
 	if err := writeCountsCSV(*outputPath, *scorer, counts); err != nil {
 		fmt.Fprintf(stderr, "tierate: %v\n", err)
 		return 1

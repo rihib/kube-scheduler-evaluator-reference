@@ -36,13 +36,16 @@ func fieldsOf(line string) map[string]string {
 	return fields
 }
 
-func countPlacements(logText string) placementCounts {
+func countPlacements(logText, scorer string) placementCounts {
 	var counts placementCounts
 	scores := map[string]int{}
 	for _, line := range strings.Split(logText, "\n") {
 		switch {
 		case strings.Contains(line, scoredMessage):
 			fields := fieldsOf(line)
+			if fields["plugin"] != scorer {
+				continue
+			}
 			score, _ := strconv.Atoi(fields["score"])
 			scores[fields["node"]] = score
 		case strings.Contains(line, boundMessage):
