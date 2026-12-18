@@ -109,3 +109,14 @@ func TestRun_GpuClusteringKeepsAPodOffANodeThatHoldsAGPUPodOfAnotherKind(t *test
 		t.Errorf("placements = %v, want the first pod on x-two-gpus and the second on y-eight-gpus (the first pod leaves x-two-gpus holding one kind of GPU pod, so a pod of the other kind scores 21 or 20 there, the share of its GPUs in use alone, and 25 on the idle y-eight-gpus; ignoring the kind it would score 46 or 45 on x-two-gpus)", got)
 	}
 }
+
+func TestRun_GpuClusteringPlacesACPUOnlyPodOnTheNodeWithTheSmallestName(t *testing.T) {
+	nodes := nodeWithCPUAndGPUs("a-eight-gpus", 64000, 8) + nodeWithCPUAndGPUs("b-one-gpu", 64000, 1)
+
+	run := runScheduler(t, "gpuclustering", nodes, cpuOnlyPod("cpu-only")+"---\n"+gpuPods(1, 400), "1", "0.5")
+
+	got := nodeOfTaskInGroup(run, "cpu-only")
+	if smallest := smallestNodeName(run); got != smallest {
+		t.Errorf("the CPU-only pod was placed on %q, want %q (every node scores a CPU-only pod 0, where the node with fewer GPUs would score higher otherwise, so the node with the smallest name takes it)", got, smallest)
+	}
+}
