@@ -113,6 +113,9 @@ func Run(ctx context.Context, p Params) int {
 	if p.Iterations < 1 {
 		return fail(2, "iterations must be at least 1, got %d", p.Iterations)
 	}
+	if p.SchedulerLogVerbosity < 0 {
+		return fail(2, "scheduler log verbosity must be 0 or greater, got %d", p.SchedulerLogVerbosity)
+	}
 	selected, code, err := p.selectSchedulers()
 	if err != nil {
 		return fail(code, "%v", err)
