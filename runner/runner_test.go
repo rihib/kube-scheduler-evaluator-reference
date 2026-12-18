@@ -825,6 +825,24 @@ func TestRun_TheAlibabaBestFitSchedulersAreNotOnesEveryExperimentCanChoose(t *te
 	}
 }
 
+func TestRun_TheAlibabaGpuPackingSchedulersAreNotOnesEveryExperimentCanChoose(t *testing.T) {
+	for _, name := range []string{"gpupacking", "gpupacking-random-tie-break"} {
+		t.Run(name, func(t *testing.T) {
+			store := &fakeRecordStore{}
+			var stderr bytes.Buffer
+
+			code := Run(context.Background(), baseParams(store, &stderr, name))
+
+			if code != 2 || len(store.runs) != 0 {
+				t.Errorf("exit code = %d, runs = %d, want 2 and no run (stderr: %s)", code, len(store.runs), stderr.String())
+			}
+			if !strings.Contains(stderr.String(), name) {
+				t.Errorf("stderr = %q, want it to name %s", stderr.String(), name)
+			}
+		})
+	}
+}
+
 func TestRun_TheAlibabaDotProdSchedulersAreNotOnesEveryExperimentCanChoose(t *testing.T) {
 	for _, name := range []string{"dotprod", "dotprod-random-tie-break"} {
 		t.Run(name, func(t *testing.T) {
