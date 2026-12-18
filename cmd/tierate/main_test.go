@@ -256,3 +256,14 @@ func TestRun_ALogLineLongerThanAnyBufferStillLetsThePlacementsAroundItBeCounted(
 
 	requireCounts(t, code, stderr, row, map[string]string{"placements": "1", "tied_placements": "1"})
 }
+
+func TestRun_AScoreOfANodeFromAnEarlierAttemptThatFailedDoesNotCountWhenThePodIsScoredAgain(t *testing.T) {
+	log := (&logBuilder{}).
+		scored("p1", scorer, "n1", 5).scored("p1", scorer, "n2", 5).scored("p1", scorer, "n3", 10).
+		scored("p1", scorer, "n1", 10).scored("p1", scorer, "n2", 4).
+		bound("p1", "n1", 2)
+
+	code, stderr, row := runTierate(t, log.text())
+
+	requireCounts(t, code, stderr, row, map[string]string{"placements": "1", "tied_placements": "0", "median_top_scored_nodes": "1"})
+}
