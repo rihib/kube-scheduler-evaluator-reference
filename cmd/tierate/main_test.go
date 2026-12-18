@@ -1,0 +1,93 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const scorer = "BestFitScore"
+
+type logBuilder struct {
+	lines []string
+}
+
+func (l *logBuilder) scored(pod, plugin, node string, score int) *logBuilder {
+	l.lines = append(l.lines, fmt.Sprintf(`I1219 04:57:09.849516   19460 schedule_one.go:794] "Plugin scored node for pod" pod=%q plugin=%q node=%q score=%d`, "ns/"+pod, plugin, node, score))
+	return l
+}
+
+func (l *logBuilder) finalScore(pod, node string, score int) *logBuilder {
+	l.lines = append(l.lines, fmt.Sprintf(`I1219 04:57:09.849605   19460 schedule_one.go:861] "Calculated node's final score for pod" pod=%q node=%q score=%d`, "ns/"+pod, node, score))
+	return l
+}
+
+func (l *logBuilder) bound(pod, node string, feasible int) *logBuilder {
+	l.lines = append(l.lines, fmt.Sprintf(`I1219 04:57:09.849973   19460 schedule_one.go:325] "Successfully bound pod to node" pod=%q node=%q evaluatedNodes=5 feasibleNodes=%d`, "ns/"+pod, node, feasible))
+	return l
+}
+
+func (l *logBuilder) text() string { return strings.Join(l.lines, "\n") + "\n" }
+
+func writeTempFile(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("failed to write %s: %v", path, err)
+	}
+	return path
+}
+
+func runTierate(t *testing.T, log string) (code int, stderr string, row map[string]string) {
+	t.Helper()
+	logPath := writeTempFile(t, "kube-scheduler.log", log)
+	outputPath := filepath.Join(t.TempDir(), "out", "ties.csv")
+
+	var errBuf bytes.Buffer
+	code = run([]string{"--log=" + logPath, "--scorer=" + scorer, "--output=" + outputPath}, &errBuf)
+	content, err := os.ReadFile(outputPath)
+	if err != nil {
+		return code, errBuf.String(), nil
+	}
+	lines := strings.Split(strings.TrimRight(string(content), "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("output = %q, want a header and one row", content)
+	}
+	row = map[string]string{}
+	header, values := strings.Split(lines[0], ","), strings.Split(lines[1], ",")
+	for i, name := range header {
+		row[name] = values[i]
+	}
+	return code, errBuf.String(), row
+}
+
+func requireCounts(t *testing.T, code int, stderr string, row map[string]string, want map[string]string) {
+	t.Helper()
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	if row == nil {
+		t.Fatalf("no output was written")
+	}
+	for name, value := range want {
+		if row[name] != value {
+			t.Errorf("%s = %q, want %q (row: %v)", name, row[name], value, row)
+		}
+	}
+}
+
+func TestRun_APlacementWhoseHighestScoreOneNodeHadIsCountedAsNotTied(t *testing.T) {
+	log := (&logBuilder{}).
+		scored("p1", scorer, "n1", 10).scored("p1", scorer, "n2", 8).scored("p1", scorer, "n3", 5).
+		bound("p1", "n1", 3)
+
+	code, stderr, row := runTierate(t, log.text())
+
+	requireCounts(t, code, stderr, row, map[string]string{
+		"scorer": scorer, "placements": "1", "single_candidate_placements": "0",
+		"tied_placements": "0", "tie_rate": "0", "median_top_scored_nodes": "1",
+	})
+}
