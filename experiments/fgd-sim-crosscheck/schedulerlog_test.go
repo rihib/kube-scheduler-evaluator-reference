@@ -39,3 +39,20 @@ func TestRun_SchedulerLogVerbosityTenMakesTheKubeSchedulerLogTheScoreEveryPlugin
 		t.Errorf("the kube-scheduler's log (%d bytes) has no line of BestFit's score plugin scoring a node", len(got))
 	}
 }
+
+func TestRun_ARunAfterOneWithSchedulerLogVerbosityLogsNoScoresWhenItGivesNoVerbosity(t *testing.T) {
+	logged := captureKubeSchedulerLog(t)
+	if _, code, stderr := runOnSmallInput(t, "--schedulers=bestfit", "--scheduler-log-verbosity=10"); code != 0 {
+		t.Fatalf("the run with verbosity: exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	before := len(logged())
+
+	_, code, stderr := runOnSmallInput(t, "--schedulers=bestfit")
+
+	if code != 0 {
+		t.Fatalf("the run without verbosity: exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	if got := logged()[before:]; strings.Contains(got, scoredNodeLine) {
+		t.Errorf("the second run logged a plugin scoring a node although it gave no verbosity (%d bytes logged by it)", len(got))
+	}
+}
