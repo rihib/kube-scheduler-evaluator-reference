@@ -103,3 +103,26 @@ func TestRun_APlacementWhoseHighestScoreTwoNodesSharedIsCountedAsTiedWithTwoTopS
 		"placements": "1", "tied_placements": "1", "tie_rate": "1", "median_top_scored_nodes": "2",
 	})
 }
+
+func TestRun_ANodeScoreOfAnotherPluginThatBreaksTheTieAndTheTotalScoreDoNotMakeAPlacementNotTied(t *testing.T) {
+	log := (&logBuilder{}).
+		scored("p1", scorer, "n1", 10).scored("p1", scorer, "n2", 10).scored("p1", scorer, "n3", 5).
+		scored("p1", "TieBreakRankHigh", "n1", 0).scored("p1", "TieBreakRankHigh", "n2", 1).scored("p1", "TieBreakRankHigh", "n3", 2).
+		finalScore("p1", "n1", 1000000).finalScore("p1", "n2", 1000001).finalScore("p1", "n3", 500002).
+		bound("p1", "n2", 3)
+
+	code, stderr, row := runTierate(t, log.text())
+
+	requireCounts(t, code, stderr, row, map[string]string{"tied_placements": "1", "median_top_scored_nodes": "2"})
+}
+
+func TestRun_ATieOfAnotherPluginThatTheSchedulersOwnScoreDoesNotShareIsNotCountedAsTied(t *testing.T) {
+	log := (&logBuilder{}).
+		scored("p1", scorer, "n1", 10).scored("p1", scorer, "n2", 8).scored("p1", scorer, "n3", 5).
+		scored("p1", "TieBreakRankHigh", "n1", 0).scored("p1", "TieBreakRankHigh", "n2", 0).scored("p1", "TieBreakRankHigh", "n3", 0).
+		bound("p1", "n1", 3)
+
+	code, stderr, row := runTierate(t, log.text())
+
+	requireCounts(t, code, stderr, row, map[string]string{"tied_placements": "0", "median_top_scored_nodes": "1"})
+}
