@@ -55,4 +55,18 @@ func SchedulerOptions(schedulerName string) (frameworkruntime.Registry, []schedu
 	return registry, append([]scheduler.Option{scheduler.WithProfiles(profile)}, rule.SchedulerOptions()...), nil
 }
 
-func normalize(scores []int64) {}
+func normalize(scores []int64) {
+	highest, lowest := scores[0], scores[0]
+	for _, s := range scores {
+		highest = max(highest, s)
+		lowest = min(lowest, s)
+	}
+	oldRange := highest - lowest
+	for i, s := range scores {
+		if oldRange == 0 {
+			scores[i] = 0
+		} else {
+			scores[i] = (s - lowest) * maxScore / oldRange
+		}
+	}
+}
