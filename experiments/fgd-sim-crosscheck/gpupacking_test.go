@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -61,5 +62,17 @@ func TestRun_GpuPackingPlacesAPodOnTheNodeWithTheSmallestNameAmongEqualScoresOfM
 	}
 	if smallest := smallestNodeName(run); got[0] != smallest {
 		t.Errorf("the first pod was placed on %q, want %q (the node with the smallest name among the 250 that score alike)", got[0], smallest)
+	}
+}
+
+func TestRun_GpuPackingPutsASharedGPUPodOnAGPUWhoseFreeShareIsExactlyWhatItAsksFor(t *testing.T) {
+	allocations := allocationsOnOneNode(t, "gpupacking", 2, []gpuPod{{"p700", 1, 700}, {"p300", 1, 300}}, "2", "0.5")
+
+	want := []any{
+		map[string]any{"cpu": "1", "gpu#0": "700", "memory": "1Gi"},
+		map[string]any{"cpu": "1", "gpu#0": "300", "memory": "1Gi"},
+	}
+	if !reflect.DeepEqual(allocations, want) {
+		t.Errorf("allocations in the order the pods were tried (700, then 300 milli) = %v, want %v (the 300 milli pod takes GPU 0, whose 300 milli free is exactly what it asks for, not the idle GPU 1)", allocations, want)
 	}
 }
