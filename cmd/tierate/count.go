@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
@@ -37,7 +38,7 @@ func fieldsOf(line string) map[string]string {
 	return fields
 }
 
-func countPlacements(logText, scorer string) placementCounts {
+func countPlacements(logText, scorer string) (placementCounts, error) {
 	var counts placementCounts
 	var topCounts []int
 	scoresOfPod := map[string]map[string]int{}
@@ -62,6 +63,8 @@ func countPlacements(logText, scorer string) placementCounts {
 			if fields["feasibleNodes"] == "1" {
 				counts.singleCandidate++
 				top = 1
+			} else if top == 0 {
+				return placementCounts{}, fmt.Errorf("pod %s was placed among %s nodes but the log has no line of the plugin %s scoring a node for it", pod, fields["feasibleNodes"], scorer)
 			}
 			if top > 1 {
 				counts.tied++
@@ -71,7 +74,7 @@ func countPlacements(logText, scorer string) placementCounts {
 		}
 	}
 	counts.medianTopScoredNodes = median(topCounts)
-	return counts
+	return counts, nil
 }
 
 func median(values []int) float64 {
