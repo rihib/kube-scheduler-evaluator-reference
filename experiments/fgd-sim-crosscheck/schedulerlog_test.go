@@ -40,7 +40,7 @@ func TestRun_SchedulerLogVerbosityTenMakesTheKubeSchedulerLogTheScoreEveryPlugin
 	}
 }
 
-func TestRun_ARunAfterOneWithSchedulerLogVerbosityLogsNoScoresWhenItGivesNoVerbosity(t *testing.T) {
+func TestRun_SchedulerLogVerbosityOfOneRunDoesNotCarryOverToTheNextRun(t *testing.T) {
 	logged := captureKubeSchedulerLog(t)
 	if _, code, stderr := runOnSmallInput(t, "--schedulers=bestfit", "--scheduler-log-verbosity=10"); code != 0 {
 		t.Fatalf("the run with verbosity: exit code = %d, want 0 (stderr: %s)", code, stderr)
