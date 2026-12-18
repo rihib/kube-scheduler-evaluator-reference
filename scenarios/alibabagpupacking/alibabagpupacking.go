@@ -15,6 +15,9 @@ const (
 )
 
 func score(node fragmentation.NodeState, req fragmentation.Request) (int64, error) {
+	if req.GPUCount == 0 {
+		return 0, nil
+	}
 	if idleGPUs(node.GPUFreeMilli) == len(node.GPUFreeMilli) {
 		return allIdleNodeCeiling - int64(len(node.GPUFreeMilli)), nil
 	}
