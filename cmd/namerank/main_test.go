@@ -289,3 +289,16 @@ func TestRun_ASingleFittingNodeRanksZero(t *testing.T) {
 
 	wantResult(t, got, 1, 0, 0)
 }
+
+func TestRun_ANodeWithoutEnoughMemoryIsNotACandidate(t *testing.T) {
+	record := newRecord().
+		registerNode("n0", `{"cpu":"4","memory":"1Mi"}`).
+		registerNode("n1", roomy).
+		registerNode("n2", roomy).
+		createTask("i1", "t1", `{"cpu":"1","memory":"2Mi"}`, "").
+		bind("i1", "t1", "n2", usedOne)
+
+	got := mustRun(t, record)
+
+	wantResult(t, got, 1, 0.5, 0.5)
+}
