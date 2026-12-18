@@ -302,3 +302,15 @@ func TestRun_ANodeWithoutEnoughMemoryIsNotACandidate(t *testing.T) {
 
 	wantResult(t, got, 1, 0.5, 0.5)
 }
+
+func TestRun_ANodeFilledByEarlierPlacementsIsNotACandidate(t *testing.T) {
+	record := newRecord().
+		registerNode("n0", `{"cpu":"1","memory":"4Mi"}`).
+		registerNode("n1", roomy).
+		createTask("i1", "t1", onePod, "").bind("i1", "t1", "n0", usedOne).
+		createTask("i2", "t2", onePod, "").bind("i2", "t2", "n1", usedOne)
+
+	got := mustRun(t, record)
+
+	wantResult(t, got, 2, 0, 0)
+}
