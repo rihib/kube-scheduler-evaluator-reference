@@ -28,7 +28,8 @@ const (
 	Profile = "GpuClustering"
 	Name    = "gpuclustering"
 
-	NameRandomTieBreak = "gpuclustering-random-tie-break"
+	ProfileRandomTieBreak = "GpuClusteringRandomTieBreak"
+	NameRandomTieBreak    = "gpuclustering-random-tie-break"
 
 	scoreName = "GpuClusteringScore"
 )
