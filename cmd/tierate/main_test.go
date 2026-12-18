@@ -267,3 +267,37 @@ func TestRun_AScoreOfANodeFromAnEarlierAttemptThatFailedDoesNotCountWhenThePodIs
 
 	requireCounts(t, code, stderr, row, map[string]string{"placements": "1", "tied_placements": "0", "median_top_scored_nodes": "1"})
 }
+
+func TestRun_ALogFileThatDoesNotExistIsAnErrorThatNamesItAndWritesNothing(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "missing.log")
+	outputPath := filepath.Join(t.TempDir(), "ties.csv")
+
+	var stderr bytes.Buffer
+	code := run([]string{"--log=" + logPath, "--scorer=" + scorer, "--output=" + outputPath}, &stderr)
+
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1 (stderr: %s)", code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), logPath) {
+		t.Errorf("stderr = %q, want it to name %s", stderr.String(), logPath)
+	}
+	if _, err := os.Stat(outputPath); err == nil {
+		t.Errorf("%s was written although the log could not be read", outputPath)
+	}
+}
+
+func TestRun_AnOutputPathThatCannotBeWrittenIsAnErrorThatNamesIt(t *testing.T) {
+	logPath := writeTempFile(t, "kube-scheduler.log", (&logBuilder{}).bound("p1", "n1", 1).text())
+	notADirectory := writeTempFile(t, "file", "")
+	outputPath := filepath.Join(notADirectory, "ties.csv")
+
+	var stderr bytes.Buffer
+	code := run([]string{"--log=" + logPath, "--scorer=" + scorer, "--output=" + outputPath}, &stderr)
+
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1 (stderr: %s)", code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), outputPath) && !strings.Contains(stderr.String(), notADirectory) {
+		t.Errorf("stderr = %q, want it to name the output path", stderr.String())
+	}
+}
