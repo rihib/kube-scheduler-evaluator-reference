@@ -1,3 +1,18 @@
+// Package alibabagpupacking is GpuPacking: it fills the GPUs already in use first, then
+// the idle GPUs of a node already in use, and an idle node last. A node whose GPUs are all
+// idle scores 33 minus its number of GPUs, a node where the Pod has to take idle GPUs of a
+// node in use scores 50 minus the number of idle GPUs it takes, and a node whose GPUs in
+// use hold the Pod scores 100 minus a tenth of the percentages of free share left on those
+// GPUs; none of the three falls below the floor of its tier (the number of GPUs, 33, 50). A
+// Pod that asks for no GPU scores 0 on every node. It chooses the GPUs of a shared-GPU Pod
+// like the public FGD implementation's -gpusel best does. It is the score of the public
+// implementation run with -GpuPacking.
+//
+// Unlike BestFit and DotProd it does not read the node's CPU or the size of the largest
+// node, and it does not stretch the scores.
+//
+// It reads GPUs from Alibaba's annotations, so it only runs an input in Alibaba's shape,
+// and is not one of the schedulers every experiment can choose from.
 package alibabagpupacking
 
 import (
