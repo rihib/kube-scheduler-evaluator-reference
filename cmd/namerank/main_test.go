@@ -148,3 +148,23 @@ func TestRun_RanksTheChosenNodeByNameAmongTheNodesThePodFits(t *testing.T) {
 
 	wantResult(t, got, 3, 0.25, (0.75+0+0.25)/3)
 }
+
+func TestRun_ReadsTheTransitionsInTheOrderOfTheirSequenceNumbers(t *testing.T) {
+	record := newRecord().
+		registerNode("n0", roomy).registerNode("n1", roomy).
+		createTask("i1", "t1", onePod, "").bind("i1", "t1", "n1", usedOne)
+	shuffled := []string{record.lines[0]}
+	for i := len(record.lines) - 1; i >= 1; i-- {
+		shuffled = append(shuffled, record.lines[i])
+	}
+
+	code, stderr, got := runNamerank(t, strings.Join(shuffled, "\n")+"\n")
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	if got == nil {
+		t.Fatalf("the output was not written")
+	}
+	wantResult(t, got, 1, 0.5, 0.5)
+}
