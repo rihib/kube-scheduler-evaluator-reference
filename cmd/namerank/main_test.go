@@ -406,3 +406,18 @@ func TestRun_APodConstrainedToGPUModelsFitsOnlyNodesOfThoseModels(t *testing.T) 
 
 	wantResult(t, got, 3, 0, 0.5/3)
 }
+
+func TestRun_FailsWhenTheChosenNodeDoesNotFitThePodByTheRecord(t *testing.T) {
+	record := fourRoomyNodes().
+		createTask("i1", "t1", `{"cpu":"5","memory":"1Mi"}`, "").
+		bind("i1", "t1", "n2", `{"cpu":"0","memory":"0"}`)
+
+	code, stderr, _ := runNamerank(t, record.text())
+
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "n2") || !strings.Contains(stderr, "does not fit") {
+		t.Errorf("stderr = %q, want a message that the chosen node n2 does not fit", stderr)
+	}
+}
