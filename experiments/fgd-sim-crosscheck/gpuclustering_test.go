@@ -75,3 +75,17 @@ func TestRun_GpuClusteringRandomTieBreakPlacesTheFirstPodOnANodeOtherThanTheSmal
 		t.Errorf("the first pod was placed on %q, the node with the smallest name, want a node drawn at random among the 250 nodes that score alike", smallest)
 	}
 }
+
+func TestRun_GpuClusteringRandomTieBreakWritesARecordWhoseHeaderTellsItFromGpuClustering(t *testing.T) {
+	random := runScheduler(t, "gpuclustering-random-tie-break", identicalGPUNodes(2), wholeGPUPods(1), "5", "0.5")
+	plain := runScheduler(t, "gpuclustering", identicalGPUNodes(2), wholeGPUPods(1), "5", "0.5")
+
+	got, plainProfile := nested(random.header, "scheduler", "profile"), nested(plain.header, "scheduler", "profile")
+
+	if got != "GpuClusteringRandomTieBreak" {
+		t.Errorf("scheduler profile = %v, want GpuClusteringRandomTieBreak", got)
+	}
+	if plainProfile != "GpuClustering" {
+		t.Errorf("GpuClustering's scheduler profile = %v, want GpuClustering", plainProfile)
+	}
+}
