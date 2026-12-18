@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func nodeWithCPUAndGPUs(name string, cpuMilli, gpus int) string {
@@ -65,5 +67,30 @@ func TestRun_BestFitPutsASharedGPUPodOnAGPUWhoseFreeShareIsExactlyWhatItAsksFor(
 	}
 	if !reflect.DeepEqual(allocations, want) {
 		t.Errorf("allocations in the order the pods were tried (700, then 300 milli) = %v, want %v (the 300 milli pod takes GPU 0, whose 300 milli free is exactly what it asks for, not the idle GPU 1)", allocations, want)
+	}
+}
+
+func TestRun_BestFitStillPlacesAPodWhenTheNodesAreLargerThanTheSizeItsScoreAssumes(t *testing.T) {
+	nodes := nodeWithCPUAndGPUs("a-huge", 512000, 1) + nodeWithCPUAndGPUs("b-large", 300000, 1)
+	nodesPath, podsPath := writeFile(t, "openb_nodes.yaml", nodes), writeFile(t, "openb_pods.yaml", wholeGPUPods(1))
+	store := &fakeRecordStore{}
+	var stdout, stderr bytes.Buffer
+	finished := make(chan int, 1)
+
+	go func() {
+		finished <- run([]string{"run", "--nodes=" + nodesPath, "--pods=" + podsPath, "--seed=5", "--inflation=0.5", "--schedulers=bestfit"}, &stdout, &stderr, store.factory, fakeCommit)
+	}()
+
+	select {
+	case code := <-finished:
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("the run did not finish in 20 seconds: a score below 0 or above 100 makes kube-scheduler fail every attempt to place the pod")
+	}
+	got := placements(store.runs[0])
+	if len(got) != 1 || !strings.HasSuffix(got[0], "b-large") {
+		t.Errorf("placements = %v, want the pod on b-large (the node with the least CPU left)", got)
 	}
 }
