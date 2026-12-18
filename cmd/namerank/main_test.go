@@ -378,3 +378,15 @@ func TestRun_AGPUPodFitsOnlyNodesWithEnoughFreeGPUShare(t *testing.T) {
 
 	wantResult(t, got, 3, 0, 0.5/3)
 }
+
+func TestRun_AMultiGPUPodNeedsWholeIdleGPUsEvenWhenEachShareIsSmall(t *testing.T) {
+	record := newRecord().
+		registerNode("n0", `{"cpu":"4","memory":"4Mi","gpu#0":"500","gpu#1":"500"}`).
+		registerNode("n1", twoGPUs).
+		createTask("i1", "t1", onePod, `{"gpu":{"shares":["500","500"]}}`).
+		bind("i1", "t1", "n1", `{"cpu":"1","memory":"1Mi","gpu#0":"500","gpu#1":"500"}`)
+
+	got := mustRun(t, record)
+
+	wantResult(t, got, 1, 0, 0)
+}
