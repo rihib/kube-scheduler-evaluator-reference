@@ -198,3 +198,28 @@ func TestRun_FailsWhenTheRecordDoesNotExist(t *testing.T) {
 		t.Errorf("stderr = %q, want a message naming the record", stderr.String())
 	}
 }
+
+func TestRun_FailsOnALineThatIsNotJSON(t *testing.T) {
+	record := newRecord().registerNode("n0", roomy)
+	record.lines = append(record.lines, "{not json")
+
+	code, stderr, _ := runNamerank(t, record.text())
+
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "line 3 is not valid JSON") {
+		t.Errorf("stderr = %q, want a message naming line 3", stderr)
+	}
+}
+
+func TestRun_FailsOnAnEmptyRecord(t *testing.T) {
+	code, stderr, _ := runNamerank(t, "")
+
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "record is empty") {
+		t.Errorf("stderr = %q, want a message that the record is empty", stderr)
+	}
+}
