@@ -157,7 +157,11 @@ func (r *replay) apply(tr transitionlog.Line) error {
 		if err != nil {
 			return fmt.Errorf("node %s: %w", tr.ComponentID, err)
 		}
-		r.ranks = append(r.ranks, rankOf(r.nodes, r.tasks[tr.TaskID], tr.ComponentID))
+		rank, err := rankOf(r.nodes, r.tasks[tr.TaskID], tr.ComponentID)
+		if err != nil {
+			return fmt.Errorf("task %s: %w", tr.TaskID, err)
+		}
+		r.ranks = append(r.ranks, rank)
 		r.nodes[tr.ComponentID].allocate(m)
 	}
 	return nil
@@ -172,7 +176,7 @@ func (r *replay) nodeOf(id string) *node {
 	return n
 }
 
-func rankOf(nodes map[string]*node, r request, chosen string) float64 {
+func rankOf(nodes map[string]*node, r request, chosen string) (float64, error) {
 	var names []string
 	for name, n := range nodes {
 		if n.fits(r) {
@@ -180,7 +184,11 @@ func rankOf(nodes map[string]*node, r request, chosen string) float64 {
 		}
 	}
 	sort.Strings(names)
-	return float64(sort.SearchStrings(names, chosen)) / float64(len(names))
+	index := sort.SearchStrings(names, chosen)
+	if index == len(names) || names[index] != chosen {
+		return 0, fmt.Errorf("the chosen node %s does not fit the Pod by the record", chosen)
+	}
+	return float64(index) / float64(len(names)), nil
 }
 
 func summarize(ranks []float64) (median, mean string) {
