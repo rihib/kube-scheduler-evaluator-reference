@@ -61,7 +61,20 @@ python3 scripts/generate_config_and_run.py -d <dir> -e -b -f <path of openb_pod_
   two; the placements are not compared, since the original simulator's Random does not place the same
   pods the same way twice.
 
-In both logs the working directory of the run is written as `/work`.
+BestFit, with the flags the simulator's `generate_run_scripts.py` gives it, and the fork run with the tie-break setting:
+
+```
+# original simulator (8f3d641, code unchanged)
+python3 scripts/generate_config_and_run.py -d <dir> -e -b -f <path of openb_pod_list_small> \
+  -BestFit 1000 -tune 1.3 -tuneseed 42 --shuffle-pod=true -y <dir>/snapshot/yaml
+# fork (0ee7143), BestFit that breaks ties at random
+python3 scripts/generate_config_and_run.py -d <dir> -e -b -f <path of openb_pod_list_small> \
+  -BestFit 1000 --tie-break random -tune 1.3 -tuneseed 42 --shuffle-pod=true -y <dir>/snapshot/yaml
+```
+
+- `original/bestfit/` (8f3d641) and `original/bestfit-random-tie-break/` (the fork): `log.txt` (the time stamps of the lines dropped) and `pod-snapshot.yaml`, each run from a directory that holds only the pod file and the node file of `openb_pod_list_small`. The tests compare `original/bestfit` with the evaluator's BestFit; like `original/random`, `original/bestfit-random-tie-break` is only checked to be convertible.
+
+In every log the working directory of the run is written as `/work`.
 
 ## Second node list
 

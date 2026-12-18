@@ -82,6 +82,26 @@ func FirstIdleGPUs(node fragmentation.NodeState, count int) ([]int, error) {
 	return idle, nil
 }
 
+// LeastFreeGPUs chooses the GPUs of req on node the way the public implementation's
+// "best" does: a request for less than one GPU takes the GPU with the least free share
+// that still fits it (the lowest index among equals), and any other request takes the
+// idle GPUs with the smallest indexes. It returns ErrDoesNotFit when node has none.
+func LeastFreeGPUs(node fragmentation.NodeState, req fragmentation.Request) ([]int, error) {
+	if req.GPUCount == 1 && req.MilliGPU < gpuCapacityMilli {
+		best := -1
+		for i, free := range node.GPUFreeMilli {
+			if free >= req.MilliGPU && (best == -1 || free < node.GPUFreeMilli[best]) {
+				best = i
+			}
+		}
+		if best == -1 {
+			return nil, ErrDoesNotFit
+		}
+		return []int{best}, nil
+	}
+	return FirstIdleGPUs(node, req.GPUCount)
+}
+
 func fragmentationScore(before, after float64) int64 {
 	return int64(sigmoid((before-after)/fragmentationSigmoidDivisor) * maxScore)
 }
