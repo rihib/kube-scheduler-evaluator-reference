@@ -111,3 +111,18 @@ func TestScore_IsZeroWhenTheNodeHasLessCPUThanThePodAsksFor(t *testing.T) {
 		t.Errorf("score = %d, want 0", got)
 	}
 }
+
+func TestScore_IsNegativeForANodeFarLargerThanTheLargestNodeTheScoreIsSizedFor(t *testing.T) {
+	node := fragmentation.NodeState{MilliCPUFree: 512000, GPUFreeMilli: gpus(1000)}
+	req := fragmentation.Request{MilliCPU: 400000, MilliGPU: 1000, GPUCount: 1}
+
+	got, err := score(node, req)
+
+	if err != nil {
+		t.Fatalf("score error = %v, want nil", err)
+	}
+	// FIXME: pins the original code's behavior on a node larger than 128 cores and 8 GPUs: the dot product exceeds 2, the score is below 0, and kube-scheduler refuses a score outside [0, 100], so a run on such nodes never finishes. The original simulator has no normalization either; BestFit has one.
+	if got != -525 {
+		t.Errorf("score = %d, want -525 (100*(1 - (4*3.125 + 0.125*0.125)/2) truncated toward zero)", got)
+	}
+}
