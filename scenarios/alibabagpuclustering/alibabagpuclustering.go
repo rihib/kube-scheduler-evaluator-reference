@@ -17,6 +17,7 @@ import (
 	"k8s.io/kubernetes/pkg/scheduler"
 	frameworkruntime "k8s.io/kubernetes/pkg/scheduler/framework/runtime"
 
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fragmentation"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tiebreak"
@@ -41,12 +42,11 @@ func SchedulerOptions(schedulerName string, rule tiebreak.Rule) (frameworkruntim
 }
 
 const (
-	gpuCapacityMilli = 1000
-	maxSpecGPUMilli  = 8000
-	maxScore         = 100
-	noGPUPodScore    = maxScore / 4
-	mixedTagScore    = maxScore * 2 / 4
-	onlyOwnTagScore  = maxScore * 3 / 4
+	maxSpecGPUMilli = 8000
+	maxScore        = 100
+	noGPUPodScore   = maxScore / 4
+	mixedTagScore   = maxScore * 2 / 4
+	onlyOwnTagScore = maxScore * 3 / 4
 )
 
 func score(node fragmentation.NodeState, req fragmentation.Request) (int64, error) {
@@ -85,9 +85,9 @@ func score(node fragmentation.NodeState, req fragmentation.Request) (int64, erro
 
 func tag(req fragmentation.Request) (string, error) {
 	switch {
-	case req.GPUCount == 1 && req.MilliGPU < gpuCapacityMilli:
+	case req.GPUCount == 1 && req.MilliGPU < alibaba.GPUMilli:
 		return "share-gpu", nil
-	case req.GPUCount >= 1 && req.MilliGPU == gpuCapacityMilli:
+	case req.GPUCount >= 1 && req.MilliGPU == alibaba.GPUMilli:
 		return fmt.Sprintf("%d-gpu", req.GPUCount), nil
 	}
 	return "", fmt.Errorf("alibabagpuclustering: a Pod that asks for %d GPUs of %d milli each has no tag", req.GPUCount, req.MilliGPU)
