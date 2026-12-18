@@ -16,6 +16,12 @@ type node struct {
 
 func (n *node) free(name string) int64 { return n.capacity[name] - n.allocated[name] }
 
+func (n *node) release(m map[string]int64) {
+	for k, v := range m {
+		n.allocated[k] -= v
+	}
+}
+
 func (n *node) allocate(m map[string]int64) {
 	for k, v := range m {
 		n.allocated[k] += v
@@ -83,6 +89,12 @@ func (r *replay) apply(tr transitionlog.Line) error {
 			return err
 		}
 		r.tasks[tr.TaskID] = request
+	case tr.Operation == "release" && tr.State == "allocated_resource":
+		m, err := transitionlog.ParseResourceMap(tr.Before)
+		if err != nil {
+			return fmt.Errorf("node %s: %w", tr.ComponentID, err)
+		}
+		r.nodes[tr.ComponentID].release(m)
 	case tr.Operation == "assign_node" && tr.State == "allocated_resource":
 		m, err := transitionlog.ParseResourceMap(tr.After)
 		if err != nil {
