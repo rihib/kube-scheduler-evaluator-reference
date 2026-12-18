@@ -223,3 +223,26 @@ func TestRun_FailsOnAnEmptyRecord(t *testing.T) {
 		t.Errorf("stderr = %q, want a message that the record is empty", stderr)
 	}
 }
+
+func TestRun_FailsWhenTheOutputCannotBeWritten(t *testing.T) {
+	dir := t.TempDir()
+	recordPath := filepath.Join(dir, "record.jsonl")
+	if err := os.WriteFile(recordPath, []byte(fourRoomyNodes().text()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	notADirectory := filepath.Join(dir, "file")
+	if err := os.WriteFile(notADirectory, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outputPath := filepath.Join(notADirectory, "rank.csv")
+
+	var stderr bytes.Buffer
+	code := run([]string{"--record=" + recordPath, "--output=" + outputPath}, &stderr)
+
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr.String(), outputPath) {
+		t.Errorf("stderr = %q, want a message naming the output", stderr.String())
+	}
+}
