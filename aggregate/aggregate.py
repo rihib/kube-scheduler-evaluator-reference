@@ -507,6 +507,7 @@ def _read_machine_text(records_dir: str) -> str | None:
     try:
         return path.read_text(encoding="utf-8")
     except FileNotFoundError:
+        print(f"warning: no {MACHINE_FILE_NAME} under {records_dir}; the report has no machine section", file=sys.stderr)
         return ""
     except (OSError, UnicodeDecodeError) as e:
         print(f"error: failed to read the machine description from {path}: {e}", file=sys.stderr)
