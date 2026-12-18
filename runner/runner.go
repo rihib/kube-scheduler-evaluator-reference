@@ -61,6 +61,10 @@ type Params struct {
 	// waiting (the zero value) or reject it.
 	UnschedulablePolicy definition.UnschedulablePolicy
 
+	// SchedulerLogVerbosity is the klog verbosity of the kube-scheduler during Run. Zero
+	// leaves it as it is.
+	SchedulerLogVerbosity int
+
 	// MetricsURL is where metrics are sent. Empty means no metrics are sent.
 	MetricsURL string
 

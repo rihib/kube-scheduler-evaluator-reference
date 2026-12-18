@@ -37,6 +37,7 @@ func runEvaluator(
 	input.register(fs)
 	schedulers := fs.String("schedulers", "fgd,"+alibabanameorder.Name, "comma-separated names of the schedulers to run, in order")
 	outDir := fs.String("out", "records", "directory each run's transition record is written to")
+	fs.Int("scheduler-log-verbosity", 0, "klog verbosity of the kube-scheduler (10 logs the score every plugin gave every node); 0 leaves it as it is")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
