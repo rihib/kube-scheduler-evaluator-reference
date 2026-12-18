@@ -54,8 +54,13 @@ func countPlacements(logText, scorer string) placementCounts {
 			scoresOfPod[pod][fields["node"]] = score
 		case strings.Contains(line, boundMessage):
 			counts.placements++
-			pod := fieldsOf(line)["pod"]
+			fields := fieldsOf(line)
+			pod := fields["pod"]
 			top := topScoredNodes(scoresOfPod[pod])
+			if fields["feasibleNodes"] == "1" {
+				counts.singleCandidate++
+				top = 1
+			}
 			if top > 1 {
 				counts.tied++
 			}
