@@ -2038,5 +2038,14 @@ def test_run_warns_and_leaves_out_the_machine_section_when_there_is_no_machine_t
     assert "warning: no machine.txt under" in capsys.readouterr().err
 
 
+@pytest.mark.integration
+def test_run_fences_the_machine_with_more_backticks_than_its_text_has(tmp_path: Path) -> None:
+    code, report_path = _machine_report(tmp_path, "cpu: Apple M1\n```\nnote\n")
+
+    assert code == 0
+    report = report_path.read_text(encoding="utf-8")
+    assert report.startswith("# 試験の報告\n\n## 流した計算機\n\n````text\ncpu: Apple M1\n```\nnote\n````\n")
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
