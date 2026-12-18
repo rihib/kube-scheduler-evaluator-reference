@@ -264,3 +264,28 @@ func TestRun_FailsOnAnUnknownFlag(t *testing.T) {
 		t.Errorf("stderr = %q, want a message naming the unknown flag", stderr.String())
 	}
 }
+
+func TestRun_ANodeWithoutEnoughCPUIsNotACandidate(t *testing.T) {
+	record := newRecord().
+		registerNode("n0", `{"cpu":"1","memory":"4Mi"}`).
+		registerNode("n1", roomy).
+		registerNode("n2", roomy).
+		createTask("i1", "t1", `{"cpu":"2","memory":"1Mi"}`, "").
+		bind("i1", "t1", "n2", usedOne)
+
+	got := mustRun(t, record)
+
+	wantResult(t, got, 1, 0.5, 0.5)
+}
+
+func TestRun_ASingleFittingNodeRanksZero(t *testing.T) {
+	record := newRecord().
+		registerNode("n0", `{"cpu":"1","memory":"4Mi"}`).
+		registerNode("n1", roomy).
+		createTask("i1", "t1", `{"cpu":"2","memory":"1Mi"}`, "").
+		bind("i1", "t1", "n1", usedOne)
+
+	got := mustRun(t, record)
+
+	wantResult(t, got, 1, 0, 0)
+}
