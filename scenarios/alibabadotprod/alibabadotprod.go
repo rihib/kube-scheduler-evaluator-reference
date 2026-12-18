@@ -49,13 +49,16 @@ const (
 )
 
 func SchedulerOptions(schedulerName string) (frameworkruntime.Registry, []scheduler.Option, error) {
-	rule := tiebreak.Rule{}
+	rule := tiebreak.ByName()
 	profile, err := fgd.GPUShareProfile(schedulerName, rule.ScorePlugins(scoreName))
 	if err != nil {
 		return nil, nil, fmt.Errorf("alibabadotprod.SchedulerOptions: %w", err)
 	}
 	registry := fgd.GPUShareRegistryWithScorer(chooseGPUs, fgd.NodeScorer{Name: scoreName, Score: score})
-	return registry, []scheduler.Option{scheduler.WithProfiles(profile)}, nil
+	for name, factory := range rule.Registry() {
+		registry[name] = factory
+	}
+	return registry, append([]scheduler.Option{scheduler.WithProfiles(profile)}, rule.SchedulerOptions()...), nil
 }
 
 func chooseGPUs(node fragmentation.NodeState, req fragmentation.Request) ([]int, error) {
