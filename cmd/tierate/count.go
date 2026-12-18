@@ -2,6 +2,7 @@ package main
 
 import (
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -38,6 +39,7 @@ func fieldsOf(line string) map[string]string {
 
 func countPlacements(logText, scorer string) placementCounts {
 	var counts placementCounts
+	var topCounts []int
 	scoresOfPod := map[string]map[string]int{}
 	for _, line := range strings.Split(logText, "\n") {
 		switch {
@@ -64,11 +66,25 @@ func countPlacements(logText, scorer string) placementCounts {
 			if top > 1 {
 				counts.tied++
 			}
-			counts.medianTopScoredNodes = float64(top)
+			topCounts = append(topCounts, top)
 			delete(scoresOfPod, pod)
 		}
 	}
+	counts.medianTopScoredNodes = median(topCounts)
 	return counts
+}
+
+func median(values []int) float64 {
+	if len(values) == 0 {
+		return 0
+	}
+	sorted := append([]int(nil), values...)
+	sort.Ints(sorted)
+	middle := len(sorted) / 2
+	if len(sorted)%2 == 1 {
+		return float64(sorted[middle])
+	}
+	return float64(sorted[middle-1]+sorted[middle]) / 2
 }
 
 func topScoredNodes(scores map[string]int) int {
