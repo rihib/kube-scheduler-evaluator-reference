@@ -1,7 +1,6 @@
 package main
 
 import (
-	"slices"
 	"sort"
 	"strconv"
 
@@ -30,7 +29,9 @@ func (r *replay) apply(tr transitionlog.Line) {
 	case tr.Operation == "register_node" && tr.State == "resource_capacity":
 		r.nodes = append(r.nodes, tr.ComponentID)
 	case tr.Operation == "assign_node" && tr.State == "allocated_resource":
-		r.ranks = append(r.ranks, float64(slices.Index(r.nodes, tr.ComponentID))/float64(len(r.nodes)))
+		names := append([]string(nil), r.nodes...)
+		sort.Strings(names)
+		r.ranks = append(r.ranks, float64(sort.SearchStrings(names, tr.ComponentID))/float64(len(names)))
 	}
 }
 
