@@ -1,0 +1,43 @@
+package main
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func nodeWithCPUAndGPUs(name string, cpuMilli, gpus int) string {
+	return fmt.Sprintf("apiVersion: v1\nkind: Node\nmetadata:\n  name: %s\nstatus:\n  capacity:\n    alibabacloud.com/gpu-count: '%d'\n    cpu: %dm\n    memory: 524288Mi\n    pods: '110'\n---\n", name, gpus, cpuMilli)
+}
+
+func TestRun_BestFitPlacesAPodOnTheNodeThatWouldHaveTheLeastCPUAndGPUShareLeft(t *testing.T) {
+	nodes := nodeWithCPUAndGPUs("a-large", 64000, 1) + nodeWithCPUAndGPUs("b-small", 8000, 1)
+
+	run := runScheduler(t, "bestfit", nodes, wholeGPUPods(1), "5", "0.5")
+
+	got := placements(run)
+	if len(got) != 1 {
+		t.Fatalf("placements = %v, want 1", got)
+	}
+	if !strings.HasSuffix(got[0], "b-small") {
+		t.Errorf("the pod was placed on %q, want b-small (it would have 7000 milli CPU left there, 63000 on a-large; the name a-large is the smaller)", got[0])
+	}
+}
+
+func TestConvert_WritesABestFitRecordWhoseHeaderNamesTheSchedulerTheEvaluatorsRecordHas(t *testing.T) {
+	out := t.TempDir()
+
+	code, stderr := convertSmallOf(t, "bestfit", out)
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	header := readJSONL(t, filepath.Join(out, "original-simulator-bestfit.jsonl"))[0]
+	if got := nested(header, "scheduler", "profile"); got != "BestFit" {
+		t.Errorf("scheduler profile = %v, want BestFit", got)
+	}
+	if got := nested(header, "scenario_id"); got != "scenario-fgd-sim-crosscheck-bestfit" {
+		t.Errorf("scenario id = %v, want the one the evaluator's record has", got)
+	}
+}
