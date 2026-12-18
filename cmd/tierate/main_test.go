@@ -342,3 +342,13 @@ func TestRun_APlacementWithOneNodeThatCouldHoldThePodIsNotTiedEvenIfTheLogHasSco
 		"placements": "1", "single_candidate_placements": "1", "tied_placements": "0", "median_top_scored_nodes": "1",
 	})
 }
+
+func TestRun_ALastLineThatTheLogEndsWithoutANewlineIsStillCounted(t *testing.T) {
+	log := strings.TrimRight((&logBuilder{}).
+		scored("p1", scorer, "n1", 10).scored("p1", scorer, "n2", 10).
+		bound("p1", "n1", 2).text(), "\n")
+
+	code, stderr, row := runTierate(t, log)
+
+	requireCounts(t, code, stderr, row, map[string]string{"placements": "1", "tied_placements": "1"})
+}
