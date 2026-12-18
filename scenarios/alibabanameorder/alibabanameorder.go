@@ -15,9 +15,7 @@ import (
 	"k8s.io/kubernetes/pkg/scheduler"
 	frameworkruntime "k8s.io/kubernetes/pkg/scheduler/framework/runtime"
 
-	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
-	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fragmentation"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tiebreak"
 )
 
@@ -37,25 +35,9 @@ func SchedulerOptions(schedulerName string) (frameworkruntime.Registry, []schedu
 	if err != nil {
 		return nil, nil, fmt.Errorf("alibabanameorder.SchedulerOptions: %w", err)
 	}
-	registry := fgd.GPUShareRegistry(chooseGPUs)
+	registry := fgd.GPUShareRegistry(fgd.LeastFreeGPUs)
 	for name, factory := range rule.Registry() {
 		registry[name] = factory
 	}
 	return registry, append([]scheduler.Option{scheduler.WithProfiles(profile)}, rule.SchedulerOptions()...), nil
-}
-
-func chooseGPUs(node fragmentation.NodeState, req fragmentation.Request) ([]int, error) {
-	if req.GPUCount == 1 && req.MilliGPU < alibaba.GPUMilli {
-		best := -1
-		for i, free := range node.GPUFreeMilli {
-			if free >= req.MilliGPU && (best == -1 || free < node.GPUFreeMilli[best]) {
-				best = i
-			}
-		}
-		if best == -1 {
-			return nil, fgd.ErrDoesNotFit
-		}
-		return []int{best}, nil
-	}
-	return fgd.FirstIdleGPUs(node, req.GPUCount)
 }
