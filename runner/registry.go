@@ -124,13 +124,7 @@ func AlibabaBestFitRandomTieBreak(seed int64) Builder {
 }
 
 func alibabaBestFit(name, profile string, rule tiebreak.Rule) Builder {
-	return func([]definition.Event, []adapter.Adapter) (Assembly, error) {
-		registry, opts, err := alibababestfit.SchedulerOptions(name, rule)
-		if err != nil {
-			return Assembly{}, err
-		}
-		return KubeScheduler(profile, name, registry, opts...), nil
-	}
+	return alibabaScorer(name, profile, rule, alibababestfit.SchedulerOptions)
 }
 
 // AlibabaDotProd assembles DotProd, which breaks ties by node name. Like AlibabaBestFit, it
@@ -147,8 +141,14 @@ func AlibabaDotProdRandomTieBreak(seed int64) Builder {
 }
 
 func alibabaDotProd(name, profile string, rule tiebreak.Rule) Builder {
+	return alibabaScorer(name, profile, rule, alibabadotprod.SchedulerOptions)
+}
+
+// alibabaScorer assembles a scheduler of the Alibaba shape whose score plugin
+// schedulerOptions builds, under profile in the record's header.
+func alibabaScorer(name, profile string, rule tiebreak.Rule, schedulerOptions func(string, tiebreak.Rule) (frameworkruntime.Registry, []scheduler.Option, error)) Builder {
 	return func([]definition.Event, []adapter.Adapter) (Assembly, error) {
-		registry, opts, err := alibabadotprod.SchedulerOptions(name, rule)
+		registry, opts, err := schedulerOptions(name, rule)
 		if err != nil {
 			return Assembly{}, err
 		}

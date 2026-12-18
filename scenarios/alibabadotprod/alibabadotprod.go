@@ -15,8 +15,6 @@
 package alibabadotprod
 
 import (
-	"fmt"
-
 	"k8s.io/kubernetes/pkg/scheduler"
 	frameworkruntime "k8s.io/kubernetes/pkg/scheduler/framework/runtime"
 
@@ -70,13 +68,5 @@ const (
 // SchedulerOptions returns the registry and scheduler.Options that run DotProd under
 // kube-scheduler on schedulerName, breaking ties of the score by rule.
 func SchedulerOptions(schedulerName string, rule tiebreak.Rule) (frameworkruntime.Registry, []scheduler.Option, error) {
-	profile, err := fgd.GPUShareProfile(schedulerName, rule.ScorePlugins(scoreName))
-	if err != nil {
-		return nil, nil, fmt.Errorf("alibabadotprod.SchedulerOptions: %w", err)
-	}
-	registry := fgd.GPUShareRegistryWithScorer(fgd.LeastFreeGPUs, fgd.NodeScorer{Name: scoreName, Score: score})
-	for name, factory := range rule.Registry() {
-		registry[name] = factory
-	}
-	return registry, append([]scheduler.Option{scheduler.WithProfiles(profile)}, rule.SchedulerOptions()...), nil
+	return fgd.ScorerSchedulerOptions(schedulerName, fgd.LeastFreeGPUs, fgd.NodeScorer{Name: scoreName, Score: score}, rule)
 }
