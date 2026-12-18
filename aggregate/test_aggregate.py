@@ -2029,5 +2029,14 @@ def test_run_fails_without_writing_the_report_when_machine_txt_is_not_utf8(tmp_p
     assert "machine.txt" in capsys.readouterr().err
 
 
+@pytest.mark.integration
+def test_run_warns_and_leaves_out_the_machine_section_when_there_is_no_machine_txt(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, report_path = _machine_report(tmp_path, None)
+
+    assert code == 0
+    assert "流した計算機" not in report_path.read_text(encoding="utf-8")
+    assert "warning: no machine.txt under" in capsys.readouterr().err
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
