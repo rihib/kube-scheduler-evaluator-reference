@@ -161,7 +161,7 @@ func alibabaScorer(name, profile string, rule tiebreak.Rule, schedulerOptions fu
 // AlibabaBestFit, it only runs an input in Alibaba's shape and is not in DefaultRegistry
 // (package alibabagpupacking).
 func AlibabaGpuPacking() Builder {
-	return alibabaScorer(alibabagpupacking.Name, alibabagpupacking.Profile, tiebreak.Rule{}, alibabagpupacking.SchedulerOptions)
+	return alibabaScorer(alibabagpupacking.Name, alibabagpupacking.Profile, tiebreak.ByName(), alibabagpupacking.SchedulerOptions)
 }
 
 // KubeScheduler assembles a scheduler that runs inside kube-scheduler with registry's
