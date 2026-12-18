@@ -246,3 +246,21 @@ func TestRun_FailsWhenTheOutputCannotBeWritten(t *testing.T) {
 		t.Errorf("stderr = %q, want a message naming the output", stderr.String())
 	}
 }
+
+func TestRun_FailsOnAnUnknownFlag(t *testing.T) {
+	dir := t.TempDir()
+	recordPath := filepath.Join(dir, "record.jsonl")
+	if err := os.WriteFile(recordPath, []byte(fourRoomyNodes().text()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var stderr bytes.Buffer
+	code := run([]string{"--record=" + recordPath, "--output=" + filepath.Join(dir, "rank.csv"), "--no-such-flag"}, &stderr)
+
+	if code != 2 {
+		t.Errorf("exit code = %d, want 2", code)
+	}
+	if !strings.Contains(stderr.String(), "no-such-flag") {
+		t.Errorf("stderr = %q, want a message naming the unknown flag", stderr.String())
+	}
+}
