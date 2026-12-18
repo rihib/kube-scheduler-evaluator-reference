@@ -1,3 +1,11 @@
+// Package alibabadotprod is DotProd: it gives the highest score to the node whose CPU and
+// GPU share left make the smallest dot product with the Pod's request, both taken over the
+// sizes of the largest node the Alibaba trace has (128 cores, 8 GPUs), and chooses the
+// GPUs of a shared-GPU Pod like the public FGD implementation's -gpusel best does. It is
+// the score of the public implementation run with -dimext merge -norm max.
+//
+// It reads GPUs from Alibaba's annotations, so it only runs an input in Alibaba's shape,
+// and is not one of the schedulers every experiment can choose from.
 package alibabadotprod
 
 import (
@@ -41,6 +49,8 @@ func score(node fragmentation.NodeState, req fragmentation.Request) (int64, erro
 	return int64(maxScore * (1 - dotProduct)), nil
 }
 
+// Profile and Name are how a record's header names DotProd and how an experiment
+// chooses it; the ones with RandomTieBreak are DotProd that breaks ties at random.
 const (
 	Profile = "DotProd"
 	Name    = "dotprod"
@@ -51,6 +61,8 @@ const (
 	scoreName = "DotProductScore"
 )
 
+// SchedulerOptions returns the registry and scheduler.Options that run DotProd under
+// kube-scheduler on schedulerName, breaking ties of the score by rule.
 func SchedulerOptions(schedulerName string, rule tiebreak.Rule) (frameworkruntime.Registry, []scheduler.Option, error) {
 	profile, err := fgd.GPUShareProfile(schedulerName, rule.ScorePlugins(scoreName))
 	if err != nil {
