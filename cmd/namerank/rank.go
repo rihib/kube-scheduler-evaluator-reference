@@ -1,15 +1,45 @@
 package main
 
 import (
+	"fmt"
 	"sort"
 	"strconv"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/internal/transitionlog"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
+type node struct {
+	capacity map[string]int64
+}
+
+type request struct {
+	cpu int64
+}
+
+func (n *node) fits(r request) bool {
+	return n.capacity["cpu"] >= r.cpu
+}
+
 type replay struct {
-	nodes []string
+	nodes map[string]*node
+	tasks map[string]request
 	ranks []float64
+}
+
+func requestOf(tr transitionlog.Line) (request, error) {
+	if tr.TaskImmutable == nil {
+		return request{}, fmt.Errorf("task %s: the line that creates it carries no task_immutable", tr.TaskID)
+	}
+	var r request
+	if raw, ok := tr.TaskImmutable.ResourceRequest["cpu"]; ok {
+		q, err := resource.ParseQuantity(raw)
+		if err != nil {
+			return request{}, fmt.Errorf("task %s: invalid cpu quantity %q: %w", tr.TaskID, raw, err)
+		}
+		r.cpu = q.MilliValue()
+	}
+	return r, nil
 }
 
 func placementRanks(recordText string) ([]float64, error) {
@@ -17,22 +47,44 @@ func placementRanks(recordText string) ([]float64, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &replay{}
+	r := &replay{nodes: map[string]*node{}, tasks: map[string]request{}}
 	for _, tr := range lines {
-		r.apply(tr)
+		if err := r.apply(tr); err != nil {
+			return nil, err
+		}
 	}
 	return r.ranks, nil
 }
 
-func (r *replay) apply(tr transitionlog.Line) {
+func (r *replay) apply(tr transitionlog.Line) error {
 	switch {
 	case tr.Operation == "register_node" && tr.State == "resource_capacity":
-		r.nodes = append(r.nodes, tr.ComponentID)
+		m, err := transitionlog.ParseResourceMap(tr.After)
+		if err != nil {
+			return fmt.Errorf("node %s: %w", tr.ComponentID, err)
+		}
+		r.nodes[tr.ComponentID] = &node{capacity: m}
+	case tr.Operation == "create_task" && tr.State == "instance_status":
+		request, err := requestOf(tr)
+		if err != nil {
+			return err
+		}
+		r.tasks[tr.TaskID] = request
 	case tr.Operation == "assign_node" && tr.State == "allocated_resource":
-		names := append([]string(nil), r.nodes...)
-		sort.Strings(names)
-		r.ranks = append(r.ranks, float64(sort.SearchStrings(names, tr.ComponentID))/float64(len(names)))
+		r.ranks = append(r.ranks, rankOf(r.nodes, r.tasks[tr.TaskID], tr.ComponentID))
 	}
+	return nil
+}
+
+func rankOf(nodes map[string]*node, r request, chosen string) float64 {
+	var names []string
+	for name, n := range nodes {
+		if n.fits(r) {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return float64(sort.SearchStrings(names, chosen)) / float64(len(names))
 }
 
 func summarize(ranks []float64) (median, mean string) {
