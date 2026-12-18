@@ -91,3 +91,15 @@ func TestRun_APlacementWhoseHighestScoreOneNodeHadIsCountedAsNotTied(t *testing.
 		"tied_placements": "0", "tie_rate": "0", "median_top_scored_nodes": "1",
 	})
 }
+
+func TestRun_APlacementWhoseHighestScoreTwoNodesSharedIsCountedAsTiedWithTwoTopScoredNodes(t *testing.T) {
+	log := (&logBuilder{}).
+		scored("p1", scorer, "n1", 10).scored("p1", scorer, "n2", 10).scored("p1", scorer, "n3", 5).
+		bound("p1", "n1", 3)
+
+	code, stderr, row := runTierate(t, log.text())
+
+	requireCounts(t, code, stderr, row, map[string]string{
+		"placements": "1", "tied_placements": "1", "tie_rate": "1", "median_top_scored_nodes": "2",
+	})
+}
