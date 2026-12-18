@@ -1371,7 +1371,9 @@ def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int, ma
     shown = [row for row in rows if text.metrics is None or row.origin_key in text.metrics]
     lines = [f"# {text.title}", ""]
     if machine:
-        lines += ["## 流した計算機", "", "```text", machine.rstrip("\n"), "```", ""]
+        longest_run = max((len(run) for run in re.findall(r"`+", machine)), default=0)
+        fence = "`" * max(3, longest_run + 1)
+        lines += ["## 流した計算機", "", f"{fence}text", machine.rstrip("\n"), fence, ""]
     lines += _render_metrics_table(ordered, shown, text)
     lines += _render_differences(ordered, shown, seed=seed)
     if text.comparisons:
