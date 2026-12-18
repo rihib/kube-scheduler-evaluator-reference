@@ -14,11 +14,11 @@ type node struct {
 }
 
 type request struct {
-	cpu int64
+	cpu, memory int64
 }
 
 func (n *node) fits(r request) bool {
-	return n.capacity["cpu"] >= r.cpu
+	return n.capacity["cpu"] >= r.cpu && n.capacity["memory"] >= r.memory
 }
 
 type replay struct {
@@ -32,12 +32,16 @@ func requestOf(tr transitionlog.Line) (request, error) {
 		return request{}, fmt.Errorf("task %s: the line that creates it carries no task_immutable", tr.TaskID)
 	}
 	var r request
-	if raw, ok := tr.TaskImmutable.ResourceRequest["cpu"]; ok {
+	for name, dst := range map[string]*int64{"cpu": &r.cpu, "memory": &r.memory} {
+		raw, ok := tr.TaskImmutable.ResourceRequest[name]
+		if !ok {
+			continue
+		}
 		q, err := resource.ParseQuantity(raw)
 		if err != nil {
-			return request{}, fmt.Errorf("task %s: invalid cpu quantity %q: %w", tr.TaskID, raw, err)
+			return request{}, fmt.Errorf("task %s: invalid %s quantity %q: %w", tr.TaskID, name, raw, err)
 		}
-		r.cpu = q.MilliValue()
+		*dst = q.MilliValue()
 	}
 	return r, nil
 }
