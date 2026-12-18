@@ -30,3 +30,17 @@ func TestScore_ANodeWhoseGPUsAreAllIdleScoresLowerTheMoreGPUsItHas(t *testing.T)
 		})
 	}
 }
+
+func TestScore_ARequestThatFitsInGPUsAlreadyInUseScoresHigherTheLessShareThoseGPUsHaveLeft(t *testing.T) {
+	node := fragmentation.NodeState{MilliCPUFree: 1000, GPUFreeMilli: gpus(200, 1000, 1000, 500)}
+	req := fragmentation.Request{MilliCPU: 100, MilliGPU: 200, GPUCount: 2}
+
+	got, err := score(node, req)
+
+	if err != nil {
+		t.Fatalf("score error = %v, want nil", err)
+	}
+	if got != 93 {
+		t.Errorf("score = %d, want 93 (the two GPUs with the least share left, 200 and 500 milli, are 20%% and 50%% free, 70 in all, and 100 - 70/10 is 93)", got)
+	}
+}
