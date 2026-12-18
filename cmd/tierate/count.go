@@ -82,7 +82,7 @@ func (t *tally) add(line string) error {
 			return fmt.Errorf("the score is not an integer in the line %q", strings.TrimRight(line, "\n"))
 		}
 		pod := fields["pod"]
-		if t.scoresOfPod[pod] == nil {
+		if _, scoredBefore := t.scoresOfPod[pod][fields["node"]]; scoredBefore || t.scoresOfPod[pod] == nil {
 			t.scoresOfPod[pod] = map[string]int{}
 		}
 		t.scoresOfPod[pod][fields["node"]] = score
