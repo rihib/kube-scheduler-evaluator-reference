@@ -28,7 +28,11 @@ func run(args []string, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "namerank: %v\n", err)
 		return 1
 	}
-	ranks, _ := placementRanks(string(recordText))
+	ranks, err := placementRanks(string(recordText))
+	if err != nil {
+		fmt.Fprintf(stderr, "namerank: %s: %v\n", *recordPath, err)
+		return 1
+	}
 	_ = writeSummaryCSV(*outputPath, ranks)
 	return 0
 }
