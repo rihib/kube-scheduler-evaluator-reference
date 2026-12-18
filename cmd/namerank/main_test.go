@@ -186,3 +186,15 @@ func TestRun_ARecordWithoutPlacementsWritesZeroPlacementsAndNoRanks(t *testing.T
 		t.Errorf("got %+v, want 0 placements and empty median and mean", got)
 	}
 }
+
+func TestRun_FailsWhenTheRecordDoesNotExist(t *testing.T) {
+	var stderr bytes.Buffer
+	code := run([]string{"--record=/no/such/record.jsonl", "--output=" + filepath.Join(t.TempDir(), "o.csv")}, &stderr)
+
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr.String(), "/no/such/record.jsonl") {
+		t.Errorf("stderr = %q, want a message naming the record", stderr.String())
+	}
+}
