@@ -30,6 +30,11 @@ func (l *logBuilder) bound(pod, node string, feasible int) *logBuilder {
 	return l
 }
 
+func (l *logBuilder) raw(line string) *logBuilder {
+	l.lines = append(l.lines, line)
+	return l
+}
+
 func (l *logBuilder) text() string { return strings.Join(l.lines, "\n") + "\n" }
 
 func writeTempFile(t *testing.T, name, content string) string {
@@ -219,5 +224,24 @@ func TestRun_ALogWithNoPlacementIsAnErrorBecauseTheRateHasNoDenominator(t *testi
 	}
 	if row != nil {
 		t.Errorf("counts were written for a log with no placement: %v", row)
+	}
+}
+
+func TestRun_ALineOfTheNamedPluginWithAScoreThatIsNotAnIntegerIsAnError(t *testing.T) {
+	log := (&logBuilder{}).
+		scored("p1", scorer, "n1", 10).
+		raw(`I1219 04:57:09.849516   19460 schedule_one.go:794] "Plugin scored node for pod" pod="ns/p1" plugin="BestFitScore" node="n2" score=high`).
+		bound("p1", "n1", 2)
+
+	code, stderr, row := runTierate(t, log.text())
+
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1 (stderr: %s)", code, stderr)
+	}
+	if !strings.Contains(stderr, "score=high") {
+		t.Errorf("stderr = %q, want it to quote the line", stderr)
+	}
+	if row != nil {
+		t.Errorf("counts were written for a log with a malformed score: %v", row)
 	}
 }
