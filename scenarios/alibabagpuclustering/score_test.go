@@ -157,3 +157,21 @@ func TestScore_TheShareOfGPUsInUseIsCutDownToAWholeNumberAfterTheMultiplication(
 		t.Errorf("score = %d, want 37 (25 for a node with no GPU Pod, plus 25*(8000-3968)/8000 = 12.6 cut down to 12)", got)
 	}
 }
+
+func TestScore_ANodeWithMoreThanEightGPUsGetsAShareOfGPUsInUseBelowZeroCutTowardZero(t *testing.T) {
+	free := make([]int64, 12)
+	for i := range free {
+		free[i] = 1000
+	}
+	node := fragmentation.NodeState{MilliCPUFree: 1000, GPUFreeMilli: free}
+	req := fragmentation.Request{MilliCPU: 100, MilliGPU: 400, GPUCount: 1}
+
+	got, err := score(node, req)
+
+	if err != nil {
+		t.Fatalf("score error = %v, want nil", err)
+	}
+	if got != 13 {
+		t.Errorf("score = %d, want 13 (25 for a node with no GPU Pod, plus 25*(8000-12000)/8000 = -12.5 cut toward zero to -12)", got)
+	}
+}
