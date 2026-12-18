@@ -37,7 +37,7 @@ func runEvaluator(
 	input.register(fs)
 	schedulers := fs.String("schedulers", "fgd,"+alibabanameorder.Name, "comma-separated names of the schedulers to run, in order")
 	outDir := fs.String("out", "records", "directory each run's transition record is written to")
-	fs.Int("scheduler-log-verbosity", 0, "klog verbosity of the kube-scheduler (10 logs the score every plugin gave every node); 0 leaves it as it is")
+	schedulerLogVerbosity := fs.Int("scheduler-log-verbosity", 0, "klog verbosity of the kube-scheduler (10 logs the score every plugin gave every node); 0 leaves it as it is")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -60,17 +60,18 @@ func runEvaluator(
 	}
 
 	return runner.Run(context.Background(), runner.Params{
-		Scenario:             runner.Scenario{Name: scenarioName, Events: events},
-		Schedulers:           runner.ParseSchedulers(*schedulers),
-		Iterations:           1,
-		OutDir:               *outDir,
-		Identity:             scenario.Identity(inputID, input.params, scenario.EnvironmentEvaluator),
-		Adapters:             []adapter.Adapter{alibaba.Adapter{}},
-		ExtraSchedulers:      extraRegistry(input.params.Seed),
-		ConfiguredSchedulers: runner.Registry{fgdName: runner.FGDWithArrivals(fgd.Options{TieBreak: tiebreak.ByName()}, fgd.BaseRequestsFromEvents)},
-		UnschedulablePolicy:  definition.RejectUnschedulable,
-		RecordWriterFactory:  recordWriterFactory,
-		ReferenceCommit:      referenceCommitProvider,
-		Stderr:               stderr,
+		Scenario:              runner.Scenario{Name: scenarioName, Events: events},
+		Schedulers:            runner.ParseSchedulers(*schedulers),
+		Iterations:            1,
+		OutDir:                *outDir,
+		SchedulerLogVerbosity: *schedulerLogVerbosity,
+		Identity:              scenario.Identity(inputID, input.params, scenario.EnvironmentEvaluator),
+		Adapters:              []adapter.Adapter{alibaba.Adapter{}},
+		ExtraSchedulers:       extraRegistry(input.params.Seed),
+		ConfiguredSchedulers:  runner.Registry{fgdName: runner.FGDWithArrivals(fgd.Options{TieBreak: tiebreak.ByName()}, fgd.BaseRequestsFromEvents)},
+		UnschedulablePolicy:   definition.RejectUnschedulable,
+		RecordWriterFactory:   recordWriterFactory,
+		ReferenceCommit:       referenceCommitProvider,
+		Stderr:                stderr,
 	})
 }

@@ -130,6 +130,12 @@ func Run(ctx context.Context, p Params) int {
 		return fail(1, "failed to get reference commit: %v", err)
 	}
 
+	if p.SchedulerLogVerbosity != 0 {
+		if err := setSchedulerLogVerbosity(p.SchedulerLogVerbosity); err != nil {
+			return fail(1, "%v", err)
+		}
+	}
+
 	// evaluator.WithRecordWriterFactory takes priority over WithRecordOutputDir, so
 	// WithRecordOutputDir can always be set and only overridden by a test's Fake.
 	cfgOpts := []evaluator.ConfigOption{evaluator.WithRecordOutputDir(p.OutDir)}
