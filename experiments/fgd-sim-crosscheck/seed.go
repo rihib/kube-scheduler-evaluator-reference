@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -235,6 +236,18 @@ func (f *seedFlags) validate() error {
 		if required.value == "" {
 			return fmt.Errorf("%s is required", required.name)
 		}
+	}
+	required := []struct{ flag, path string }{{"--aggregate", f.aggregatePath}, {"--report-text", f.reportText}}
+	for _, tool := range []string{"xc", "fragrate", "namerank", "tierate"} {
+		required = append(required, struct{ flag, path string }{"--bin-dir", filepath.Join(f.binDir, tool)})
+	}
+	for _, r := range required {
+		if _, err := os.Stat(r.path); err != nil {
+			return fmt.Errorf("%s: %s is needed to finish the seed: %w", r.flag, r.path, err)
+		}
+	}
+	if _, err := exec.LookPath("uv"); err != nil {
+		return fmt.Errorf("uv is needed to run aggregate.py: %w", err)
 	}
 	if filepath.Dir(f.input.nodesPath) != filepath.Dir(f.input.podsPath) {
 		return fmt.Errorf("--nodes and --pods must be in the same folder, which the original simulator reads both from: %s and %s", f.input.nodesPath, f.input.podsPath)
