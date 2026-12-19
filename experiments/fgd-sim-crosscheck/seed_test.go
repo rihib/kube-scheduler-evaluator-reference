@@ -1027,3 +1027,29 @@ func TestRunSeed_KeepsTheRawLogAndFailsWhenCountingTiesFails(t *testing.T) {
 		t.Errorf("raw log %s exists = %v, compressed exists = %v, want the raw log kept and not compressed", log, exists(log), exists(log+".gz"))
 	}
 }
+
+func TestRunSeed_ExitsWithOneAndNamesTheLogOfTheRunThatExitedWithANonZeroStatus(t *testing.T) {
+	failing := filepath.Join(t.TempDir(), "failing-simulator")
+	if err := os.WriteFile(failing, []byte("#!/bin/sh\necho the simulator broke\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outDir := filepath.Join(t.TempDir(), "seed-43")
+	var stdout, stderr bytes.Buffer
+
+	code := run(append([]string{"seed"}, seedArgs(t, outDir, "--original-simulator="+failing, "--fork-simulator="+failing, "--parallel=1")...), &stdout, &stderr, nil, nil, nil)
+
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1 (stderr: %s)", code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), filepath.Join(outDir, "log", "original-")) {
+		t.Errorf("stderr = %q, want it to name the log of the failed run", stderr.String())
+	}
+	logs, _ := filepath.Glob(filepath.Join(outDir, "log", "original-*.out"))
+	if len(logs) == 0 {
+		t.Fatal("no log of an original simulator run")
+	}
+	written, err := os.ReadFile(logs[0])
+	if err != nil || !strings.Contains(string(written), "the simulator broke") {
+		t.Errorf("log %s = %q (%v), want what the simulator wrote", logs[0], written, err)
+	}
+}
