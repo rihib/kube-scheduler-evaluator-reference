@@ -8,8 +8,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
+	"strings"
 	"sync"
+	"time"
 )
 
 type command struct {
@@ -62,6 +65,10 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter) in
 		fmt.Fprintf(stderr, "seed: %v\n", err)
 		return 1
 	}
+	if err := f.describeMachine(context.Background(), starter); err != nil {
+		fmt.Fprintf(stderr, "seed: %v\n", err)
+		return 1
+	}
 	for _, s := range seedSchedulers() {
 		for _, dir := range []string{f.evaluatorRecordsDir(s), f.originalOutputDir(s)} {
 			if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -79,6 +86,44 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter) in
 		return 1
 	}
 	return 0
+}
+
+type machineProbe struct {
+	key  string
+	path string
+	args []string
+}
+
+func (f *seedFlags) describeMachine(ctx context.Context, starter processStarter) error {
+	probes := []machineProbe{{"uname", "uname", []string{"-a"}}}
+	if runtime.GOOS == "darwin" {
+		probes = append(probes,
+			machineProbe{"cpu", "sysctl", []string{"-n", "machdep.cpu.brand_string"}},
+			machineProbe{"memsize", "sysctl", []string{"-n", "hw.memsize"}},
+		)
+	}
+	values := map[string]string{}
+	for _, p := range probes {
+		out := filepath.Join(f.logDir(), "machine-"+p.key+".txt")
+		if err := starter.Run(ctx, command{Path: p.path, Args: p.args, StdoutPath: out}); err != nil {
+			return fmt.Errorf("describing the machine with %s: %w", p.path, err)
+		}
+		text, err := os.ReadFile(out)
+		if err != nil {
+			return err
+		}
+		values[p.key] = strings.TrimSpace(string(text))
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "captured_at_utc: %s\n", time.Now().UTC().Format(time.RFC3339))
+	fmt.Fprintf(&b, "uname: %s\n", values["uname"])
+	fmt.Fprintf(&b, "goos: %s\ngoarch: %s\nncpu: %d\n", runtime.GOOS, runtime.GOARCH, runtime.NumCPU())
+	for _, key := range []string{"cpu", "memsize"} {
+		if value, ok := values[key]; ok {
+			fmt.Fprintf(&b, "%s: %s\n", key, value)
+		}
+	}
+	return os.WriteFile(filepath.Join(f.outDir, "machine.txt"), []byte(b.String()), 0o644)
 }
 
 func runJobs(ctx context.Context, parallel int, jobs []func(context.Context) error) error {
