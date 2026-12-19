@@ -2390,5 +2390,52 @@ def test_run_lists_how_many_records_of_each_scheduler_were_compared_and_matched_
     assert "| FGD | 12079 | 12079 | なし |" in section
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not json",
+        "[]",
+        '{"FGD": {"compared": 10, "matched": 10}}',
+        '{"FGD": {"compared": "many", "matched": 10, "first_mismatch": ""}}',
+        '{"FGD": {"compared": 10, "matched": 11, "first_mismatch": ""}}',
+        '{"FGD": {"compared": 10, "matched": 9, "first_mismatch": ""}}',
+    ],
+    ids=["not json", "not an object", "no first_mismatch", "compared not a number", "matched above compared", "mismatch without a place"],
+)
+def test_run_fails_without_writing_the_report_when_the_record_match_file_is_not_one_the_report_can_use(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str
+) -> None:
+    bad = tmp_path / "match.json"
+    bad.write_text(content, encoding="utf-8")
+    writer = FakeReportWriter()
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--record-match", str(bad)],
+        read_record_texts=lambda _: _environment_texts(("evaluator", "FGD", 2)),
+        writer_factory=lambda _: writer,
+    )
+
+    assert code == 1
+    assert "report.md" not in writer.texts
+    assert str(bad) in capsys.readouterr().err
+
+
+def test_run_fails_without_writing_the_report_when_the_record_match_file_does_not_exist(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    missing = tmp_path / "no-such.json"
+    writer = FakeReportWriter()
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--record-match", str(missing)],
+        read_record_texts=lambda _: _environment_texts(("evaluator", "FGD", 2)),
+        writer_factory=lambda _: writer,
+    )
+
+    assert code == 1
+    assert "report.md" not in writer.texts
+    assert str(missing) in capsys.readouterr().err
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
