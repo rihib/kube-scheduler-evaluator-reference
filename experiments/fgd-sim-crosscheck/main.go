@@ -18,7 +18,7 @@ func run(
 	referenceCommitProvider func() (string, error),
 ) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: fgd-sim-crosscheck run|convert|compare [flags]")
+		fmt.Fprintln(stderr, "usage: fgd-sim-crosscheck run|convert|compare|seed [flags]")
 		return 2
 	}
 	switch args[0] {
@@ -28,8 +28,10 @@ func run(
 		return runConvert(args[1:], stderr, referenceCommitProvider)
 	case "compare":
 		return runCompare(args[1:], stdout, stderr)
+	case "seed":
+		return runSeed(args[1:], stdout, stderr, execStarter{})
 	default:
-		fmt.Fprintf(stderr, "unknown entry %q (known: run, convert, compare)\n", args[0])
+		fmt.Fprintf(stderr, "unknown entry %q (known: run, convert, compare, seed)\n", args[0])
 		return 2
 	}
 }
