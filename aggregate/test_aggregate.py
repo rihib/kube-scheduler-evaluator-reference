@@ -2239,5 +2239,21 @@ def test_run_warns_when_the_report_text_has_a_tie_break_but_no_tie_rate_dir_is_g
     assert "warning: --tie-rate-dir not given; the tie rates will be empty" in capsys.readouterr().err
 
 
+def test_run_fails_without_writing_the_report_when_the_tie_rate_dir_does_not_exist(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    report_text = _tie_break_report_text(tmp_path)
+    missing = tmp_path / "no-such-dir"
+    writer = FakeReportWriter()
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--report-text", str(report_text), "--tie-rate-dir", str(missing)],
+        read_record_texts=lambda _: _environment_texts(("evaluator", "FGD", 2), ("evaluator", "FGDRandomTieBreak", 5)),
+        writer_factory=lambda _: writer,
+    )
+
+    assert code == 1
+    assert "report.md" not in writer.texts
+    assert str(missing) in capsys.readouterr().err
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
