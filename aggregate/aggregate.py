@@ -1425,6 +1425,9 @@ def _read_tie_rates(
     rates: dict[tuple[str, str], float] = {}
     if tie_rate_dir is None or section is None:
         return rates
+    if not Path(tie_rate_dir).is_dir():
+        print(f"error: the tie rate folder {tie_rate_dir} is not a folder", file=sys.stderr)
+        return None
     for environment in sorted({run.environment for run in runs}):
         for pair in section.pairs:
             path = Path(tie_rate_dir) / environment / f"{pair.name_order}.csv"
