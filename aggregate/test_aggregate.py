@@ -2437,5 +2437,30 @@ def test_run_fails_without_writing_the_report_when_the_record_match_file_does_no
     assert str(missing) in capsys.readouterr().err
 
 
+# --- run: the result of one seed, in a form another aggregation can read ---
+
+
+def _seed_result_of(texts: list[tuple[Path, str]], *extra_args: str) -> dict:
+    writer = FakeReportWriter()
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", *extra_args],
+        read_record_texts=lambda _: texts,
+        writer_factory=lambda _: writer,
+    )
+    assert code == 0
+    return json.loads(writer.texts["seed-result.json"])
+
+
+def test_run_writes_the_seed_of_the_records_and_the_metrics_of_each_scheduler_in_each_environment_as_json() -> None:
+    texts = _environment_texts(("evaluator", "FGD", 2), ("evaluator", "BestFit", 3), ("original-simulator", "FGD", 1))
+
+    result = _seed_result_of(texts)
+
+    assert result["seed"] == "seed-1"
+    assert result["environments"]["evaluator"]["FGD"]["metrics"]["wait_time_mean"] == 2.0
+    assert result["environments"]["evaluator"]["BestFit"]["metrics"]["wait_time_mean"] == 3.0
+    assert result["environments"]["original-simulator"]["FGD"]["metrics"]["wait_time_mean"] == 1.0
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
