@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -625,5 +627,123 @@ func TestRunSeed_ConvertsEachOriginalSimulatorsOutputIntoItsOwnFolderWithTheComm
 		if got, _ := flagValue(c.Args, "--pods"); got != podsPath {
 			t.Errorf("%s: --pods = %q, want %q", name, got, podsPath)
 		}
+	}
+}
+
+var deterministicProfiles = []string{"BestFit", "DotProd", "FGD", "GpuClustering", "GpuPacking", "NameOrder"}
+
+func compareSummary(mismatches map[string]string) func(command) error {
+	return func(c command) error {
+		if c.Path != "/bin/xc" || c.Args[0] != "compare" {
+			return nil
+		}
+		var out strings.Builder
+		var failure error
+		for _, profile := range deterministicProfiles {
+			if first, mismatched := mismatches[profile]; mismatched {
+				fmt.Fprintf(&out, "%s: compared 12079 records, 12000 matched\n%s: first mismatch: %s\n", profile, profile, first)
+				failure = errors.New("exit status 1")
+			} else {
+				fmt.Fprintf(&out, "%s: compared 12079 records, 12079 matched\n", profile)
+			}
+		}
+		if err := os.WriteFile(c.StdoutPath, []byte(out.String()), 0o644); err != nil {
+			return err
+		}
+		return failure
+	}
+}
+
+func TestRunSeed_ComparesTheRecordsOfTheSixSchedulersThatDoNotUseRandomNumbersAndWritesWhetherTheyMatched(t *testing.T) {
+	fake := &fakeProcesses{effect: compareSummary(nil)}
+	outDir := filepath.Join(t.TempDir(), "seed-43")
+
+	code, stdout, stderr := runSeedWith(t, fake, outDir)
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	compares := fake.commands("/bin/xc", "compare")
+	if len(compares) != 1 {
+		t.Fatalf("compare runs = %d, want 1", len(compares))
+	}
+	for flag, environment := range map[string]string{"--evaluator-dir": "evaluator", "--original-dir": "original"} {
+		dir, _ := flagValue(compares[0].Args, flag)
+		if want := filepath.Join(outDir, "compare", environment); dir != want {
+			t.Errorf("%s = %q, want %q", flag, dir, want)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatalf("failed to list %s: %v", dir, err)
+		}
+		var names []string
+		for _, e := range entries {
+			names = append(names, strings.TrimSuffix(e.Name(), ".jsonl"))
+		}
+		if strings.Join(names, " ") != strings.Join(deterministicProfiles, " ") {
+			t.Errorf("records compared in %s = %v, want %v (the six schedulers whose two environments are expected to agree)", dir, names, deterministicProfiles)
+		}
+	}
+	if compares[0].StdoutPath != filepath.Join(outDir, "compare.txt") {
+		t.Errorf("compare output goes to %q, want %q", compares[0].StdoutPath, filepath.Join(outDir, "compare.txt"))
+	}
+	var match map[string]struct {
+		Compared      int    `json:"compared"`
+		Matched       int    `json:"matched"`
+		FirstMismatch string `json:"first_mismatch"`
+	}
+	content, err := os.ReadFile(filepath.Join(outDir, "record-match.json"))
+	if err != nil {
+		t.Fatalf("no record-match.json: %v", err)
+	}
+	if err := json.Unmarshal(content, &match); err != nil {
+		t.Fatalf("record-match.json is not the JSON the aggregation reads: %v\n%s", err, content)
+	}
+	if len(match) != 6 || match["FGD"].Compared != 12079 || match["FGD"].Matched != 12079 || match["FGD"].FirstMismatch != "" {
+		t.Errorf("record-match.json = %s, want six schedulers with 12079 compared and matched", content)
+	}
+	if !strings.Contains(stdout, "FGD: compared 12079 records, 12079 matched") {
+		t.Errorf("stdout = %q, want it to say how many records of each scheduler matched", stdout)
+	}
+}
+
+func TestRunSeed_ReportsTheFirstMismatchOfASchedulerWhoseRecordsDifferAndStillReturnsSuccess(t *testing.T) {
+	fake := &fakeProcesses{effect: compareSummary(map[string]string{"BestFit": "record 13 chose node n2, want n1"})}
+	outDir := filepath.Join(t.TempDir(), "seed-43")
+
+	code, stdout, stderr := runSeedWith(t, fake, outDir)
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0: the runs are done and the mismatch is a result (stderr: %s)", code, stderr)
+	}
+	content, err := os.ReadFile(filepath.Join(outDir, "record-match.json"))
+	if err != nil {
+		t.Fatalf("no record-match.json: %v", err)
+	}
+	for _, want := range []string{`"matched": 12000`, `"first_mismatch": "record 13 chose node n2, want n1"`} {
+		if !strings.Contains(string(content), want) {
+			t.Errorf("record-match.json lacks %s:\n%s", want, content)
+		}
+	}
+	if !strings.Contains(stdout, "BestFit: first mismatch: record 13 chose node n2, want n1") {
+		t.Errorf("stdout = %q, want the first mismatch of BestFit", stdout)
+	}
+}
+
+func TestRunSeed_FailsWhenCompareFailsWithoutSayingHowManyRecordsMatched(t *testing.T) {
+	fake := &fakeProcesses{effect: func(c command) error {
+		if c.Path == "/bin/xc" && c.Args[0] == "compare" {
+			return errors.New("exit status 1")
+		}
+		return nil
+	}}
+
+	code, _, stderr := runSeedWith(t, fake, filepath.Join(t.TempDir(), "seed-43"))
+
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1 (stderr: %s)", code, stderr)
+	}
+	if !strings.Contains(stderr, "compare") {
+		t.Errorf("stderr = %q, want it to name the failed compare", stderr)
 	}
 }
