@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -17,6 +18,8 @@ type fakeProcesses struct {
 	running    int
 	maxRunning int
 	hold       <-chan struct{}
+	failFirst  error
+	runsSeen   int
 }
 
 func isOneOfTheTwentyFourRuns(c command) bool {
@@ -29,16 +32,30 @@ func (f *fakeProcesses) Run(_ context.Context, c command) error {
 	f.running++
 	f.maxRunning = max(f.maxRunning, f.running)
 	hold := f.hold
+	failing := false
+	if isOneOfTheTwentyFourRuns(c) {
+		f.runsSeen++
+		failing = f.runsSeen == 1 && f.failFirst != nil
+	}
 	f.mu.Unlock()
 	defer func() {
 		f.mu.Lock()
 		f.running--
 		f.mu.Unlock()
 	}()
+	if failing {
+		return f.failFirst
+	}
 	if hold != nil && isOneOfTheTwentyFourRuns(c) {
 		<-hold
 	}
 	return nil
+}
+
+func (f *fakeProcesses) startedCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.started)
 }
 
 func (f *fakeProcesses) runningNow() int {
@@ -246,5 +263,50 @@ func TestRunSeed_RunsAtMostTheGivenNumberOfRunsAtTheSameTimeAndFourByDefault(t *
 				t.Errorf("the most runs at the same time = %d, want %d", fake.maxRunning, tc.want)
 			}
 		})
+	}
+}
+
+func TestRunSeed_StopsStartingRunsWhenOneFailsWaitsForTheOneRunningAndReturnsTheFailure(t *testing.T) {
+	release := make(chan struct{})
+	fake := &fakeProcesses{hold: release, failFirst: errors.New("the first run exited with status 1")}
+	type result struct {
+		code   int
+		stderr string
+	}
+	done := make(chan result, 1)
+	go func() {
+		code, _, stderr := runSeedWith(t, fake, filepath.Join(t.TempDir(), "seed-43"), "--parallel=2")
+		done <- result{code, stderr}
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for fake.startedCount() < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond)
+
+	if got := fake.startedCount(); got != 2 {
+		t.Errorf("runs started after the first one failed while the second was still running = %d, want 2 (no new run)", got)
+	}
+	select {
+	case <-done:
+		t.Fatal("runSeed returned while a run was still running")
+	default:
+	}
+	close(release)
+	var got result
+	select {
+	case got = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("runSeed did not return after the running run finished")
+	}
+
+	if got.code != 1 {
+		t.Errorf("exit code = %d, want 1 (stderr: %s)", got.code, got.stderr)
+	}
+	if !strings.Contains(got.stderr, "the first run exited with status 1") {
+		t.Errorf("stderr = %q, want the failure of the run", got.stderr)
+	}
+	if started := fake.startedCount(); started != 2 {
+		t.Errorf("runs started = %d, want 2", started)
 	}
 }
