@@ -614,6 +614,8 @@ def run(
         return 1
 
     tie_rates = _read_tie_rates(args.tie_rate_dir, runs, report_text.tie_break)
+    if tie_rates is None:
+        return 1
 
     writer = writer_factory(Path(args.output_dir))
     try:
@@ -1413,16 +1415,27 @@ def _render_comparisons(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], t
     return lines
 
 
-def _read_tie_rates(tie_rate_dir: str | None, runs: Sequence[RunMetrics], section: TieBreakSection | None) -> dict[tuple[str, str], float]:
-    """The tie rate of each name-order scheduler of the section in each environment that has a file for it."""
+def _read_tie_rates(
+    tie_rate_dir: str | None, runs: Sequence[RunMetrics], section: TieBreakSection | None
+) -> dict[tuple[str, str], float] | None:
+    """The tie rate of each name-order scheduler of the section in each environment that has a file for it; None if a file cannot be read."""
     rates: dict[tuple[str, str], float] = {}
     if tie_rate_dir is None or section is None:
         return rates
     for environment in sorted({run.environment for run in runs}):
         for pair in section.pairs:
             path = Path(tie_rate_dir) / environment / f"{pair.name_order}.csv"
-            if path.exists():
-                rates[(environment, pair.name_order)] = float(next(csv.DictReader(io.StringIO(path.read_text(encoding="utf-8"))))["tie_rate"])
+            if not path.exists():
+                continue
+            try:
+                rate = float(next(csv.DictReader(io.StringIO(path.read_text(encoding="utf-8"))))["tie_rate"])
+            except (OSError, UnicodeDecodeError, StopIteration, KeyError, TypeError, ValueError) as e:
+                print(f"error: failed to read the tie rate from {path}: {e!r}", file=sys.stderr)
+                return None
+            if not 0 <= rate <= 1:
+                print(f"error: the tie rate in {path} is not between 0 and 1: {rate}", file=sys.stderr)
+                return None
+            rates[(environment, pair.name_order)] = rate
     return rates
 
 
