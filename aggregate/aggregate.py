@@ -1148,6 +1148,23 @@ class Comparison:
 
 
 @dataclass(frozen=True)
+class TieBreakPair:
+    """A scheduler that splits ties by name and the one that splits them at random."""
+
+    name_order: str
+    random: str
+
+
+@dataclass(frozen=True)
+class TieBreakSection:
+    """The table of how much worse each scheduler gets when it splits ties at random."""
+
+    intro: str
+    metric: str
+    pairs: tuple[TieBreakPair, ...]
+
+
+@dataclass(frozen=True)
 class ReportText:
     """The text of a report that belongs to the experiment, not to the aggregation."""
 
@@ -1159,6 +1176,7 @@ class ReportText:
     limitations: tuple[str, ...]
     submission_point_percent: float | None = None
     metrics: tuple[str, ...] | None = None
+    tie_break: TieBreakSection | None = None
 
     @classmethod
     def neutral(cls) -> ReportText:
@@ -1241,6 +1259,14 @@ def parse_report_text(text: str) -> ReportText:
     limitations = doc.get("limitations", [])
     if not isinstance(limitations, list) or not all(isinstance(item, str) for item in limitations):
         raise ValueError("'limitations' is not a list of strings")
+    tie_break_doc = doc.get("tie_break")
+    tie_break = None
+    if tie_break_doc is not None:
+        tie_break = TieBreakSection(
+            intro=tie_break_doc.get("intro", ""),
+            metric=tie_break_doc["metric"],
+            pairs=tuple(TieBreakPair(pair["name_order"], pair["random"]) for pair in tie_break_doc["pairs"]),
+        )
     return ReportText(
         title=title,
         metric_origins=dict(origins),
@@ -1250,6 +1276,7 @@ def parse_report_text(text: str) -> ReportText:
         limitations=tuple(limitations),
         submission_point_percent=percent,
         metrics=None if listed is None else tuple(listed),
+        tie_break=tie_break,
     )
 
 
@@ -1365,6 +1392,32 @@ def _render_comparisons(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], t
     return lines
 
 
+def _mean_over_iterations(row: MetricRow, by_iteration: dict[int, ExperimentMetrics]) -> float | None:
+    return _mean_of_present([row.value_of(metrics) for metrics in by_iteration.values()])
+
+
+def _render_tie_break(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], section: TieBreakSection, *, seed: int) -> list[str]:
+    row = next(row for row in rows if row.key == section.metric)
+    lines = ["## 同点を乱数で割ったときの悪化", ""]
+    if section.intro:
+        lines += [section.intro, ""]
+    for by_scheduler in _by_environment(runs).values():
+        lines += ["| スケジューラ | 名前順 | 乱数 | 悪化の幅 | 同点の割合 |", "| --- | --- | --- | --- | --- |"]
+        for pair in section.pairs:
+            name_order, random = by_scheduler[pair.name_order], by_scheduler[pair.random]
+            diff = _difference(row, random, name_order, seed=seed)
+            cells = [
+                pair.name_order,
+                _format_optional(_mean_over_iterations(row, name_order)),
+                _format_optional(_mean_over_iterations(row, random)),
+                _format_diff(diff) if diff else "n/a",
+                "",
+            ]
+            lines.append(f"| {' | '.join(cells)} |")
+        lines.append("")
+    return lines
+
+
 def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int, machine: str = "") -> str:
     """Renders the report of runs, in any number of schedulers and iterations: every run's
     metrics, the difference between each pair of schedulers, and the comparisons and
@@ -1379,6 +1432,8 @@ def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int, ma
         lines += ["## 流した計算機", "", f"{fence}text", machine.rstrip("\n"), fence, ""]
     lines += _render_metrics_table(ordered, shown, text)
     lines += _render_differences(ordered, shown, seed=seed)
+    if text.tie_break:
+        lines += _render_tie_break(ordered, rows, text.tie_break, seed=seed)
     if text.comparisons:
         lines += _render_comparisons(ordered, rows, text, seed=seed)
     if text.limitations:
