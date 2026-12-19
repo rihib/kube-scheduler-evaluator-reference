@@ -943,3 +943,35 @@ func TestRunSeed_PassesEveryPathToTheProcessesAsAnAbsolutePathBecauseTheOriginal
 		}
 	}
 }
+
+func TestRunSeed_ReturnsTheFailuresOfEveryRunThatWasRunningWhenOneFailed(t *testing.T) {
+	release := make(chan struct{})
+	fake := &fakeProcesses{hold: release, effect: func(c command) error {
+		if isOneOfTheTwentyFourRuns(c) {
+			return fmt.Errorf("%s exited with status 1", c.Path)
+		}
+		return nil
+	}}
+	done := make(chan string, 1)
+	go func() {
+		_, _, stderr := runSeedWith(t, fake, filepath.Join(t.TempDir(), "seed-43"), "--parallel=2")
+		done <- stderr
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for fake.startedCount() < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	close(release)
+	var stderr string
+	select {
+	case stderr = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("runSeed did not return")
+	}
+
+	for _, want := range []string{binTool("xc") + " exited with status 1", "/simulators/original exited with status 1"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr = %q, want it to name the failure %q", stderr, want)
+		}
+	}
+}
