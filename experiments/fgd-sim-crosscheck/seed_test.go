@@ -58,6 +58,11 @@ func (f *fakeProcesses) Run(_ context.Context, c command) error {
 			return err
 		}
 	}
+	if c.StderrPath != "" && c.StderrPath != c.StdoutPath {
+		if err := os.WriteFile(c.StderrPath, nil, 0o644); err != nil {
+			return err
+		}
+	}
 	if hold != nil && isOneOfTheTwentyFourRuns(c) {
 		<-hold
 	}
