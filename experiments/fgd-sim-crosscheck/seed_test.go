@@ -854,3 +854,45 @@ func TestRunSeed_AggregatesAllTwentyFourRecordsWithTheTieRatesTheRanksTheRecordM
 		}
 	}
 }
+
+func TestRunSeed_PassesEveryPathToTheProcessesAsAnAbsolutePathBecauseTheOriginalSimulatorRunsInItsOwnDirectory(t *testing.T) {
+	fake := &fakeProcesses{}
+	nodesPath, podsPath := smallInput(t)
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relative := func(p string) string {
+		rel, err := filepath.Rel(cwd, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rel
+	}
+	outDir := t.TempDir()
+	var stdout, stderr bytes.Buffer
+
+	code := runSeed([]string{
+		"--nodes=" + relative(nodesPath), "--pods=" + relative(podsPath), "--seed=43", "--out-dir=" + relative(filepath.Join(outDir, "seed-43")),
+		"--original-simulator=/simulators/original", "--fork-simulator=/simulators/fork", "--fork-commit=fork-commit",
+		"--bin-dir=/bin", "--aggregate=/reference/aggregate/aggregate.py", "--report-text=/reference/report.json",
+	}, &stdout, &stderr, fake)
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	for _, c := range fake.commands("/simulators/original", "") {
+		for _, flag := range []string{"-d", "-f", "-y"} {
+			if value, _ := flagValue(c.Args, flag); !filepath.IsAbs(value) {
+				t.Errorf("%s = %q, want an absolute path", flag, value)
+			}
+		}
+	}
+	for _, c := range fake.commands("/bin/xc", "run") {
+		for _, flag := range []string{"--nodes", "--pods", "--out"} {
+			if value, _ := flagValue(c.Args, flag); !filepath.IsAbs(value) {
+				t.Errorf("run %s = %q, want an absolute path", flag, value)
+			}
+		}
+	}
+}
