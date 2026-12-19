@@ -646,6 +646,10 @@ def run(
             "report.md",
             render_report(runs, report_text, seed=args.seed, machine=machine, tie_rates=tie_rates, ranks=ranks, record_match=record_match),
         )
+        writer.write_text(
+            SEED_RESULT_FILE_NAME,
+            json.dumps(build_seed_result(runs, report_text, {r.header.seed for _, r in records}), ensure_ascii=False, indent=2) + "\n",
+        )
     except OSError as e:
         # Only a failure to write the files themselves is reported as "the report command
         # failed": a bug inside metrics computation propagates and crashes instead of being
@@ -1603,6 +1607,23 @@ def _render_tie_break(
             lines.append(f"| {' | '.join(cells)} |")
         lines.append("")
     return lines
+
+
+SEED_RESULT_FILE_NAME = "seed-result.json"
+SEED_RESULT_FORMAT = "seed-result/1"
+
+
+def build_seed_result(runs: Sequence[RunMetrics], text: ReportText, seeds: set[str]) -> dict:
+    """The result of one seed as plain data: the seed the records were run with (None if they name more than one), and the
+    metrics of each scheduler in each environment, averaged over the iterations."""
+    rows = [row for row in _metric_rows(runs, text.submission_point_percent) if text.metrics is None or row.origin_key in text.metrics]
+    environments: dict[str, dict[str, dict]] = {}
+    for environment, by_scheduler in _by_environment(runs).items():
+        environments[environment] = {
+            scheduler: {"metrics": {row.key: _mean_over_iterations(row, by_iteration) for row in rows}}
+            for scheduler, by_iteration in sorted(by_scheduler.items())
+        }
+    return {"format": SEED_RESULT_FORMAT, "seed": next(iter(seeds)) if len(seeds) == 1 else None, "environments": environments}
 
 
 def render_report(
