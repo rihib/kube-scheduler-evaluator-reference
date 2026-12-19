@@ -648,7 +648,12 @@ def run(
         )
         writer.write_text(
             SEED_RESULT_FILE_NAME,
-            json.dumps(build_seed_result(runs, report_text, {r.header.seed for _, r in records}), ensure_ascii=False, indent=2) + "\n",
+            json.dumps(
+                build_seed_result(runs, report_text, {r.header.seed for _, r in records}, tie_rates=tie_rates, ranks=ranks),
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
         )
     except OSError as e:
         # Only a failure to write the files themselves is reported as "the report command
@@ -1609,18 +1614,33 @@ def _render_tie_break(
     return lines
 
 
+def _rank_to_data(rank: RankSummary | None) -> dict | None:
+    return None if rank is None else {"placements": rank.placements, "median": rank.median, "mean": rank.mean}
+
+
 SEED_RESULT_FILE_NAME = "seed-result.json"
 SEED_RESULT_FORMAT = "seed-result/1"
 
 
-def build_seed_result(runs: Sequence[RunMetrics], text: ReportText, seeds: set[str]) -> dict:
-    """The result of one seed as plain data: the seed the records were run with (None if they name more than one), and the
-    metrics of each scheduler in each environment, averaged over the iterations."""
+def build_seed_result(
+    runs: Sequence[RunMetrics],
+    text: ReportText,
+    seeds: set[str],
+    *,
+    tie_rates: dict[tuple[str, str], float],
+    ranks: dict[tuple[str, str], RankSummary],
+) -> dict:
+    """The result of one seed as plain data: the seed the records were run with (None if they name more than one), and, for each
+    scheduler in each environment, its metrics averaged over the iterations, its tie rate and its ranks (None where there are none)."""
     rows = [row for row in _metric_rows(runs, text.submission_point_percent) if text.metrics is None or row.origin_key in text.metrics]
     environments: dict[str, dict[str, dict]] = {}
     for environment, by_scheduler in _by_environment(runs).items():
         environments[environment] = {
-            scheduler: {"metrics": {row.key: _mean_over_iterations(row, by_iteration) for row in rows}}
+            scheduler: {
+                "metrics": {row.key: _mean_over_iterations(row, by_iteration) for row in rows},
+                "tie_rate": tie_rates.get((environment, scheduler)),
+                "rank": _rank_to_data(ranks.get((environment, scheduler))),
+            }
             for scheduler, by_iteration in sorted(by_scheduler.items())
         }
     return {"format": SEED_RESULT_FORMAT, "seed": next(iter(seeds)) if len(seeds) == 1 else None, "environments": environments}
