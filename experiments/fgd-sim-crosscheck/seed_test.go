@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -779,5 +780,78 @@ func TestRunSeed_FindsWhereTheSixSchedulersChoicesStoodInTheNameOrderInTheRecord
 	}
 	if len(got) != len(wantRecords) {
 		t.Errorf("namerank runs = %d, want %d (FGD, Random and the four, in each environment): %v", len(got), len(wantRecords), got)
+	}
+}
+
+func TestRunSeed_AggregatesAllTwentyFourRecordsWithTheTieRatesTheRanksTheRecordMatchAndTheMachineIntoTheSeedsReport(t *testing.T) {
+	outDir := filepath.Join(t.TempDir(), "seed-43")
+	var atAggregation []string
+	fake := &fakeProcesses{stdout: map[string]string{"uname": "Darwin test-host\n"}, effect: func(c command) error {
+		if c.Path == "uv" {
+			dir, _ := flagValue(c.Args, "--records-dir")
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				return err
+			}
+			for _, e := range entries {
+				atAggregation = append(atAggregation, e.Name())
+			}
+		}
+		return nil
+	}}
+
+	code, _, stderr := runSeedWith(t, fake, outDir)
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	if got := len(fake.commands("/bin/fragrate", "")); got != 24 {
+		t.Errorf("fragrate runs = %d, want 24", got)
+	}
+	for _, c := range fake.commands("/bin/fragrate", "") {
+		record, _ := flagValue(c.Args, "--record")
+		output, _ := flagValue(c.Args, "--output")
+		if want := strings.TrimSuffix(filepath.Base(record), ".jsonl"); filepath.Base(output) != want+".csv" {
+			t.Errorf("fragrate of %s writes %s, want a series named after the record in the folder the aggregation reads", record, output)
+		}
+		if filepath.Dir(output) != filepath.Join(outDir, "all-frag") {
+			t.Errorf("fragrate writes %s, want it under %s", output, filepath.Join(outDir, "all-frag"))
+		}
+	}
+	aggregates := fake.commands("uv", "run")
+	if len(aggregates) != 1 {
+		t.Fatalf("aggregation runs = %d, want 1", len(aggregates))
+	}
+	aggregate := aggregates[0]
+	if !hasArg(aggregate.Args, "/reference/aggregate/aggregate.py") {
+		t.Errorf("aggregation = %v, want it to run aggregate.py", aggregate.Args)
+	}
+	for flag, want := range map[string]string{
+		"--records-dir": "all-records", "--fragmentation-dir": "all-frag", "--tie-rate-dir": "tie-rates", "--rank-dir": "rank",
+		"--record-match": "record-match.json", "--output-dir": "report",
+	} {
+		if got, _ := flagValue(aggregate.Args, flag); got != filepath.Join(outDir, want) {
+			t.Errorf("aggregation %s = %q, want %q", flag, got, filepath.Join(outDir, want))
+		}
+	}
+	if got, _ := flagValue(aggregate.Args, "--report-text"); got != "/reference/report.json" {
+		t.Errorf("aggregation --report-text = %q, want the one given", got)
+	}
+	var records int
+	for _, name := range atAggregation {
+		if strings.HasSuffix(name, ".jsonl") {
+			records++
+		}
+	}
+	if records != 24 {
+		t.Errorf("records in the folder at aggregation time = %d, want 24 (%v)", records, atAggregation)
+	}
+	if !slices.Contains(atAggregation, "machine.txt") {
+		t.Errorf("the records' folder has no machine.txt at aggregation time: %v", atAggregation)
+	}
+	for _, want := range []string{"evaluator-fgd.jsonl", "original-simulator-alibaba-random.jsonl"} {
+		if !slices.Contains(atAggregation, want) {
+			t.Errorf("the records' folder lacks %s: %v", want, atAggregation)
+		}
 	}
 }
