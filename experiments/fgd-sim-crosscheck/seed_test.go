@@ -6,7 +6,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -48,8 +50,8 @@ func (f *fakeProcesses) Run(_ context.Context, c command) error {
 	if failing {
 		return f.failFirst
 	}
-	if text, ok := f.stdout[c.Path]; ok && c.StdoutPath != "" {
-		if err := os.WriteFile(c.StdoutPath, []byte(text), 0o644); err != nil {
+	if c.StdoutPath != "" {
+		if err := os.WriteFile(c.StdoutPath, []byte(f.stdout[c.Path]), 0o644); err != nil {
 			return err
 		}
 	}
@@ -361,5 +363,28 @@ func requireDirectory(t *testing.T, path string) {
 	t.Helper()
 	if info, err := os.Stat(path); err != nil || !info.IsDir() {
 		t.Errorf("%s is not a directory (err: %v)", path, err)
+	}
+}
+
+func TestRunSeed_WritesTheMachineTheRunsAreStartedOnBesideTheRecordsBeforeStartingThem(t *testing.T) {
+	fake := &fakeProcesses{stdout: map[string]string{"uname": "Darwin test-host 27.2.0 arm64\n"}}
+	outDir := filepath.Join(t.TempDir(), "seed-43")
+
+	code, _, stderr := runSeedWith(t, fake, outDir)
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	machine, err := os.ReadFile(filepath.Join(outDir, "machine.txt"))
+	if err != nil {
+		t.Fatalf("no machine.txt: %v", err)
+	}
+	for _, want := range []string{"captured_at_utc: ", "uname: Darwin test-host 27.2.0 arm64\n", "goos: " + runtime.GOOS + "\n", "goarch: " + runtime.GOARCH + "\n", "ncpu: " + strconv.Itoa(runtime.NumCPU()) + "\n"} {
+		if !strings.Contains(string(machine), want) {
+			t.Errorf("machine.txt lacks %q:\n%s", want, machine)
+		}
+	}
+	if first := fake.started[0].Path; first != "uname" {
+		t.Errorf("the first process started = %q, want uname (the machine is described before any run starts)", first)
 	}
 }
