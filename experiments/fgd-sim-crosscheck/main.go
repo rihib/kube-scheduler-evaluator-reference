@@ -22,6 +22,9 @@ func run(
 		fmt.Fprintln(stderr, "usage: fgd-sim-crosscheck run|convert|compare|seed [flags]")
 		return 2
 	}
+	if starter == nil {
+		starter = execStarter{}
+	}
 	switch args[0] {
 	case "run":
 		return runEvaluator(args[1:], stderr, recordWriterFactory, referenceCommitProvider)
@@ -30,7 +33,7 @@ func run(
 	case "compare":
 		return runCompare(args[1:], stdout, stderr)
 	case "seed":
-		return runSeed(args[1:], stdout, stderr, execStarter{})
+		return runSeed(args[1:], stdout, stderr, starter)
 	default:
 		fmt.Fprintf(stderr, "unknown entry %q (known: run, convert, compare, seed)\n", args[0])
 		return 2
