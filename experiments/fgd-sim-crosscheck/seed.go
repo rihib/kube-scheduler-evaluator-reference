@@ -97,6 +97,10 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter) in
 		fmt.Fprintf(stderr, "seed: %v\n", err)
 		return 1
 	}
+	if err := f.compareRecords(ctx, starter, stdout); err != nil {
+		fmt.Fprintf(stderr, "seed: %v\n", err)
+		return 1
+	}
 	return 0
 }
 
