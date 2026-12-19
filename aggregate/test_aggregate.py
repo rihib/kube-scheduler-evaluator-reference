@@ -2462,5 +2462,25 @@ def test_run_writes_the_seed_of_the_records_and_the_metrics_of_each_scheduler_in
     assert result["environments"]["original-simulator"]["FGD"]["metrics"]["wait_time_mean"] == 1.0
 
 
+def test_run_writes_the_tie_rate_and_the_rank_of_each_scheduler_that_has_them_and_null_for_the_others(tmp_path: Path) -> None:
+    report_text = _tie_break_report_text(tmp_path)
+    tie_rates = tmp_path / "tie-rates"
+    _write_tie_rates(tie_rates, "evaluator", "FGD", "0.8906")
+    ranks = tmp_path / "ranks"
+    _write_ranks(ranks, "evaluator", "FGD", "8334", "0.0164", "0.0475")
+    _write_ranks(ranks, "evaluator", "FGDRandomTieBreak", "0", "", "")
+    texts = _environment_texts(("evaluator", "FGD", 2), ("evaluator", "FGDRandomTieBreak", 5), ("original-simulator", "FGD", 1))
+
+    result = _seed_result_of(texts, "--report-text", str(report_text), "--tie-rate-dir", str(tie_rates), "--rank-dir", str(ranks))
+
+    fgd = result["environments"]["evaluator"]["FGD"]
+    assert fgd["tie_rate"] == 0.8906
+    assert fgd["rank"] == {"placements": 8334, "median": 0.0164, "mean": 0.0475}
+    assert result["environments"]["evaluator"]["FGDRandomTieBreak"]["tie_rate"] is None
+    assert result["environments"]["evaluator"]["FGDRandomTieBreak"]["rank"] == {"placements": 0, "median": None, "mean": None}
+    assert result["environments"]["original-simulator"]["FGD"]["tie_rate"] is None
+    assert result["environments"]["original-simulator"]["FGD"]["rank"] is None
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
