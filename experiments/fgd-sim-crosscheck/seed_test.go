@@ -394,3 +394,64 @@ func TestRunSeed_WritesTheMachineTheRunsAreStartedOnBesideTheRecordsBeforeStarti
 		t.Errorf("the first process started = %q, want uname (the machine is described before any run starts)", first)
 	}
 }
+
+func TestRunSeed_RefusesWithoutStartingAnythingWhenAFlagCannotMakeARun(t *testing.T) {
+	otherDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(otherDir, "nodes.yaml"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	usedOutDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(usedOutDir, "earlier-result.txt"), []byte("kept"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		extra   []string
+		replace map[string]string
+		outDir  string
+		want    string
+	}{
+		{name: "parallel 0", extra: []string{"--parallel=0"}, want: "--parallel"},
+		{name: "no output directory", replace: map[string]string{"--out-dir": ""}, want: "--out-dir"},
+		{name: "no original simulator", replace: map[string]string{"--original-simulator": ""}, want: "--original-simulator"},
+		{name: "no fork simulator", replace: map[string]string{"--fork-simulator": ""}, want: "--fork-simulator"},
+		{name: "no fork commit", replace: map[string]string{"--fork-commit": ""}, want: "--fork-commit"},
+		{name: "no bin directory", replace: map[string]string{"--bin-dir": ""}, want: "--bin-dir"},
+		{name: "node and pod files in different folders", extra: []string{"--nodes=" + filepath.Join(otherDir, "nodes.yaml")}, want: "same folder"},
+		{name: "an output directory that has earlier results", outDir: usedOutDir, want: usedOutDir},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeProcesses{}
+			outDir := tc.outDir
+			if outDir == "" {
+				outDir = filepath.Join(t.TempDir(), "seed-43")
+			}
+			args := seedArgs(t, outDir, tc.extra...)
+			for i, a := range args {
+				name, _, _ := strings.Cut(a, "=")
+				if value, ok := tc.replace[name]; ok {
+					args[i] = name + "=" + value
+				}
+			}
+			var stdout, stderr bytes.Buffer
+			finished := make(chan int, 1)
+			go func() { finished <- runSeed(args, &stdout, &stderr, fake) }()
+			var code int
+			select {
+			case code = <-finished:
+			case <-time.After(3 * time.Second):
+				t.Fatal("runSeed did not return")
+			}
+
+			if code != 2 {
+				t.Errorf("exit code = %d, want 2 (stderr: %s)", code, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), tc.want) {
+				t.Errorf("stderr = %q, want it to name %q", stderr.String(), tc.want)
+			}
+			if got := len(fake.started); got != 0 {
+				t.Errorf("processes started = %d, want none", len(fake.started))
+			}
+		})
+	}
+}
