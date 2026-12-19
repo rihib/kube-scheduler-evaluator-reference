@@ -1995,5 +1995,69 @@ def test_run_writes_the_report_to_a_real_output_dir_from_real_records_and_series
     assert "## 比べる向きと予測" in report
 
 
+def _machine_report(tmp_path: Path, machine_text: str | bytes | None) -> tuple[int, Path]:
+    records_dir = tmp_path / "records"
+    records_dir.mkdir()
+    output_dir = tmp_path / "out"
+    b = RecordBuilder()
+    b.create_task(0, "task-1", "instance-1")
+    (records_dir / "FGD-0.jsonl").write_text(_run_record_text("FGD", 1.0, b))
+    if isinstance(machine_text, str):
+        (records_dir / "machine.txt").write_text(machine_text, encoding="utf-8")
+    elif machine_text is not None:
+        (records_dir / "machine.txt").write_bytes(machine_text)
+    report_text = _write_report_text(tmp_path / "report.json")
+    code = aggregate.run(["--records-dir", str(records_dir), "--output-dir", str(output_dir), "--report-text", str(report_text)])
+    return code, output_dir / "report.md"
+
+
+@pytest.mark.integration
+def test_run_puts_the_machine_the_records_were_run_on_right_after_the_title(tmp_path: Path) -> None:
+    code, report_path = _machine_report(tmp_path, "cpu: Apple M1\nuname: Darwin 27.2.0 arm64\n")
+
+    assert code == 0
+    report = report_path.read_text(encoding="utf-8")
+    assert report.startswith("# 試験の報告\n\n## 流した計算機\n\n```text\ncpu: Apple M1\nuname: Darwin 27.2.0 arm64\n```\n")
+
+
+@pytest.mark.integration
+def test_run_fails_without_writing_the_report_when_machine_txt_is_not_utf8(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, report_path = _machine_report(tmp_path, b"\xff\xfe")
+
+    assert code == 1
+    assert not report_path.exists()
+    assert "machine.txt" in capsys.readouterr().err
+
+
+@pytest.mark.integration
+def test_run_warns_and_leaves_out_the_machine_section_when_there_is_no_machine_txt(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, report_path = _machine_report(tmp_path, None)
+
+    assert code == 0
+    assert "流した計算機" not in report_path.read_text(encoding="utf-8")
+    assert "warning: no machine.txt under" in capsys.readouterr().err
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("machine_text", ["", " \n\t\n"], ids=["empty", "whitespace_only"])
+def test_run_warns_and_leaves_out_the_machine_section_when_machine_txt_has_no_text(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], machine_text: str
+) -> None:
+    code, report_path = _machine_report(tmp_path, machine_text)
+
+    assert code == 0
+    assert "流した計算機" not in report_path.read_text(encoding="utf-8")
+    assert "warning: no machine.txt under" in capsys.readouterr().err
+
+
+@pytest.mark.integration
+def test_run_fences_the_machine_with_more_backticks_than_its_text_has(tmp_path: Path) -> None:
+    code, report_path = _machine_report(tmp_path, "cpu: Apple M1\n```\nnote\n")
+
+    assert code == 0
+    report = report_path.read_text(encoding="utf-8")
+    assert report.startswith("# 試験の報告\n\n## 流した計算機\n\n````text\ncpu: Apple M1\n```\nnote\n````\n")
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
