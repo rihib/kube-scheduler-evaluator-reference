@@ -613,9 +613,11 @@ def run(
     if runs is None:
         return 1
 
+    tie_rates = _read_tie_rates(args.tie_rate_dir, runs, report_text.tie_break)
+
     writer = writer_factory(Path(args.output_dir))
     try:
-        writer.write_text("report.md", render_report(runs, report_text, seed=args.seed, machine=machine, tie_rate_dir=args.tie_rate_dir))
+        writer.write_text("report.md", render_report(runs, report_text, seed=args.seed, machine=machine, tie_rates=tie_rates))
     except OSError as e:
         # Only a failure to write the files themselves is reported as "the report command
         # failed": a bug inside metrics computation propagates and crashes instead of being
@@ -1411,13 +1413,17 @@ def _render_comparisons(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], t
     return lines
 
 
-def _read_tie_rate(tie_rate_dir: str | None, environment: str, profile: str) -> float | None:
-    if tie_rate_dir is None:
-        return None
-    path = Path(tie_rate_dir) / environment / f"{profile}.csv"
-    if not path.exists():
-        return None
-    return float(next(csv.DictReader(io.StringIO(path.read_text(encoding="utf-8"))))["tie_rate"])
+def _read_tie_rates(tie_rate_dir: str | None, runs: Sequence[RunMetrics], section: TieBreakSection | None) -> dict[tuple[str, str], float]:
+    """The tie rate of each name-order scheduler of the section in each environment that has a file for it."""
+    rates: dict[tuple[str, str], float] = {}
+    if tie_rate_dir is None or section is None:
+        return rates
+    for environment in sorted({run.environment for run in runs}):
+        for pair in section.pairs:
+            path = Path(tie_rate_dir) / environment / f"{pair.name_order}.csv"
+            if path.exists():
+                rates[(environment, pair.name_order)] = float(next(csv.DictReader(io.StringIO(path.read_text(encoding="utf-8"))))["tie_rate"])
+    return rates
 
 
 def _mean_over_iterations(row: MetricRow, by_iteration: dict[int, ExperimentMetrics]) -> float | None:
@@ -1425,7 +1431,7 @@ def _mean_over_iterations(row: MetricRow, by_iteration: dict[int, ExperimentMetr
 
 
 def _render_tie_break(
-    runs: Sequence[RunMetrics], rows: Sequence[MetricRow], section: TieBreakSection, *, seed: int, tie_rate_dir: str | None
+    runs: Sequence[RunMetrics], rows: Sequence[MetricRow], section: TieBreakSection, *, seed: int, tie_rates: dict[tuple[str, str], float]
 ) -> list[str]:
     lines = ["## 同点を乱数で割ったときの悪化", ""]
     if section.intro:
@@ -1441,7 +1447,7 @@ def _render_tie_break(
         for pair in section.pairs:
             name_order, random = by_scheduler.get(pair.name_order, {}), by_scheduler.get(pair.random, {})
             diff = _difference(row, random, name_order, seed=seed)
-            tie_rate = _read_tie_rate(tie_rate_dir, environment, pair.name_order)
+            tie_rate = tie_rates.get((environment, pair.name_order))
             cells = [
                 pair.name_order,
                 _format_optional(_mean_over_iterations(row, name_order)),
@@ -1454,7 +1460,9 @@ def _render_tie_break(
     return lines
 
 
-def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int, machine: str = "", tie_rate_dir: str | None = None) -> str:
+def render_report(
+    runs: Sequence[RunMetrics], text: ReportText, *, seed: int, machine: str = "", tie_rates: dict[tuple[str, str], float] | None = None
+) -> str:
     """Renders the report of runs, in any number of schedulers and iterations: every run's
     metrics, the difference between each pair of schedulers, and the comparisons and
     limitations the experiment wrote."""
@@ -1469,7 +1477,7 @@ def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int, ma
     lines += _render_metrics_table(ordered, shown, text)
     lines += _render_differences(ordered, shown, seed=seed)
     if text.tie_break:
-        lines += _render_tie_break(ordered, rows, text.tie_break, seed=seed, tie_rate_dir=tie_rate_dir)
+        lines += _render_tie_break(ordered, rows, text.tie_break, seed=seed, tie_rates=tie_rates or {})
     if text.comparisons:
         lines += _render_comparisons(ordered, rows, text, seed=seed)
     if text.limitations:
