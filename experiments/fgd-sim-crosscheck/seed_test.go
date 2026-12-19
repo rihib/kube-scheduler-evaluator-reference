@@ -455,6 +455,7 @@ func TestRunSeed_RefusesWithoutStartingAnythingWhenAFlagCannotMakeARun(t *testin
 	if err := os.WriteFile(filepath.Join(otherDir, "nodes.yaml"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	emptyBin := t.TempDir()
 	usedOutDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(usedOutDir, "earlier-result.txt"), []byte("kept"), 0o644); err != nil {
 		t.Fatal(err)
@@ -464,6 +465,7 @@ func TestRunSeed_RefusesWithoutStartingAnythingWhenAFlagCannotMakeARun(t *testin
 		extra   []string
 		replace map[string]string
 		outDir  string
+		noUV    bool
 		want    string
 	}{
 		{name: "parallel 0", extra: []string{"--parallel=0"}, want: "--parallel"},
@@ -472,10 +474,17 @@ func TestRunSeed_RefusesWithoutStartingAnythingWhenAFlagCannotMakeARun(t *testin
 		{name: "no fork simulator", replace: map[string]string{"--fork-simulator": ""}, want: "--fork-simulator"},
 		{name: "no fork commit", replace: map[string]string{"--fork-commit": ""}, want: "--fork-commit"},
 		{name: "no bin directory", replace: map[string]string{"--bin-dir": ""}, want: "--bin-dir"},
+		{name: "an aggregate.py that does not exist", replace: map[string]string{"--aggregate": "/nonexistent/aggregate.py"}, want: "--aggregate"},
+		{name: "a report text that does not exist", replace: map[string]string{"--report-text": "/nonexistent/report.json"}, want: "--report-text"},
+		{name: "a bin directory without xc", replace: map[string]string{"--bin-dir": emptyBin}, want: filepath.Join(emptyBin, "xc")},
+		{name: "no uv on the PATH", noUV: true, want: "uv"},
 		{name: "node and pod files in different folders", extra: []string{"--nodes=" + filepath.Join(otherDir, "nodes.yaml")}, want: "same folder"},
 		{name: "an output directory that has earlier results", outDir: usedOutDir, want: usedOutDir},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.noUV {
+				t.Setenv("PATH", t.TempDir())
+			}
 			fake := &fakeProcesses{}
 			outDir := tc.outDir
 			if outDir == "" {
