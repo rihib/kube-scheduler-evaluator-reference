@@ -20,6 +20,44 @@ import (
 	"time"
 )
 
+type seedFixtures struct {
+	binDir     string
+	aggregate  string
+	reportText string
+}
+
+var fixtures seedFixtures
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "seed-fixtures")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fixtures = seedFixtures{binDir: filepath.Join(dir, "bin"), aggregate: filepath.Join(dir, "aggregate.py"), reportText: filepath.Join(dir, "report.json")}
+	if err := os.MkdirAll(fixtures.binDir, 0o755); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	for _, name := range []string{"xc", "fragrate", "namerank", "tierate"} {
+		if err := os.WriteFile(filepath.Join(fixtures.binDir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
+	for _, path := range []string{fixtures.aggregate, fixtures.reportText} {
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+func binTool(name string) string { return filepath.Join(fixtures.binDir, name) }
+
 type fakeProcesses struct {
 	mu         sync.Mutex
 	started    []command
@@ -33,7 +71,7 @@ type fakeProcesses struct {
 }
 
 func isOneOfTheTwentyFourRuns(c command) bool {
-	return c.Path == "/simulators/original" || c.Path == "/simulators/fork" || (c.Path == "/bin/xc" && len(c.Args) > 0 && c.Args[0] == "run")
+	return c.Path == "/simulators/original" || c.Path == "/simulators/fork" || (c.Path == binTool("xc") && len(c.Args) > 0 && c.Args[0] == "run")
 }
 
 func (f *fakeProcesses) Run(_ context.Context, c command) error {
@@ -135,7 +173,7 @@ func seedArgs(t *testing.T, outDir string, extra ...string) []string {
 	return append([]string{
 		"--nodes=" + nodesPath, "--pods=" + podsPath, "--seed=43", "--out-dir=" + outDir,
 		"--original-simulator=/simulators/original", "--fork-simulator=/simulators/fork", "--fork-commit=fork-commit",
-		"--bin-dir=/bin", "--aggregate=/reference/aggregate/aggregate.py", "--report-text=/reference/report.json",
+		"--bin-dir=" + fixtures.binDir, "--aggregate=" + fixtures.aggregate, "--report-text=" + fixtures.reportText,
 	}, extra...)
 }
 
@@ -154,7 +192,7 @@ func TestRunSeed_RunsTwelveSchedulersInTheEvaluatorWithTheSeedAndLogsTheScoresOf
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
 	}
-	runs := fake.commands("/bin/xc", "run")
+	runs := fake.commands(binTool("xc"), "run")
 	scored := map[string]bool{}
 	var names []string
 	for _, c := range runs {
@@ -352,7 +390,7 @@ func TestRunSeed_SendsTheOutputOfEveryRunToItsOwnFileUnderTheSeedsDirectoryAndMa
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
 	}
-	for _, c := range fake.commands("/bin/xc", "run") {
+	for _, c := range fake.commands(binTool("xc"), "run") {
 		name, _ := flagValue(c.Args, "--schedulers")
 		if want := filepath.Join(outDir, "log", "evaluator-"+name+".out"); c.StdoutPath != want {
 			t.Errorf("%s: evaluator stdout = %q, want %q", name, c.StdoutPath, want)
@@ -479,10 +517,10 @@ func TestRunSeed_CountsTheTiesOfTheFiveLoggedRunsFromTheirCompleteLogsThenCompre
 	logAtCountTime := map[string]string{}
 	fake := &fakeProcesses{effect: func(c command) error {
 		switch {
-		case c.Path == "/bin/xc" && c.Args[0] == "run" && c.StderrPath != "":
+		case c.Path == binTool("xc") && c.Args[0] == "run" && c.StderrPath != "":
 			name, _ := flagValue(c.Args, "--schedulers")
 			return os.WriteFile(c.StderrPath, []byte("kube-scheduler log of "+name+"\n"), 0o644)
-		case c.Path == "/bin/tierate":
+		case c.Path == binTool("tierate"):
 			logPath, _ := flagValue(c.Args, "--log")
 			scorer, _ := flagValue(c.Args, "--scorer")
 			content, err := os.ReadFile(logPath)
@@ -505,7 +543,7 @@ func TestRunSeed_CountsTheTiesOfTheFiveLoggedRunsFromTheirCompleteLogsThenCompre
 	}
 	counted := map[string]string{"fgd": "FGDScore", "bestfit": "BestFitScore", "dotprod": "DotProductScore", "gpupacking": "GpuPackingScore", "gpuclustering": "GpuClusteringScore"}
 	profiles := map[string]string{"fgd": "FGD", "bestfit": "BestFit", "dotprod": "DotProd", "gpupacking": "GpuPacking", "gpuclustering": "GpuClustering"}
-	if got := len(fake.commands("/bin/tierate", "")); got != len(counted) {
+	if got := len(fake.commands(binTool("tierate"), "")); got != len(counted) {
 		t.Errorf("tierate runs = %d, want %d", got, len(counted))
 	}
 	for name, scorer := range counted {
@@ -575,10 +613,10 @@ func fakeWorld(c command) error {
 			return err
 		}
 		return writeFileInFolder(filepath.Join(out, "snapshot", "yaml", "InitSchedule", "pod-snapshot.yaml"), "snapshot of "+filepath.Base(out))
-	case c.Path == "/bin/xc" && (c.Args[0] == "run" || c.Args[0] == "convert"):
+	case c.Path == binTool("xc") && (c.Args[0] == "run" || c.Args[0] == "convert"):
 		out, _ := flagValue(c.Args, "--out")
 		return writeFileInFolder(filepath.Join(out, "record.jsonl"), "")
-	case c.Path == "/bin/xc" && c.Args[0] == "compare":
+	case c.Path == binTool("xc") && c.Args[0] == "compare":
 		return compareSummary(nil)(c)
 	}
 	return nil
@@ -597,7 +635,7 @@ func TestRunSeed_ConvertsEachOriginalSimulatorsOutputIntoItsOwnFolderWithTheComm
 		"alibaba-random": true, "fgd-random-tie-break": true, "bestfit-random-tie-break": true, "dotprod-random-tie-break": true,
 		"gpupacking-random-tie-break": true, "gpuclustering-random-tie-break": true,
 	}
-	converts := fake.commands("/bin/xc", "convert")
+	converts := fake.commands(binTool("xc"), "convert")
 	if len(converts) != 12 {
 		t.Fatalf("conversions = %d, want 12", len(converts))
 	}
@@ -637,7 +675,7 @@ var deterministicProfiles = []string{"BestFit", "DotProd", "FGD", "GpuClustering
 
 func compareSummary(mismatches map[string]string) func(command) error {
 	return func(c command) error {
-		if c.Path != "/bin/xc" || c.Args[0] != "compare" {
+		if c.Path != binTool("xc") || c.Args[0] != "compare" {
 			return nil
 		}
 		var out strings.Builder
@@ -666,7 +704,7 @@ func TestRunSeed_ComparesTheRecordsOfTheSixSchedulersThatDoNotUseRandomNumbersAn
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
 	}
-	compares := fake.commands("/bin/xc", "compare")
+	compares := fake.commands(binTool("xc"), "compare")
 	if len(compares) != 1 {
 		t.Fatalf("compare runs = %d, want 1", len(compares))
 	}
@@ -735,7 +773,7 @@ func TestRunSeed_ReportsTheFirstMismatchOfASchedulerWhoseRecordsDifferAndStillRe
 
 func TestRunSeed_FailsWhenCompareFailsWithoutSayingHowManyRecordsMatched(t *testing.T) {
 	fake := &fakeProcesses{effect: func(c command) error {
-		if c.Path == "/bin/xc" && c.Args[0] == "compare" {
+		if c.Path == binTool("xc") && c.Args[0] == "compare" {
 			return errors.Join(os.WriteFile(c.StdoutPath, nil, 0o644), errors.New("exit status 1"))
 		}
 		return nil
@@ -769,7 +807,7 @@ func TestRunSeed_FindsWhereTheSixSchedulersChoicesStoodInTheNameOrderInTheRecord
 		}
 	}
 	got := map[string]string{}
-	for _, c := range fake.commands("/bin/namerank", "") {
+	for _, c := range fake.commands(binTool("namerank"), "") {
 		output, _ := flagValue(c.Args, "--output")
 		got[output], _ = flagValue(c.Args, "--record")
 	}
@@ -805,10 +843,10 @@ func TestRunSeed_AggregatesAllTwentyFourRecordsWithTheTieRatesTheRanksTheRecordM
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
 	}
-	if got := len(fake.commands("/bin/fragrate", "")); got != 24 {
+	if got := len(fake.commands(binTool("fragrate"), "")); got != 24 {
 		t.Errorf("fragrate runs = %d, want 24", got)
 	}
-	for _, c := range fake.commands("/bin/fragrate", "") {
+	for _, c := range fake.commands(binTool("fragrate"), "") {
 		output, _ := flagValue(c.Args, "--output")
 		if filepath.Dir(output) != filepath.Join(outDir, "all-frag") {
 			t.Errorf("fragrate writes %s, want it under %s", output, filepath.Join(outDir, "all-frag"))
@@ -822,7 +860,7 @@ func TestRunSeed_AggregatesAllTwentyFourRecordsWithTheTieRatesTheRanksTheRecordM
 		t.Fatalf("aggregation runs = %d, want 1", len(aggregates))
 	}
 	aggregate := aggregates[0]
-	if !hasArg(aggregate.Args, "/reference/aggregate/aggregate.py") {
+	if !hasArg(aggregate.Args, fixtures.aggregate) {
 		t.Errorf("aggregation = %v, want it to run aggregate.py", aggregate.Args)
 	}
 	for flag, want := range map[string]string{
@@ -833,7 +871,7 @@ func TestRunSeed_AggregatesAllTwentyFourRecordsWithTheTieRatesTheRanksTheRecordM
 			t.Errorf("aggregation %s = %q, want %q", flag, got, filepath.Join(outDir, want))
 		}
 	}
-	if got, _ := flagValue(aggregate.Args, "--report-text"); got != "/reference/report.json" {
+	if got, _ := flagValue(aggregate.Args, "--report-text"); got != fixtures.reportText {
 		t.Errorf("aggregation --report-text = %q, want the one given", got)
 	}
 	var records int
@@ -875,7 +913,7 @@ func TestRunSeed_PassesEveryPathToTheProcessesAsAnAbsolutePathBecauseTheOriginal
 	code := run(append([]string{"seed"}, []string{
 		"--nodes=" + relative(nodesPath), "--pods=" + relative(podsPath), "--seed=43", "--out-dir=" + relative(filepath.Join(outDir, "seed-43")),
 		"--original-simulator=/simulators/original", "--fork-simulator=/simulators/fork", "--fork-commit=fork-commit",
-		"--bin-dir=/bin", "--aggregate=/reference/aggregate/aggregate.py", "--report-text=/reference/report.json",
+		"--bin-dir=" + fixtures.binDir, "--aggregate=" + fixtures.aggregate, "--report-text=" + fixtures.reportText,
 	}...), &stdout, &stderr, nil, nil, fake)
 
 	if code != 0 {
@@ -888,7 +926,7 @@ func TestRunSeed_PassesEveryPathToTheProcessesAsAnAbsolutePathBecauseTheOriginal
 			}
 		}
 	}
-	for _, c := range fake.commands("/bin/xc", "run") {
+	for _, c := range fake.commands(binTool("xc"), "run") {
 		for _, flag := range []string{"--nodes", "--pods", "--out"} {
 			if value, _ := flagValue(c.Args, flag); !filepath.IsAbs(value) {
 				t.Errorf("run %s = %q, want an absolute path", flag, value)
