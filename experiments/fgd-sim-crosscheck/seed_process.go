@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 )
 
 type execStarter struct{}
@@ -42,17 +44,31 @@ func (execStarter) Run(ctx context.Context, c command) (err error) {
 		}
 		cmd.Stderr = errFile
 	}
+	var captured bytes.Buffer
+	if cmd.Stderr == nil {
+		cmd.Stderr = &captured
+	}
 	if runErr := cmd.Run(); runErr != nil {
-		return fmt.Errorf("%s %v: %w (output: %s)", c.Path, c.Args, runErr, outputHint(c))
+		return fmt.Errorf("%s %v: %w (output: %s)", c.Path, c.Args, runErr, outputHint(c, captured.String()))
 	}
 	return nil
 }
 
-func outputHint(c command) string {
-	for _, path := range []string{c.StderrPath, c.StdoutPath} {
-		if path != "" {
-			return path
-		}
+const capturedStderrLimit = 4096
+
+func outputHint(c command, captured string) string {
+	if c.StderrPath != "" {
+		return c.StderrPath
 	}
-	return "not kept"
+	captured = strings.TrimSpace(captured)
+	if len(captured) > capturedStderrLimit {
+		captured = captured[len(captured)-capturedStderrLimit:]
+	}
+	switch {
+	case captured != "":
+		return captured
+	case c.StdoutPath != "":
+		return c.StdoutPath
+	}
+	return "nothing written to the standard error"
 }
