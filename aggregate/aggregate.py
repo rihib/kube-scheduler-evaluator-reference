@@ -1427,10 +1427,12 @@ def _mean_over_iterations(row: MetricRow, by_iteration: dict[int, ExperimentMetr
 def _render_tie_break(
     runs: Sequence[RunMetrics], rows: Sequence[MetricRow], section: TieBreakSection, *, seed: int, tie_rate_dir: str | None
 ) -> list[str]:
-    row = next(row for row in rows if row.key == section.metric)
     lines = ["## 同点を乱数で割ったときの悪化", ""]
     if section.intro:
         lines += [section.intro, ""]
+    row = next((row for row in rows if row.key == section.metric), None)
+    if row is None:
+        return [*lines, f"n/a（{_missing_row_reason(section.metric)}）", ""]
     by_environment = _by_environment(runs)
     for environment, by_scheduler in by_environment.items():
         if len(by_environment) > 1:
