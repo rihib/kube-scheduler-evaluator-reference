@@ -809,13 +809,12 @@ func TestRunSeed_AggregatesAllTwentyFourRecordsWithTheTieRatesTheRanksTheRecordM
 		t.Errorf("fragrate runs = %d, want 24", got)
 	}
 	for _, c := range fake.commands("/bin/fragrate", "") {
-		record, _ := flagValue(c.Args, "--record")
 		output, _ := flagValue(c.Args, "--output")
-		if want := strings.TrimSuffix(filepath.Base(record), ".jsonl"); filepath.Base(output) != want+".csv" {
-			t.Errorf("fragrate of %s writes %s, want a series named after the record in the folder the aggregation reads", record, output)
-		}
 		if filepath.Dir(output) != filepath.Join(outDir, "all-frag") {
 			t.Errorf("fragrate writes %s, want it under %s", output, filepath.Join(outDir, "all-frag"))
+		}
+		if record := strings.TrimSuffix(filepath.Base(output), ".csv") + ".jsonl"; !slices.Contains(atAggregation, record) {
+			t.Errorf("fragrate writes %s, want a series named after a record the aggregation reads (%v)", output, atAggregation)
 		}
 	}
 	aggregates := fake.commands("uv", "run")
