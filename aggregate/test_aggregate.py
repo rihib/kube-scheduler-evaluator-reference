@@ -2098,5 +2098,38 @@ def test_run_gives_each_scheduler_its_name_order_value_its_random_value_and_how_
     assert "| BestFit | 3.0000 | 4.0000 | 1.0000 |  |" in section
 
 
+def _write_tie_rates(directory: Path, environment: str, profile: str, tie_rate: str) -> None:
+    (directory / environment).mkdir(parents=True, exist_ok=True)
+    (directory / environment / f"{profile}.csv").write_text(
+        f"scorer,placements,single_candidate_placements,tied_placements,tie_rate,median_top_scored_nodes\nFGDScore,10,0,9,{tie_rate},3\n",
+        encoding="utf-8",
+    )
+
+
+def test_run_puts_the_tie_rate_of_the_name_order_scheduler_in_the_same_row_in_the_environment_that_has_it(tmp_path: Path) -> None:
+    report_text = _tie_break_report_text(tmp_path)
+    tie_rates = tmp_path / "tie-rates"
+    _write_tie_rates(tie_rates, "evaluator", "FGD", "0.8906")
+    texts = _environment_texts(
+        ("evaluator", "FGD", 2),
+        ("evaluator", "FGDRandomTieBreak", 5),
+        ("evaluator", "BestFit", 3),
+        ("evaluator", "BestFitRandomTieBreak", 4),
+        ("original-simulator", "FGD", 1),
+        ("original-simulator", "FGDRandomTieBreak", 6),
+        ("original-simulator", "BestFit", 2),
+        ("original-simulator", "BestFitRandomTieBreak", 3),
+    )
+
+    report = _report_of(texts, "--report-text", str(report_text), "--tie-rate-dir", str(tie_rates))
+
+    section = _tie_break_section_of(report)
+    evaluator = section.split("### evaluator")[1].split("### original-simulator")[0]
+    original = section.split("### original-simulator")[1]
+    assert "| FGD | 2.0000 | 5.0000 | 3.0000 | 0.8906 |" in evaluator
+    assert "| BestFit | 3.0000 | 4.0000 | 1.0000 |  |" in evaluator
+    assert "| FGD | 1.0000 | 6.0000 | 5.0000 |  |" in original
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))

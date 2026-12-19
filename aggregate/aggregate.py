@@ -431,6 +431,12 @@ def _parse_args(argv: list[str]):
         "where each metric comes from, the comparisons and the limitations. Without it, the report has "
         "a neutral title and neither comparisons nor limitations.",
     )
+    parser.add_argument(
+        "--tie-rate-dir",
+        default=None,
+        help="Folder with the share of placements decided by a tie, as cmd/tierate writes it: "
+        "<environment>/<name-order scheduler profile>.csv. Without a file, the tie rate of that row is left empty.",
+    )
     return parser.parse_args(argv)
 
 
