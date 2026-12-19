@@ -1221,10 +1221,29 @@ def _text_field(obj: dict, name: str, where: str) -> str:
     return value
 
 
+def _parse_tie_break(doc: object) -> TieBreakSection:
+    if not isinstance(doc, dict):
+        raise ValueError("'tie_break' is not an object")  # noqa: TRY004
+    intro = doc.get("intro", "")
+    if not isinstance(intro, str):
+        raise ValueError("'tie_break.intro' is not a string")  # noqa: TRY004
+    metric = _text_field(doc, "metric", "'tie_break'")
+    if not _is_comparison_metric_key(metric):
+        raise ValueError(f"not a metric of the report: {metric}")
+    pairs = doc.get("pairs")
+    if not isinstance(pairs, list) or not all(isinstance(pair, dict) for pair in pairs):
+        raise ValueError("'tie_break.pairs' is not a list of objects")
+    return TieBreakSection(
+        intro=intro,
+        metric=metric,
+        pairs=tuple(TieBreakPair(*(_text_field(pair, name, "a tie_break pair") for name in ("name_order", "random"))) for pair in pairs),
+    )
+
+
 def parse_report_text(text: str) -> ReportText:
     """Parses the JSON text of a report: {"title", "metric_origins", "comparisons":
     {"intro", "items": [{"id", "metric", "left", "right", "claim"}], "note"}, "limitations",
-    "submission_point_percent", "metrics"}.
+    "submission_point_percent", "metrics", "tie_break": {"intro", "metric", "pairs": [{"name_order", "random"}]}}.
     Only the title is required. Raises ValueError for anything else the report cannot use."""
     doc = json.loads(text)
     if not isinstance(doc, dict):
@@ -1266,13 +1285,7 @@ def parse_report_text(text: str) -> ReportText:
     if not isinstance(limitations, list) or not all(isinstance(item, str) for item in limitations):
         raise ValueError("'limitations' is not a list of strings")
     tie_break_doc = doc.get("tie_break")
-    tie_break = None
-    if tie_break_doc is not None:
-        tie_break = TieBreakSection(
-            intro=tie_break_doc.get("intro", ""),
-            metric=tie_break_doc["metric"],
-            pairs=tuple(TieBreakPair(pair["name_order"], pair["random"]) for pair in tie_break_doc["pairs"]),
-        )
+    tie_break = None if tie_break_doc is None else _parse_tie_break(tie_break_doc)
     return ReportText(
         title=title,
         metric_origins=dict(origins),
