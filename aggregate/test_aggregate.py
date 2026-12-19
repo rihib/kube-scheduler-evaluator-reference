@@ -2131,5 +2131,16 @@ def test_run_puts_the_tie_rate_of_the_name_order_scheduler_in_the_same_row_in_th
     assert "| FGD | 1.0000 | 6.0000 | 5.0000 |  |" in original
 
 
+def test_run_says_n_a_for_a_scheduler_of_a_pair_that_has_no_record(tmp_path: Path) -> None:
+    report_text = _tie_break_report_text(tmp_path)
+    texts = _environment_texts(("evaluator", "FGD", 2), ("evaluator", "FGDRandomTieBreak", 5), ("evaluator", "BestFit", 3))
+
+    report = _report_of(texts, "--report-text", str(report_text))
+
+    section = _tie_break_section_of(report)
+    assert "| FGD | 2.0000 | 5.0000 | 3.0000 |  |" in section
+    assert "| BestFit | 3.0000 | n/a | n/a |  |" in section
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
