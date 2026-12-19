@@ -2142,5 +2142,47 @@ def test_run_says_n_a_for_a_scheduler_of_a_pair_that_has_no_record(tmp_path: Pat
     assert "| BestFit | 3.0000 | n/a | n/a |  |" in section
 
 
+@pytest.mark.parametrize(
+    "tie_break",
+    [
+        "FGD",
+        {"pairs": []},
+        _tie_break_section(metric="wait_time"),
+        _tie_break_section(metric=3),
+        {"metric": "wait_time_mean"},
+        _tie_break_section(pairs="FGD"),
+        _tie_break_section(pairs=["FGD"]),
+        _tie_break_section(pairs=[{"name_order": "FGD"}]),
+        _tie_break_section(pairs=[{"name_order": "FGD", "random": 3}]),
+        _tie_break_section(intro=3),
+    ],
+    ids=[
+        "tie_break is not an object",
+        "no metric",
+        "unknown metric",
+        "metric is not a string",
+        "no pairs",
+        "pairs is not a list",
+        "a pair is not an object",
+        "a pair has no random",
+        "a pair names a scheduler that is not a string",
+        "intro is not a string",
+    ],
+)
+def test_run_fails_when_the_tie_break_of_the_report_text_is_not_one_the_report_can_use(
+    tmp_path: Path, tie_break: object, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _write_report_text(tmp_path / "report.json", tie_break=tie_break)
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--report-text", str(path)],
+        read_record_texts=lambda _: _run_texts(("FGD", 0, 5)),
+        writer_factory=lambda _: FakeReportWriter(),
+    )
+
+    assert code == 1
+    assert str(path) in capsys.readouterr().err
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
