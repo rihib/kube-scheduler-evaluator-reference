@@ -9,13 +9,14 @@ import (
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, nil, nil))
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, nil, nil, nil))
 }
 
 func run(
 	args []string, stdout, stderr io.Writer,
 	recordWriterFactory evaluator.RecordWriterFactory,
 	referenceCommitProvider func() (string, error),
+	starter processStarter,
 ) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, "usage: fgd-sim-crosscheck run|convert|compare|seed [flags]")

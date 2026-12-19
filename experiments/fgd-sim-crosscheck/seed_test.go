@@ -142,7 +142,7 @@ func seedArgs(t *testing.T, outDir string, extra ...string) []string {
 func runSeedWith(t *testing.T, fake processStarter, outDir string, extra ...string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := runSeed(seedArgs(t, outDir, extra...), &stdout, &stderr, fake)
+	code := run(append([]string{"seed"}, seedArgs(t, outDir, extra...)...), &stdout, &stderr, nil, nil, fake)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -452,7 +452,7 @@ func TestRunSeed_RefusesWithoutStartingAnythingWhenAFlagCannotMakeARun(t *testin
 			}
 			var stdout, stderr bytes.Buffer
 			finished := make(chan int, 1)
-			go func() { finished <- runSeed(args, &stdout, &stderr, fake) }()
+			go func() { finished <- run(append([]string{"seed"}, args...), &stdout, &stderr, nil, nil, fake) }()
 			var code int
 			select {
 			case code = <-finished:
@@ -872,11 +872,11 @@ func TestRunSeed_PassesEveryPathToTheProcessesAsAnAbsolutePathBecauseTheOriginal
 	outDir := t.TempDir()
 	var stdout, stderr bytes.Buffer
 
-	code := runSeed([]string{
+	code := run(append([]string{"seed"}, []string{
 		"--nodes=" + relative(nodesPath), "--pods=" + relative(podsPath), "--seed=43", "--out-dir=" + relative(filepath.Join(outDir, "seed-43")),
 		"--original-simulator=/simulators/original", "--fork-simulator=/simulators/fork", "--fork-commit=fork-commit",
 		"--bin-dir=/bin", "--aggregate=/reference/aggregate/aggregate.py", "--report-text=/reference/report.json",
-	}, &stdout, &stderr, fake)
+	}...), &stdout, &stderr, nil, nil, fake)
 
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
