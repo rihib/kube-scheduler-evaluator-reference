@@ -615,7 +615,7 @@ def run(
 
     writer = writer_factory(Path(args.output_dir))
     try:
-        writer.write_text("report.md", render_report(runs, report_text, seed=args.seed, machine=machine))
+        writer.write_text("report.md", render_report(runs, report_text, seed=args.seed, machine=machine, tie_rate_dir=args.tie_rate_dir))
     except OSError as e:
         # Only a failure to write the files themselves is reported as "the report command
         # failed": a bug inside metrics computation propagates and crashes instead of being
@@ -1398,33 +1398,48 @@ def _render_comparisons(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], t
     return lines
 
 
+def _read_tie_rate(tie_rate_dir: str | None, environment: str, profile: str) -> float | None:
+    if tie_rate_dir is None:
+        return None
+    path = Path(tie_rate_dir) / environment / f"{profile}.csv"
+    if not path.exists():
+        return None
+    return float(next(csv.DictReader(io.StringIO(path.read_text(encoding="utf-8"))))["tie_rate"])
+
+
 def _mean_over_iterations(row: MetricRow, by_iteration: dict[int, ExperimentMetrics]) -> float | None:
     return _mean_of_present([row.value_of(metrics) for metrics in by_iteration.values()])
 
 
-def _render_tie_break(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], section: TieBreakSection, *, seed: int) -> list[str]:
+def _render_tie_break(
+    runs: Sequence[RunMetrics], rows: Sequence[MetricRow], section: TieBreakSection, *, seed: int, tie_rate_dir: str | None
+) -> list[str]:
     row = next(row for row in rows if row.key == section.metric)
     lines = ["## 同点を乱数で割ったときの悪化", ""]
     if section.intro:
         lines += [section.intro, ""]
-    for by_scheduler in _by_environment(runs).values():
+    by_environment = _by_environment(runs)
+    for environment, by_scheduler in by_environment.items():
+        if len(by_environment) > 1:
+            lines += [f"### {environment}", ""]
         lines += ["| スケジューラ | 名前順 | 乱数 | 悪化の幅 | 同点の割合 |", "| --- | --- | --- | --- | --- |"]
         for pair in section.pairs:
             name_order, random = by_scheduler[pair.name_order], by_scheduler[pair.random]
             diff = _difference(row, random, name_order, seed=seed)
+            tie_rate = _read_tie_rate(tie_rate_dir, environment, pair.name_order)
             cells = [
                 pair.name_order,
                 _format_optional(_mean_over_iterations(row, name_order)),
                 _format_optional(_mean_over_iterations(row, random)),
                 _format_diff(diff) if diff else "n/a",
-                "",
+                "" if tie_rate is None else _format_optional(tie_rate),
             ]
             lines.append(f"| {' | '.join(cells)} |")
         lines.append("")
     return lines
 
 
-def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int, machine: str = "") -> str:
+def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int, machine: str = "", tie_rate_dir: str | None = None) -> str:
     """Renders the report of runs, in any number of schedulers and iterations: every run's
     metrics, the difference between each pair of schedulers, and the comparisons and
     limitations the experiment wrote."""
@@ -1439,7 +1454,7 @@ def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int, ma
     lines += _render_metrics_table(ordered, shown, text)
     lines += _render_differences(ordered, shown, seed=seed)
     if text.tie_break:
-        lines += _render_tie_break(ordered, rows, text.tie_break, seed=seed)
+        lines += _render_tie_break(ordered, rows, text.tie_break, seed=seed, tie_rate_dir=tie_rate_dir)
     if text.comparisons:
         lines += _render_comparisons(ordered, rows, text, seed=seed)
     if text.limitations:
