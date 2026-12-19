@@ -649,7 +649,9 @@ def run(
         writer.write_text(
             SEED_RESULT_FILE_NAME,
             json.dumps(
-                build_seed_result(runs, report_text, {r.header.seed for _, r in records}, tie_rates=tie_rates, ranks=ranks),
+                build_seed_result(
+                    runs, report_text, {r.header.seed for _, r in records}, tie_rates=tie_rates, ranks=ranks, record_match=record_match
+                ),
                 ensure_ascii=False,
                 indent=2,
             )
@@ -1629,6 +1631,7 @@ def build_seed_result(
     *,
     tie_rates: dict[tuple[str, str], float],
     ranks: dict[tuple[str, str], RankSummary],
+    record_match: dict[str, RecordMatch],
 ) -> dict:
     """The result of one seed as plain data: the seed the records were run with (None if they name more than one), and, for each
     scheduler in each environment, its metrics averaged over the iterations, its tie rate and its ranks (None where there are none)."""
@@ -1643,7 +1646,30 @@ def build_seed_result(
             }
             for scheduler, by_iteration in sorted(by_scheduler.items())
         }
-    return {"format": SEED_RESULT_FORMAT, "seed": next(iter(seeds)) if len(seeds) == 1 else None, "environments": environments}
+    result = {"format": SEED_RESULT_FORMAT, "seed": next(iter(seeds)) if len(seeds) == 1 else None, "environments": environments}
+    if text.tie_break is not None:
+        result["tie_break"] = _tie_break_to_data(runs, rows, text.tie_break)
+    result["record_match"] = {
+        name: {"compared": m.compared, "matched": m.matched, "first_mismatch": m.first_mismatch} for name, m in sorted(record_match.items())
+    }
+    return result
+
+
+def _tie_break_to_data(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], section: TieBreakSection) -> dict:
+    """For each pair, in each environment, the metric of the name-order scheduler and of the random one and how much worse the
+    random one is, each averaged over the iterations (None where a scheduler has no record or the metric was not measured)."""
+    row = next((row for row in rows if row.key == section.metric), None)
+    by_environment = _by_environment(runs)
+    pairs = []
+    for pair in section.pairs:
+        environments = {}
+        for environment, by_scheduler in by_environment.items():
+            name_order = _mean_over_iterations(row, by_scheduler.get(pair.name_order, {})) if row else None
+            random = _mean_over_iterations(row, by_scheduler.get(pair.random, {})) if row else None
+            harm = None if name_order is None or random is None else random - name_order
+            environments[environment] = {"name_order": name_order, "random": random, "harm": harm}
+        pairs.append({"name_order": pair.name_order, "random": pair.random, "environments": environments})
+    return {"metric": section.metric, "pairs": pairs}
 
 
 def render_report(
