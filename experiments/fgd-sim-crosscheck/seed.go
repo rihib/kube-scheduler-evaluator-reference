@@ -64,6 +64,29 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter) in
 			fmt.Fprintf(stderr, "seed: %v\n", err)
 			return 1
 		}
+		if err := starter.Run(context.Background(), f.originalCommand(s)); err != nil {
+			fmt.Fprintf(stderr, "seed: %v\n", err)
+			return 1
+		}
 	}
 	return 0
+}
+
+func (f *seedFlags) originalCommand(s seedScheduler) command {
+	executable := f.originalSimulator
+	if s.fork {
+		executable = f.forkSimulator
+	}
+	outDir := filepath.Join(f.outDir, "original", s.name)
+	args := []string{"-d", outDir, "-e", "-b", "-f", filepath.Dir(f.input.podsPath)}
+	args = append(args, s.policy...)
+	if s.randomTieBreak {
+		args = append(args, "--tie-break", "random")
+	}
+	args = append(args,
+		"-tune", strconv.FormatFloat(f.input.params.Inflation, 'f', -1, 64),
+		"-tuneseed", strconv.FormatInt(f.input.params.Seed, 10),
+		"--shuffle-pod=true", "-y", filepath.Join(outDir, "snapshot", "yaml"),
+	)
+	return command{Path: executable, Args: args}
 }
