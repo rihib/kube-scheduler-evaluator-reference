@@ -577,6 +577,8 @@ func fakeWorld(c command) error {
 	case c.Path == "/bin/xc" && (c.Args[0] == "run" || c.Args[0] == "convert"):
 		out, _ := flagValue(c.Args, "--out")
 		return writeFileInFolder(filepath.Join(out, "record.jsonl"), "")
+	case c.Path == "/bin/xc" && c.Args[0] == "compare":
+		return compareSummary(nil)(c)
 	}
 	return nil
 }
@@ -655,7 +657,7 @@ func compareSummary(mismatches map[string]string) func(command) error {
 }
 
 func TestRunSeed_ComparesTheRecordsOfTheSixSchedulersThatDoNotUseRandomNumbersAndWritesWhetherTheyMatched(t *testing.T) {
-	fake := &fakeProcesses{effect: compareSummary(nil)}
+	fake := &fakeProcesses{}
 	outDir := filepath.Join(t.TempDir(), "seed-43")
 
 	code, stdout, stderr := runSeedWith(t, fake, outDir)
@@ -733,7 +735,7 @@ func TestRunSeed_ReportsTheFirstMismatchOfASchedulerWhoseRecordsDifferAndStillRe
 func TestRunSeed_FailsWhenCompareFailsWithoutSayingHowManyRecordsMatched(t *testing.T) {
 	fake := &fakeProcesses{effect: func(c command) error {
 		if c.Path == "/bin/xc" && c.Args[0] == "compare" {
-			return errors.New("exit status 1")
+			return errors.Join(os.WriteFile(c.StdoutPath, nil, 0o644), errors.New("exit status 1"))
 		}
 		return nil
 	}}
