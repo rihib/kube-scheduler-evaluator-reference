@@ -547,3 +547,80 @@ func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
 }
+
+func isASimulator(c command) bool {
+	return c.Path == "/simulators/original" || c.Path == "/simulators/fork"
+}
+
+func writeFileInFolder(path, content string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(content), 0o644)
+}
+
+// fakeWorld makes the processes leave what the real ones leave: the original simulator's log and pod snapshot,
+// and one record in the folder of each run and each conversion.
+func fakeWorld(c command) error {
+	switch {
+	case isASimulator(c):
+		out, _ := flagValue(c.Args, "-d")
+		if err := writeFileInFolder(filepath.Join(out, "log-0123abcd.log"), "log of "+filepath.Base(out)); err != nil {
+			return err
+		}
+		return writeFileInFolder(filepath.Join(out, "snapshot", "yaml", "InitSchedule", "pod-snapshot.yaml"), "snapshot of "+filepath.Base(out))
+	case c.Path == "/bin/xc" && (c.Args[0] == "run" || c.Args[0] == "convert"):
+		out, _ := flagValue(c.Args, "--out")
+		return writeFileInFolder(filepath.Join(out, "record.jsonl"), "")
+	}
+	return nil
+}
+
+func TestRunSeed_ConvertsEachOriginalSimulatorsOutputIntoItsOwnFolderWithTheCommitItWasBuiltFromAndTheSeed(t *testing.T) {
+	fake := &fakeProcesses{effect: fakeWorld}
+	outDir := filepath.Join(t.TempDir(), "seed-43")
+
+	code, _, stderr := runSeedWith(t, fake, outDir)
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	forked := map[string]bool{
+		"alibaba-random": true, "fgd-random-tie-break": true, "bestfit-random-tie-break": true, "dotprod-random-tie-break": true,
+		"gpupacking-random-tie-break": true, "gpuclustering-random-tie-break": true,
+	}
+	converts := fake.commands("/bin/xc", "convert")
+	if len(converts) != 12 {
+		t.Fatalf("conversions = %d, want 12", len(converts))
+	}
+	for _, c := range converts {
+		name, _ := flagValue(c.Args, "--scheduler")
+		wantCommit := defaultOriginalSimulatorCommit
+		if forked[name] {
+			wantCommit = "fork-commit"
+		}
+		if got, _ := flagValue(c.Args, "--original-commit"); got != wantCommit {
+			t.Errorf("%s: --original-commit = %q, want %q", name, got, wantCommit)
+		}
+		simulatorOut := filepath.Join(outDir, "original", name)
+		if got, _ := flagValue(c.Args, "--log"); got != filepath.Join(simulatorOut, "log-0123abcd.log") {
+			t.Errorf("%s: --log = %q, want the log the simulator wrote", name, got)
+		}
+		if got, _ := flagValue(c.Args, "--snapshot"); got != filepath.Join(simulatorOut, "snapshot", "yaml", "InitSchedule", "pod-snapshot.yaml") {
+			t.Errorf("%s: --snapshot = %q, want the pod snapshot the simulator wrote", name, got)
+		}
+		if got, _ := flagValue(c.Args, "--out"); got != filepath.Join(outDir, "original-records", name) {
+			t.Errorf("%s: --out = %q, want the folder of this scheduler's converted record", name, got)
+		}
+		if got, _ := flagValue(c.Args, "--seed"); got != "43" {
+			t.Errorf("%s: --seed = %q, want 43 (the record's header names the seed)", name, got)
+		}
+		nodesPath, podsPath := smallInput(t)
+		if got, _ := flagValue(c.Args, "--nodes"); got != nodesPath {
+			t.Errorf("%s: --nodes = %q, want %q", name, got, nodesPath)
+		}
+		if got, _ := flagValue(c.Args, "--pods"); got != podsPath {
+			t.Errorf("%s: --pods = %q, want %q", name, got, podsPath)
+		}
+	}
+}
