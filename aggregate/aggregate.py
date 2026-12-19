@@ -1457,25 +1457,43 @@ def _read_tie_rates(
 
 @dataclass(frozen=True)
 class RankSummary:
-    """Where a scheduler's choices stood in the name order of the nodes each Pod fitted on, 0 for the first and near 1 for the last."""
+    """Where a scheduler's choices stood in the name order of the nodes each Pod fitted on, 0 for the first and 1 for the last.
+    The median and the mean are None for a scheduler that placed nothing."""
 
     placements: int
-    median: float
-    mean: float
+    median: float | None
+    mean: float | None
+
+
+def _parse_rank_row(row: dict[str, str]) -> RankSummary:
+    placements = int(row["placements"])
+    median, mean = row["median_rank"], row["mean_rank"]
+    if placements == 0 and not median and not mean:
+        return RankSummary(0, None, None)
+    values = (float(median), float(mean))
+    if not all(0 <= value <= 1 for value in values):
+        raise ValueError(f"a rank is not between 0 and 1: median {median}, mean {mean}")
+    return RankSummary(placements, *values)
 
 
 def _read_ranks(rank_dir: str | None, runs: Sequence[RunMetrics]) -> dict[tuple[str, str], RankSummary] | None:
-    """The rank summary of each scheduler in each environment that has a file for it."""
+    """The rank summary of each scheduler in each environment that has a file for it; None if a file cannot be read."""
     ranks: dict[tuple[str, str], RankSummary] = {}
     if rank_dir is None:
         return ranks
+    if not Path(rank_dir).is_dir():
+        print(f"error: the rank folder {rank_dir} is not a folder", file=sys.stderr)
+        return None
     for run in runs:
         key = (run.environment, run.scheduler)
         path = Path(rank_dir) / run.environment / f"{run.scheduler}.csv"
         if key in ranks or not path.exists():
             continue
-        row = next(csv.DictReader(io.StringIO(path.read_text(encoding="utf-8"))))
-        ranks[key] = RankSummary(int(row["placements"]), float(row["median_rank"]), float(row["mean_rank"]))
+        try:
+            ranks[key] = _parse_rank_row(next(csv.DictReader(io.StringIO(path.read_text(encoding="utf-8")))))
+        except (OSError, UnicodeDecodeError, StopIteration, KeyError, TypeError, ValueError) as e:
+            print(f"error: failed to read the ranks from {path}: {e!r}", file=sys.stderr)
+            return None
     return ranks
 
 
@@ -1489,7 +1507,9 @@ def _render_ranks(runs: Sequence[RunMetrics], ranks: dict[tuple[str, str], RankS
         for scheduler in sorted(by_scheduler):
             rank = ranks.get((environment, scheduler))
             if rank is not None:
-                lines.append(f"| {scheduler} | {rank.placements} | {_format_optional(rank.median)} | {_format_optional(rank.mean)} |")
+                median = "" if rank.median is None else _format_optional(rank.median)
+                mean = "" if rank.mean is None else _format_optional(rank.mean)
+                lines.append(f"| {scheduler} | {rank.placements} | {median} | {mean} |")
         lines.append("")
     return lines
 
