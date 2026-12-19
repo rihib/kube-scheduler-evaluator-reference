@@ -2363,5 +2363,32 @@ def test_run_leaves_the_ranks_empty_for_a_scheduler_that_placed_nothing(tmp_path
     assert "| FGD | 0 |  |  |" in _rank_section_of(report)
 
 
+# --- run: whether the records of the two environments matched ---
+
+
+def _write_record_match(path: Path, **schedulers: dict) -> Path:
+    path.write_text(json.dumps(schedulers, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def _record_match_section_of(report: str) -> str:
+    return report.split("## 記録の一致")[1].split("\n## ")[0]
+
+
+def test_run_lists_how_many_records_of_each_scheduler_were_compared_and_matched_and_the_first_mismatch(tmp_path: Path) -> None:
+    record_match = _write_record_match(
+        tmp_path / "match.json",
+        FGD={"compared": 12079, "matched": 12079, "first_mismatch": ""},
+        BestFit={"compared": 12079, "matched": 12000, "first_mismatch": "record 13: node n1 != n2"},
+    )
+
+    report = _report_of(_environment_texts(("evaluator", "FGD", 2)), "--record-match", str(record_match))
+
+    section = _record_match_section_of(report)
+    assert "| スケジューラ | 比べた記録の数 | 一致した記録の数 | 最初の食い違い |" in section
+    assert "| BestFit | 12079 | 12000 | record 13: node n1 != n2 |" in section
+    assert "| FGD | 12079 | 12079 | なし |" in section
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))

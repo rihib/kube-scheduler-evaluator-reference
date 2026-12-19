@@ -443,6 +443,12 @@ def _parse_args(argv: list[str]):
         help="Folder with where each scheduler's choices stood in the name order of the nodes the Pod fitted on, "
         "as cmd/namerank writes it: <environment>/<scheduler profile>.csv.",
     )
+    parser.add_argument(
+        "--record-match",
+        default=None,
+        help="JSON file with, for each scheduler whose records of two environments were compared one by one, "
+        "how many were compared and matched and the first mismatch.",
+    )
     return parser.parse_args(argv)
 
 
