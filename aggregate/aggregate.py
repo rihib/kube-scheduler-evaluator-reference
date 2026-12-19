@@ -505,13 +505,16 @@ def _read_fragmentation_rows(path: Path) -> list[FragmentationRow] | None:
 def _read_machine_text(records_dir: str) -> str | None:
     path = Path(records_dir) / MACHINE_FILE_NAME
     try:
-        return path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
-        print(f"warning: no {MACHINE_FILE_NAME} under {records_dir}; the report has no machine section", file=sys.stderr)
-        return ""
+        text = ""
     except (OSError, UnicodeDecodeError) as e:
         print(f"error: failed to read the machine description from {path}: {e}", file=sys.stderr)
         return None
+    if not text.strip():
+        print(f"warning: no {MACHINE_FILE_NAME} under {records_dir}; the report has no machine section", file=sys.stderr)
+        return ""
+    return text
 
 
 def _read_report_text(path: str | None) -> ReportText | None:
