@@ -162,6 +162,21 @@ func TestRun_FlowsTheFourSchedulersInTheEvaluatorConvertsTheOriginalSimulatorsOu
 			}
 		}
 	}
+	_, tieBreak, found := strings.Cut(string(report), "## 同点を乱数で割ったときの悪化")
+	if !found {
+		t.Fatalf("the report has no section on how much worse the schedulers get when they split ties at random:\n%s", report)
+	}
+	tieBreak, _, _ = strings.Cut(tieBreak, "\n## ")
+	for _, environment := range []string{"evaluator", "original-simulator"} {
+		if heading := "### " + environment; !strings.Contains(tieBreak, heading) {
+			t.Errorf("the section has no table for %q:\n%s", environment, tieBreak)
+		}
+	}
+	for _, scheduler := range []string{"FGD", "BestFit", "DotProd", "GpuPacking", "GpuClustering"} {
+		if row := "| " + scheduler + " |"; !strings.Contains(tieBreak, row) {
+			t.Errorf("the section has no row starting %q:\n%s", row, tieBreak)
+		}
+	}
 	const unallocatableRow = "| 投入量 100% の時点の割り当てられないGPUの割合 | FGDの論文 | 0.0369 |"
 	if !strings.Contains(string(report), unallocatableRow) {
 		t.Errorf("the report has no row starting %q (0.0369 is 1 - 0.9631, the allocation the simulator's merge rule reads from testdata/original/fgd/analysis_allo.csv, the first column of FGD):\n%s", unallocatableRow, report)
@@ -222,7 +237,8 @@ func requireTheEvaluatorToMatchTheOriginalSimulatorOnTheSmallInput(t *testing.T,
 	}
 }
 
-func TestRun_TheKubeSchedulersLogOfBestFitShowsPlacementsWhereTheHighestScoreWasShared(t *testing.T) {
+func runBestFitLoggingTheScoresAndCountTies(t *testing.T, outDir string) string {
+	t.Helper()
 	repoRoot := absolute(t, filepath.Join("..", ".."))
 	input := absolute(t, filepath.Join("testdata", "openb_pod_list_small"))
 	gitrepo.Init(t)
@@ -243,7 +259,7 @@ func TestRun_TheKubeSchedulersLogOfBestFitShowsPlacementsWhereTheHighestScoreWas
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{
 		"run", "--nodes=" + filepath.Join(input, "openb_node_list_gpu_node.yaml"), "--pods=" + filepath.Join(input, "openb_pod_list_small.yaml"),
-		"--schedulers=bestfit", "--scheduler-log-verbosity=10", "--out=" + t.TempDir(),
+		"--schedulers=bestfit", "--scheduler-log-verbosity=10", "--out=" + outDir,
 	}, &stdout, &stderr, nil, nil); code != 0 {
 		t.Fatalf("run: exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}
@@ -259,6 +275,11 @@ func TestRun_TheKubeSchedulersLogOfBestFitShowsPlacementsWhereTheHighestScoreWas
 	if out, err := exec.Command(tierate, "--log="+logPath, "--scorer=BestFitScore", "--output="+outputPath).CombinedOutput(); err != nil {
 		t.Fatalf("tierate could not read the kube-scheduler's log: %v (output: %s)", err, out)
 	}
+	return outputPath
+}
+
+func TestRun_TheKubeSchedulersLogOfBestFitShowsPlacementsWhereTheHighestScoreWasShared(t *testing.T) {
+	outputPath := runBestFitLoggingTheScoresAndCountTies(t, t.TempDir())
 	content, err := os.ReadFile(outputPath)
 	if err != nil {
 		t.Fatalf("tierate wrote no counts: %v", err)
@@ -283,5 +304,46 @@ func TestRun_TheKubeSchedulersLogOfBestFitShowsPlacementsWhereTheHighestScoreWas
 	}
 	if placements == 0 || tied == 0 {
 		t.Errorf("placements = %d, tied placements = %d, want both above 0 (BestFit's own score is shared by several nodes on this input) (counts: %s)", placements, tied, content)
+	}
+}
+
+func TestRun_TheTieRatesTierateWritesFillTheTieRateColumnOfTheReport(t *testing.T) {
+	repoRoot := absolute(t, filepath.Join("..", ".."))
+	input := absolute(t, filepath.Join("testdata", "openb_pod_list_small"))
+	recordsDir := t.TempDir()
+	counts := runBestFitLoggingTheScoresAndCountTies(t, recordsDir)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{
+		"run", "--nodes=" + filepath.Join(input, "openb_node_list_gpu_node.yaml"), "--pods=" + filepath.Join(input, "openb_pod_list_small.yaml"),
+		"--schedulers=bestfit-random-tie-break", "--out=" + recordsDir,
+	}, &stdout, &stderr, nil, nil); code != 0 {
+		t.Fatalf("run the scheduler that breaks ties at random: exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	tieRates := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(tieRates, "evaluator"), 0o755); err != nil {
+		t.Fatalf("failed to create the tie rate folder: %v", err)
+	}
+	content, err := os.ReadFile(counts)
+	if err != nil {
+		t.Fatalf("tierate wrote no counts: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(tieRates, "evaluator", "BestFit.csv"), content, 0o644); err != nil {
+		t.Fatalf("failed to place the counts as the tie rates of BestFit: %v", err)
+	}
+
+	reportDir := t.TempDir()
+	aggregate := exec.Command("uv", "run", filepath.Join(repoRoot, "aggregate", "aggregate.py"),
+		"--records-dir="+recordsDir, "--tie-rate-dir="+tieRates, "--output-dir="+reportDir,
+		"--report-text="+filepath.Join(repoRoot, "experiments", "fgd-sim-crosscheck", "report.json"))
+	if out, err := aggregate.CombinedOutput(); err != nil {
+		t.Fatalf("aggregate.py could not aggregate the records with the tie rates tierate wrote: %v (output: %s)", err, out)
+	}
+	report, err := os.ReadFile(filepath.Join(reportDir, "report.md"))
+	if err != nil {
+		t.Fatalf("failed to read the report aggregate.py wrote: %v", err)
+	}
+	row := regexp.MustCompile(`\| BestFit \|[^|\n]*\|[^|\n]*\|[^|\n]*\| 0\.\d+ \|`)
+	if !row.Match(report) {
+		t.Errorf("the report has no BestFit row with a tie rate:\n%s", report)
 	}
 }

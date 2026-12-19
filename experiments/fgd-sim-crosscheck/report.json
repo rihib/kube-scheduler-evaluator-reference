@@ -26,6 +26,32 @@
     ],
     "note": "同点を乱数で割る FGD と Random は、種 42 で 1 回ずつ流した値で、種による揺れは測っていない。2 つの環境で乱数の引き方は揃っていないので、記録の 1 件ずつの一致は求めない。"
   },
+  "tie_break": {
+    "intro": "同点を名前順に割ったときと乱数で割ったときの、割り当てられないGPUの割合と、乱数 − 名前順の差（悪化の幅）を、スケジューラごとに並べる。同点の割合は evaluator の kube-scheduler のログからだけ数えられるので、元のシミュレータの行は空ける。",
+    "metric": "point_unallocatable_gpu_fraction",
+    "pairs": [
+      {
+        "name_order": "FGD",
+        "random": "FGDRandomTieBreak"
+      },
+      {
+        "name_order": "BestFit",
+        "random": "BestFitRandomTieBreak"
+      },
+      {
+        "name_order": "DotProd",
+        "random": "DotProdRandomTieBreak"
+      },
+      {
+        "name_order": "GpuPacking",
+        "random": "GpuPackingRandomTieBreak"
+      },
+      {
+        "name_order": "GpuClustering",
+        "random": "GpuClusteringRandomTieBreak"
+      }
+    ]
+  },
   "submission_point_percent": 100,
   "metrics": [
     "point_unallocatable_gpu_fraction",
