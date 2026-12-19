@@ -1424,7 +1424,7 @@ def _render_tie_break(
             lines += [f"### {environment}", ""]
         lines += ["| スケジューラ | 名前順 | 乱数 | 悪化の幅 | 同点の割合 |", "| --- | --- | --- | --- | --- |"]
         for pair in section.pairs:
-            name_order, random = by_scheduler[pair.name_order], by_scheduler[pair.random]
+            name_order, random = by_scheduler.get(pair.name_order, {}), by_scheduler.get(pair.random, {})
             diff = _difference(row, random, name_order, seed=seed)
             tie_rate = _read_tie_rate(tie_rate_dir, environment, pair.name_order)
             cells = [
