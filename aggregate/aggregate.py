@@ -1536,12 +1536,31 @@ class RecordMatch:
     first_mismatch: str
 
 
+def _parse_record_match(doc: object) -> dict[str, RecordMatch]:
+    if not isinstance(doc, dict):
+        raise TypeError("the top level is not an object of schedulers")
+    matches = {}
+    for name, v in doc.items():
+        match = RecordMatch(v["compared"], v["matched"], v["first_mismatch"])
+        if not (isinstance(match.compared, int) and isinstance(match.matched, int) and isinstance(match.first_mismatch, str)):
+            raise TypeError(f"{name}: compared and matched must be integers and first_mismatch a string")
+        if not 0 <= match.matched <= match.compared:
+            raise ValueError(f"{name}: matched {match.matched} is not between 0 and compared {match.compared}")
+        if match.matched < match.compared and not match.first_mismatch:
+            raise ValueError(f"{name}: some records did not match but first_mismatch is empty")
+        matches[name] = match
+    return matches
+
+
 def _read_record_match(path: str | None) -> dict[str, RecordMatch] | None:
-    """The match of each scheduler's records, from the JSON file of --record-match."""
+    """The match of each scheduler's records, from the JSON file of --record-match; None if it cannot be used."""
     if path is None:
         return {}
-    doc = json.loads(Path(path).read_text(encoding="utf-8"))
-    return {name: RecordMatch(v["compared"], v["matched"], v["first_mismatch"]) for name, v in doc.items()}
+    try:
+        return _parse_record_match(json.loads(Path(path).read_text(encoding="utf-8")))
+    except (OSError, UnicodeDecodeError, ValueError, KeyError, TypeError) as e:
+        print(f"error: failed to read the record match from {path}: {e!r}", file=sys.stderr)
+        return None
 
 
 def _render_record_match(matches: dict[str, RecordMatch]) -> list[str]:
