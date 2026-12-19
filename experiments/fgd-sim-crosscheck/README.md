@@ -23,3 +23,19 @@ FGD の公開の変換でできた `openb_pod_list_default` の YAML を `.cache
 ## 同点の割合を数える
 
 `run` に `--scheduler-log-verbosity=10` を付けると、kube-scheduler がプラグインごとの点を行にして標準エラー出力に書く（klog の `v` を run のあいだだけ 10 にする。0 は変えない）。1 回の run の標準エラー出力をファイルに残し、`go run ./cmd/tierate --log=<そのファイル> --scorer=<スケジューラ自身の点のプラグインの名前> --output=<CSV>` にかけると、置いた配置の数、置けるノードが 1 つで点が付かなかった配置の数、最高点のノードが 2 つ以上あった配置の数とその割合（分母は置いた配置のすべて）、最高点のノードの数の中央値が 1 行の CSV に出る。点のプラグインの名前はログの `plugin=` の値で、FGD は `FGDScore`、BestFit は `BestFitScore`、DotProd は `DotProductScore`、GpuPacking は `GpuPackingScore`、GpuClustering は `GpuClusteringScore`。点の合計の行と、同点を割る順位の点（`TieBreakRankHigh`・`TieBreakRankLow`）の行は数えない。ログは 1 つに 1 回の run だけを入れる。Reserve などで失敗して点付けをやり直した Pod は、`Attempting to schedule pod`（V(3)）の行で試行を区切り、置いた試行の点だけで数える。
+
+## 1 つのシードを 1 つのコマンドで流す
+
+`seed` は、手順 1〜5 を 1 つのシードの 24 本（同点を乱数で割らない 7 つ — FGD・名前順・DotProd・GpuClustering・GpuPacking・BestFit・Random — と、割る 5 つ — FGD と 4 つ）について、両方の環境で通す。
+
+```
+xc seed --seed=<シード> --out-dir=<出力先> \
+  --original-simulator=<8f3d641 のビルド> --fork-simulator=<フォークのビルド> --fork-commit=<フォークの commit> \
+  --bin-dir=<xc・fragrate・namerank・tierate をビルドしたフォルダ> [--parallel=4] [--nodes=… --pods=…]
+```
+
+- 元のシミュレータの実行ファイルは、`generate_config_and_run.py` の旗をそのまま受け取るもの。旗は付属の結果の旗で、`-tuneseed` だけが `--seed` の値になる。ビルドは入口の外で行う。`--nodes` と `--pods` は同じフォルダに置く（元のシミュレータが 1 つのフォルダから読む）。
+- 同時に流す数は `--parallel`（既定 4）。1 本が失敗したら新しい run を始めず、動いている run の終わりを待って終了コード 1 を返す。出力先に前の結果があれば断る（終了コード 2）。
+- 出力先: `machine.txt`（流した計算機）、`log/`、`evaluator/<名前>/`・`original/<名前>/`・`original-records/<名前>/`、`compare.txt`・`record-match.json`（乱数を使わない 6 つの 2 つの環境の記録の一致。食い違いは結果で、終了コードは変えない）、`rank/`（FGD・Random・4 つの名前の順の順位）、`tie-rates/`（点をログに出した 5 本の同点の割合）、`all-records/`・`all-frag/`、`report/report.md` と `report/seed-result.json`（シードを並べる集計が読む）。
+- 点をログに出して流す evaluator の run（FGD と同点を名前順に割る 4 つ）のログは、同点を数えたあとに gzip で圧縮して残す（圧縮前は 1 本約 5 GB）。
+- 流した結果の出どころと流し方（本番）: タスクのディレクトリの `scripts/run_seed.sh <シード>`。
