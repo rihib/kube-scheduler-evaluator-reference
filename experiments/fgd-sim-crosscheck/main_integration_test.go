@@ -62,10 +62,10 @@ func TestRun_FlowsTheFourSchedulersInTheEvaluatorConvertsTheOriginalSimulatorsOu
 	originalRandomDir := t.TempDir()
 
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"run", "--nodes=" + nodesPath, "--pods=" + podsPath, "--out=" + evaluatorDir}, &stdout, &stderr, nil, nil, nil); code != 0 {
+	if code := run([]string{"run", "--nodes=" + nodesPath, "--pods=" + podsPath, "--out=" + evaluatorDir}, &stdout, &stderr, nil, nil, nil, nil); code != 0 {
 		t.Fatalf("run: exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}
-	if code := run([]string{"run", "--nodes=" + nodesPath, "--pods=" + podsPath, "--schedulers=fgd-random-tie-break,alibaba-random", "--out=" + evaluatorRandomDir}, &stdout, &stderr, nil, nil, nil); code != 0 {
+	if code := run([]string{"run", "--nodes=" + nodesPath, "--pods=" + podsPath, "--schedulers=fgd-random-tie-break,alibaba-random", "--out=" + evaluatorRandomDir}, &stdout, &stderr, nil, nil, nil, nil); code != 0 {
 		t.Fatalf("run the two schedulers that break ties at random: exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}
 	convert := func(name, originalOutput, commit, outDir string) {
@@ -74,7 +74,7 @@ func TestRun_FlowsTheFourSchedulersInTheEvaluatorConvertsTheOriginalSimulatorsOu
 			"convert", "--nodes=" + nodesPath, "--pods=" + podsPath,
 			"--log=" + filepath.Join(originalOutput, "log.txt"), "--snapshot=" + filepath.Join(originalOutput, "pod-snapshot.yaml"),
 			"--scheduler=" + name, "--original-commit=" + commit, "--out=" + outDir,
-		}, &stdout, &stderr, nil, nil, nil); code != 0 {
+		}, &stdout, &stderr, nil, nil, nil, nil); code != 0 {
 			t.Fatalf("convert %s: exit code = %d, want 0 (stderr: %s)", name, code, stderr.String())
 		}
 	}
@@ -92,7 +92,7 @@ func TestRun_FlowsTheFourSchedulersInTheEvaluatorConvertsTheOriginalSimulatorsOu
 	}
 
 	stdout.Reset()
-	code := run([]string{"compare", "--evaluator-dir=" + evaluatorDir, "--original-dir=" + originalDir}, &stdout, &stderr, nil, nil, nil)
+	code := run([]string{"compare", "--evaluator-dir=" + evaluatorDir, "--original-dir=" + originalDir}, &stdout, &stderr, nil, nil, nil, nil)
 	if code != 0 {
 		t.Errorf("compare: exit code = %d, want 0 (the records match) (stdout: %s)", code, stdout.String())
 	}
@@ -211,19 +211,19 @@ func requireTheEvaluatorToMatchTheOriginalSimulatorOnTheSmallInput(t *testing.T,
 	originalDir := t.TempDir()
 
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"run", "--nodes=" + nodesPath, "--pods=" + podsPath, "--schedulers=" + scheduler, "--out=" + evaluatorDir}, &stdout, &stderr, nil, nil, nil); code != 0 {
+	if code := run([]string{"run", "--nodes=" + nodesPath, "--pods=" + podsPath, "--schedulers=" + scheduler, "--out=" + evaluatorDir}, &stdout, &stderr, nil, nil, nil, nil); code != 0 {
 		t.Fatalf("run: exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}
 	if code := run([]string{
 		"convert", "--nodes=" + nodesPath, "--pods=" + podsPath,
 		"--log=" + filepath.Join(originalOutput, "log.txt"), "--snapshot=" + filepath.Join(originalOutput, "pod-snapshot.yaml"),
 		"--scheduler=" + scheduler, "--original-commit=" + originalSimulatorCommit, "--out=" + originalDir,
-	}, &stdout, &stderr, nil, nil, nil); code != 0 {
+	}, &stdout, &stderr, nil, nil, nil, nil); code != 0 {
 		t.Fatalf("convert: exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}
 
 	stdout.Reset()
-	code := run([]string{"compare", "--evaluator-dir=" + evaluatorDir, "--original-dir=" + originalDir}, &stdout, &stderr, nil, nil, nil)
+	code := run([]string{"compare", "--evaluator-dir=" + evaluatorDir, "--original-dir=" + originalDir}, &stdout, &stderr, nil, nil, nil, nil)
 	if code != 0 {
 		t.Errorf("compare: exit code = %d, want 0 (the records match) (stdout: %s)", code, stdout.String())
 	}
@@ -261,7 +261,7 @@ func runBestFitLoggingTheScoresAndCountTies(t *testing.T, outDir string) string 
 	if code := run([]string{
 		"run", "--nodes=" + filepath.Join(input, "openb_node_list_gpu_node.yaml"), "--pods=" + filepath.Join(input, "openb_pod_list_small.yaml"),
 		"--schedulers=bestfit", "--scheduler-log-verbosity=10", "--out=" + outDir,
-	}, &stdout, &stderr, nil, nil, nil); code != 0 {
+	}, &stdout, &stderr, nil, nil, nil, nil); code != 0 {
 		t.Fatalf("run: exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}
 	klog.Flush()
@@ -317,7 +317,7 @@ func TestRun_TheTieRatesTierateWritesFillTheTieRateColumnOfTheReport(t *testing.
 	if code := run([]string{
 		"run", "--nodes=" + filepath.Join(input, "openb_node_list_gpu_node.yaml"), "--pods=" + filepath.Join(input, "openb_pod_list_small.yaml"),
 		"--schedulers=bestfit-random-tie-break", "--out=" + recordsDir,
-	}, &stdout, &stderr, nil, nil, nil); code != 0 {
+	}, &stdout, &stderr, nil, nil, nil, nil); code != 0 {
 		t.Fatalf("run the scheduler that breaks ties at random: exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}
 	tieRates := t.TempDir()
@@ -407,7 +407,7 @@ func TestRun_SeedFlowsTwentyFourRunsInBothEnvironmentsAndWritesTheSeedsReportAnd
 		"--seed=42", "--out-dir=" + outDir, "--original-simulator=" + original, "--fork-simulator=" + fork, "--fork-commit=" + forkSimulatorCommit,
 		"--bin-dir=" + binDir, "--aggregate=" + filepath.Join(repoRoot, "aggregate", "aggregate.py"),
 		"--report-text=" + filepath.Join(repoRoot, "experiments", "fgd-sim-crosscheck", "report.json"),
-	}, &stdout, &stderr, nil, nil, nil)
+	}, &stdout, &stderr, nil, nil, nil, nil)
 	if code != 0 {
 		t.Fatalf("seed: exit code = %d, want 0 (stderr: %s)", code, stderr.String())
 	}

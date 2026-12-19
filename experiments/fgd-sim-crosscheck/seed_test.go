@@ -56,6 +56,8 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+func fixedNow() time.Time { return time.Date(2026, 12, 20, 3, 4, 5, 0, time.UTC) }
+
 func binTool(name string) string { return filepath.Join(fixtures.binDir, name) }
 
 type fakeProcesses struct {
@@ -180,7 +182,7 @@ func seedArgs(t *testing.T, outDir string, extra ...string) []string {
 func runSeedWith(t *testing.T, fake processStarter, outDir string, extra ...string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := run(append([]string{"seed"}, seedArgs(t, outDir, extra...)...), &stdout, &stderr, nil, nil, fake)
+	code := run(append([]string{"seed"}, seedArgs(t, outDir, extra...)...), &stdout, &stderr, nil, nil, fake, fixedNow)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -440,7 +442,7 @@ func TestRunSeed_WritesTheMachineTheRunsAreStartedOnBesideTheRecordsBeforeStarti
 	if err != nil {
 		t.Fatalf("no machine.txt: %v", err)
 	}
-	for _, want := range []string{"captured_at_utc: ", "uname: Darwin test-host 27.2.0 arm64\n", "goos: " + runtime.GOOS + "\n", "goarch: " + runtime.GOARCH + "\n", "ncpu: " + strconv.Itoa(runtime.NumCPU()) + "\n"} {
+	for _, want := range []string{"captured_at_utc: 2026-12-20T03:04:05Z\n", "uname: Darwin test-host 27.2.0 arm64\n", "goos: " + runtime.GOOS + "\n", "goarch: " + runtime.GOARCH + "\n", "ncpu: " + strconv.Itoa(runtime.NumCPU()) + "\n"} {
 		if !strings.Contains(string(machine), want) {
 			t.Errorf("machine.txt lacks %q:\n%s", want, machine)
 		}
@@ -499,7 +501,7 @@ func TestRunSeed_RefusesWithoutStartingAnythingWhenAFlagCannotMakeARun(t *testin
 			}
 			var stdout, stderr bytes.Buffer
 			finished := make(chan int, 1)
-			go func() { finished <- run(append([]string{"seed"}, args...), &stdout, &stderr, nil, nil, fake) }()
+			go func() { finished <- run(append([]string{"seed"}, args...), &stdout, &stderr, nil, nil, fake, fixedNow) }()
 			var code int
 			select {
 			case code = <-finished:
@@ -923,7 +925,7 @@ func TestRunSeed_PassesEveryPathToTheProcessesAsAnAbsolutePathBecauseTheOriginal
 		"--nodes=" + relative(nodesPath), "--pods=" + relative(podsPath), "--seed=43", "--out-dir=" + relative(filepath.Join(outDir, "seed-43")),
 		"--original-simulator=/simulators/original", "--fork-simulator=/simulators/fork", "--fork-commit=fork-commit",
 		"--bin-dir=" + fixtures.binDir, "--aggregate=" + fixtures.aggregate, "--report-text=" + fixtures.reportText,
-	}...), &stdout, &stderr, nil, nil, fake)
+	}...), &stdout, &stderr, nil, nil, fake, fixedNow)
 
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
@@ -1036,7 +1038,7 @@ func TestRunSeed_ExitsWithOneAndNamesTheLogOfTheRunThatExitedWithANonZeroStatus(
 	outDir := filepath.Join(t.TempDir(), "seed-43")
 	var stdout, stderr bytes.Buffer
 
-	code := run(append([]string{"seed"}, seedArgs(t, outDir, "--original-simulator="+failing, "--fork-simulator="+failing, "--parallel=1")...), &stdout, &stderr, nil, nil, nil)
+	code := run(append([]string{"seed"}, seedArgs(t, outDir, "--original-simulator="+failing, "--fork-simulator="+failing, "--parallel=1")...), &stdout, &stderr, nil, nil, nil, nil)
 
 	if code != 1 {
 		t.Errorf("exit code = %d, want 1 (stderr: %s)", code, stderr.String())

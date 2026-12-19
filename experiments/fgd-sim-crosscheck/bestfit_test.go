@@ -78,7 +78,7 @@ func TestRun_BestFitStillPlacesAPodWhenTheNodesAreLargerThanTheSizeItsScoreAssum
 	finished := make(chan int, 1)
 
 	go func() {
-		finished <- run([]string{"run", "--nodes=" + nodesPath, "--pods=" + podsPath, "--seed=5", "--inflation=0.5", "--schedulers=bestfit"}, &stdout, &stderr, store.factory, fakeCommit, nil)
+		finished <- run([]string{"run", "--nodes=" + nodesPath, "--pods=" + podsPath, "--seed=5", "--inflation=0.5", "--schedulers=bestfit"}, &stdout, &stderr, store.factory, fakeCommit, nil, nil)
 	}()
 
 	select {

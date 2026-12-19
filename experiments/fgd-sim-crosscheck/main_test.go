@@ -76,7 +76,7 @@ func runOnSmallInput(t *testing.T, extraArgs ...string) (*fakeRecordStore, int, 
 	store := &fakeRecordStore{}
 	var stdout, stderr bytes.Buffer
 	args := append([]string{"run", "--nodes=" + nodesPath, "--pods=" + podsPath}, extraArgs...)
-	code := run(args, &stdout, &stderr, store.factory, fakeCommit, nil)
+	code := run(args, &stdout, &stderr, store.factory, fakeCommit, nil, nil)
 	return store, code, stderr.String()
 }
 
@@ -196,7 +196,7 @@ func TestRun_RefusesAPodFileThatIsNotAnOpenbTrace(t *testing.T) {
 	store := &fakeRecordStore{}
 	var stdout, stderr bytes.Buffer
 
-	code := run([]string{"run", "--nodes=" + nodesPath, "--pods=" + copied}, &stdout, &stderr, store.factory, fakeCommit, nil)
+	code := run([]string{"run", "--nodes=" + nodesPath, "--pods=" + copied}, &stdout, &stderr, store.factory, fakeCommit, nil, nil)
 
 	if code != 2 || len(store.runs) != 0 {
 		t.Errorf("exit code = %d, run count = %d, want 2 and 0 (stderr: %s)", code, len(store.runs), stderr.String())
@@ -207,7 +207,7 @@ func TestRun_RefusesAnUnknownEntry(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	for _, args := range [][]string{nil, {"nonexistent"}} {
-		if code := run(args, &stdout, &stderr, nil, nil, nil); code != 2 {
+		if code := run(args, &stdout, &stderr, nil, nil, nil, nil); code != 2 {
 			t.Errorf("run(%v): exit code = %d, want 2", args, code)
 		}
 	}
@@ -239,7 +239,7 @@ func TestRun_RunPlacesAPodOnTheNodeWithTheSmallestNameAmongEqualScoresOfMoreNode
 			code := run([]string{
 				"run", "--nodes=" + writeFile(t, "openb_nodes.yaml", nodes.String()), "--pods=" + writeFile(t, "openb_pods.yaml", pod),
 				"--seed=5", "--inflation=0.02", "--schedulers=" + tc.scheduler,
-			}, &stdout, &stderr, store.factory, fakeCommit, nil)
+			}, &stdout, &stderr, store.factory, fakeCommit, nil, nil)
 
 			if code != 0 {
 				t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
@@ -289,7 +289,7 @@ func allocationsOnOneNode(t *testing.T, scheduler string, gpus int, pods []gpuPo
 	code := run([]string{
 		"run", "--nodes=" + writeFile(t, "openb_nodes.yaml", node), "--pods=" + writeFile(t, "openb_pods.yaml", strings.Join(podYAMLs, "---\n")),
 		"--seed=" + seed, "--inflation=" + inflation, "--schedulers=" + scheduler,
-	}, &stdout, &stderr, store.factory, fakeCommit, nil)
+	}, &stdout, &stderr, store.factory, fakeCommit, nil, nil)
 
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
@@ -366,7 +366,7 @@ func convertSmallOf(t *testing.T, scheduler, outDir string, extraArgs ...string)
 		"--log=" + logPath, "--snapshot=" + snapshotPath,
 		"--scheduler=" + scheduler, "--original-commit=" + originalCommit, "--out=" + outDir,
 	}, extraArgs...)
-	code := run(args, &stdout, &stderr, nil, fakeCommit, nil)
+	code := run(args, &stdout, &stderr, nil, fakeCommit, nil, nil)
 	return code, stderr.String()
 }
 
@@ -505,7 +505,7 @@ func writeRecord(t *testing.T, dir, name string, run *fakeRun) {
 
 func compareDirs(evaluatorDir, originalDir string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"compare", "--evaluator-dir=" + evaluatorDir, "--original-dir=" + originalDir}, &stdout, &stderr, nil, nil, nil)
+	code := run([]string{"compare", "--evaluator-dir=" + evaluatorDir, "--original-dir=" + originalDir}, &stdout, &stderr, nil, nil, nil, nil)
 	return code, stdout.String(), stderr.String()
 }
 

@@ -4,12 +4,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, nil, nil, nil))
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, nil, nil, nil, nil))
 }
 
 func run(
@@ -17,6 +18,7 @@ func run(
 	recordWriterFactory evaluator.RecordWriterFactory,
 	referenceCommitProvider func() (string, error),
 	starter processStarter,
+	now func() time.Time,
 ) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, "usage: fgd-sim-crosscheck run|convert|compare|seed [flags]")
