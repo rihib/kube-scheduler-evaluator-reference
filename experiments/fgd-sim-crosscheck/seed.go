@@ -69,6 +69,10 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter) in
 		fmt.Fprintf(stderr, "seed: %v\n", err)
 		return 2
 	}
+	if err := f.makePathsAbsolute(); err != nil {
+		fmt.Fprintf(stderr, "seed: %v\n", err)
+		return 2
+	}
 	var jobs []func(context.Context) error
 	if err := os.MkdirAll(f.logDir(), 0o755); err != nil {
 		fmt.Fprintf(stderr, "seed: %v\n", err)
@@ -217,6 +221,17 @@ func (f *seedFlags) inputArgs(subcommand string) []string {
 
 func (f *seedFlags) convertedRecordsDir(s seedScheduler) string {
 	return filepath.Join(f.outDir, "original-records", s.name)
+}
+
+func (f *seedFlags) makePathsAbsolute() error {
+	for _, path := range []*string{&f.input.nodesPath, &f.input.podsPath, &f.outDir, &f.binDir, &f.aggregatePath, &f.reportText} {
+		abs, err := filepath.Abs(*path)
+		if err != nil {
+			return err
+		}
+		*path = abs
+	}
+	return nil
 }
 
 func (f *seedFlags) validate() error {
