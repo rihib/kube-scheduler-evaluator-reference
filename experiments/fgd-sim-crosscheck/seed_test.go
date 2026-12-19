@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -20,6 +21,7 @@ type fakeProcesses struct {
 	hold       <-chan struct{}
 	failFirst  error
 	runsSeen   int
+	stdout     map[string]string
 }
 
 func isOneOfTheTwentyFourRuns(c command) bool {
@@ -45,6 +47,11 @@ func (f *fakeProcesses) Run(_ context.Context, c command) error {
 	}()
 	if failing {
 		return f.failFirst
+	}
+	if text, ok := f.stdout[c.Path]; ok && c.StdoutPath != "" {
+		if err := os.WriteFile(c.StdoutPath, []byte(text), 0o644); err != nil {
+			return err
+		}
 	}
 	if hold != nil && isOneOfTheTwentyFourRuns(c) {
 		<-hold
@@ -308,5 +315,51 @@ func TestRunSeed_StopsStartingRunsWhenOneFailsWaitsForTheOneRunningAndReturnsThe
 	}
 	if started := fake.startedCount(); started != 2 {
 		t.Errorf("runs started = %d, want 2", started)
+	}
+}
+
+func TestRunSeed_SendsTheOutputOfEveryRunToItsOwnFileUnderTheSeedsDirectoryAndMakesTheDirectoriesTheRunsWriteTo(t *testing.T) {
+	fake := &fakeProcesses{}
+	outDir := filepath.Join(t.TempDir(), "seed-43")
+
+	code, _, stderr := runSeedWith(t, fake, outDir)
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	for _, c := range fake.commands("/bin/xc", "run") {
+		name, _ := flagValue(c.Args, "--schedulers")
+		if want := filepath.Join(outDir, "log", "evaluator-"+name+".out"); c.StdoutPath != want {
+			t.Errorf("%s: evaluator stdout = %q, want %q", name, c.StdoutPath, want)
+		}
+		if want := filepath.Join(outDir, "log", "evaluator-"+name+".stderr"); c.StderrPath != want {
+			t.Errorf("%s: evaluator stderr = %q, want %q", name, c.StderrPath, want)
+		}
+		records, _ := flagValue(c.Args, "--out")
+		if want := filepath.Join(outDir, "evaluator", name); records != want {
+			t.Errorf("%s: records are written to %q, want %q", name, records, want)
+		}
+		requireDirectory(t, records)
+	}
+	for _, executable := range []string{"/simulators/original", "/simulators/fork"} {
+		for _, c := range fake.commands(executable, "") {
+			simulatorOut, _ := flagValue(c.Args, "-d")
+			name := filepath.Base(simulatorOut)
+			if want := filepath.Join(outDir, "original", name); simulatorOut != want {
+				t.Errorf("%s: original simulator output = %q, want %q", name, simulatorOut, want)
+			}
+			want := filepath.Join(outDir, "log", "original-"+name+".out")
+			if c.StdoutPath != want || c.StderrPath != want {
+				t.Errorf("%s: original simulator stdout and stderr = %q and %q, want both %q", name, c.StdoutPath, c.StderrPath, want)
+			}
+			requireDirectory(t, simulatorOut)
+		}
+	}
+}
+
+func requireDirectory(t *testing.T, path string) {
+	t.Helper()
+	if info, err := os.Stat(path); err != nil || !info.IsDir() {
+		t.Errorf("%s is not a directory (err: %v)", path, err)
 	}
 }
