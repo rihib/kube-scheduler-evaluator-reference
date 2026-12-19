@@ -115,3 +115,68 @@ func TestRunSeed_RunsTwelveSchedulersInTheEvaluatorWithTheSeedAndLogsTheScoresOf
 		}
 	}
 }
+
+func TestRunSeed_RunsTheTwelveSchedulersInTheOriginalSimulatorWithTheSeedAndTheFlagsTheShippedResultsUsed(t *testing.T) {
+	fake := &fakeProcesses{}
+	nodesPath, _ := smallInput(t)
+
+	code, _, stderr := runSeedWith(t, fake, filepath.Join(t.TempDir(), "seed-43"))
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	want := map[string]string{
+		"-FGD 1000 -gpusel FGD -dimext share -norm max": "/simulators/original",
+		"-gpusel best":  "/simulators/original",
+		"-BestFit 1000": "/simulators/original",
+		"-DotProd 1000 -gpusel best -dimext merge -norm max": "/simulators/original",
+		"-GpuPacking 1000":            "/simulators/original",
+		"-GpuClustering 1000":         "/simulators/original",
+		"-Random 1000 -gpusel random": "/simulators/fork",
+		"-FGD 1000 -gpusel FGD -dimext share -norm max --tie-break random":      "/simulators/fork",
+		"-BestFit 1000 --tie-break random":                                      "/simulators/fork",
+		"-DotProd 1000 -gpusel best -dimext merge -norm max --tie-break random": "/simulators/fork",
+		"-GpuPacking 1000 --tie-break random":                                   "/simulators/fork",
+		"-GpuClustering 1000 --tie-break random":                                "/simulators/fork",
+	}
+	got := map[string]string{}
+	for _, executable := range []string{"/simulators/original", "/simulators/fork"} {
+		for _, c := range fake.commands(executable, "") {
+			from, to := indexOf(c.Args, "-f"), indexOf(c.Args, "-tune")
+			if from < 0 || to < 0 || from+2 > to {
+				t.Fatalf("%s %v: no -f <input> followed by the policy and -tune", executable, c.Args)
+			}
+			if input := c.Args[from+1]; input != filepath.Dir(nodesPath) {
+				t.Errorf("%s %v: -f = %s, want the folder of the node and pod files %s", executable, c.Args, input, filepath.Dir(nodesPath))
+			}
+			policy := strings.Join(c.Args[from+2:to], " ")
+			got[policy] = executable
+			if tune, _ := flagValue(c.Args, "-tune"); tune != "1.3" {
+				t.Errorf("%s: -tune = %q, want 1.3", policy, tune)
+			}
+			if seed, _ := flagValue(c.Args, "-tuneseed"); seed != "43" {
+				t.Errorf("%s: -tuneseed = %q, want 43", policy, seed)
+			}
+			if !hasArg(c.Args, "--shuffle-pod=true") || !hasArg(c.Args, "-e") || !hasArg(c.Args, "-b") {
+				t.Errorf("%s: %v lacks --shuffle-pod=true, -e or -b", policy, c.Args)
+			}
+		}
+	}
+	for policy, executable := range want {
+		if got[policy] != executable {
+			t.Errorf("policy %q ran in %q, want %q", policy, got[policy], executable)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("original simulator runs = %d, want %d: %v", len(got), len(want), got)
+	}
+}
+
+func indexOf(args []string, want string) int {
+	for i, a := range args {
+		if a == want {
+			return i
+		}
+	}
+	return -1
+}
