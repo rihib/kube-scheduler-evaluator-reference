@@ -437,6 +437,12 @@ def _parse_args(argv: list[str]):
         help="Folder with the share of placements decided by a tie, as cmd/tierate writes it: "
         "<environment>/<name-order scheduler profile>.csv. Without a file, the tie rate of that row is left empty.",
     )
+    parser.add_argument(
+        "--rank-dir",
+        default=None,
+        help="Folder with where each scheduler's choices stood in the name order of the nodes the Pod fitted on, "
+        "as cmd/namerank writes it: <environment>/<scheduler profile>.csv.",
+    )
     return parser.parse_args(argv)
 
 

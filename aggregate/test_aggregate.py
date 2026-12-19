@@ -2268,5 +2268,43 @@ def test_run_accepts_a_tie_rate_of_exactly_zero_or_one(tmp_path: Path, tie_rate:
     assert f"| FGD | 2.0000 | 5.0000 | 3.0000 | {shown} |" in report
 
 
+# --- run: where each scheduler's choice stood in the name order of the nodes the Pod fitted on ---
+
+
+def _write_ranks(directory: Path, environment: str, profile: str, placements: str, median: str, mean: str) -> None:
+    (directory / environment).mkdir(parents=True, exist_ok=True)
+    (directory / environment / f"{profile}.csv").write_text(
+        f"placements,median_rank,mean_rank\n{placements},{median},{mean}\n", encoding="utf-8"
+    )
+
+
+def _rank_section_of(report: str) -> str:
+    return report.split("## 名前の順の順位")[1].split("\n## ")[0]
+
+
+def test_run_lists_the_name_order_rank_of_each_scheduler_that_has_a_rank_file_in_each_environment(tmp_path: Path) -> None:
+    ranks = tmp_path / "ranks"
+    _write_ranks(ranks, "evaluator", "FGD", "8334", "0.0164", "0.0475")
+    _write_ranks(ranks, "evaluator", "BestFit", "8334", "0.1", "0.2")
+    _write_ranks(ranks, "original-simulator", "FGD", "8334", "0.0164", "0.0475")
+    texts = _environment_texts(
+        ("evaluator", "FGD", 2),
+        ("evaluator", "BestFit", 3),
+        ("evaluator", "NameOrder", 4),
+        ("original-simulator", "FGD", 1),
+    )
+
+    report = _report_of(texts, "--rank-dir", str(ranks))
+
+    section = _rank_section_of(report)
+    evaluator = section.split("### evaluator")[1].split("### original-simulator")[0]
+    original = section.split("### original-simulator")[1]
+    assert "| スケジューラ | 配置の数 | 順位の中央値 | 順位の平均 |" in evaluator
+    assert "| FGD | 8334 | 0.0164 | 0.0475 |" in evaluator
+    assert "| BestFit | 8334 | 0.1000 | 0.2000 |" in evaluator
+    assert "NameOrder" not in evaluator
+    assert "| FGD | 8334 | 0.0164 | 0.0475 |" in original
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
