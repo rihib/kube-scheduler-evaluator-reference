@@ -2306,5 +2306,62 @@ def test_run_lists_the_name_order_rank_of_each_scheduler_that_has_a_rank_file_in
     assert "| FGD | 8334 | 0.0164 | 0.0475 |" in original
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        "placements,median_rank,mean_rank\n",
+        "placements,mean_rank\n10,0.5\n",
+        "placements,median_rank,mean_rank\nmany,0.5,0.5\n",
+        "placements,median_rank,mean_rank\n10,0.5,nan\n",
+        "placements,median_rank,mean_rank\n10,0.5,1.5\n",
+        "placements,median_rank,mean_rank\n10,-0.1,0.5\n",
+        "placements,median_rank,mean_rank\n10,,\n",
+    ],
+    ids=["no row", "no median column", "placements not a number", "not finite", "above 1", "below 0", "no ranks though it placed"],
+)
+def test_run_fails_without_writing_the_report_when_a_rank_file_is_not_one_the_report_can_use(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str
+) -> None:
+    ranks = tmp_path / "ranks"
+    _write_ranks(ranks, "evaluator", "FGD", "10", "0.5", "0.5")
+    bad = ranks / "evaluator" / "FGD.csv"
+    bad.write_text(content, encoding="utf-8")
+    writer = FakeReportWriter()
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--rank-dir", str(ranks)],
+        read_record_texts=lambda _: _environment_texts(("evaluator", "FGD", 2)),
+        writer_factory=lambda _: writer,
+    )
+
+    assert code == 1
+    assert "report.md" not in writer.texts
+    assert str(bad) in capsys.readouterr().err
+
+
+def test_run_fails_without_writing_the_report_when_the_rank_dir_does_not_exist(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    missing = tmp_path / "no-such-dir"
+    writer = FakeReportWriter()
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--rank-dir", str(missing)],
+        read_record_texts=lambda _: _environment_texts(("evaluator", "FGD", 2)),
+        writer_factory=lambda _: writer,
+    )
+
+    assert code == 1
+    assert "report.md" not in writer.texts
+    assert str(missing) in capsys.readouterr().err
+
+
+def test_run_leaves_the_ranks_empty_for_a_scheduler_that_placed_nothing(tmp_path: Path) -> None:
+    ranks = tmp_path / "ranks"
+    _write_ranks(ranks, "evaluator", "FGD", "0", "", "")
+
+    report = _report_of(_environment_texts(("evaluator", "FGD", 2)), "--rank-dir", str(ranks))
+
+    assert "| FGD | 0 |  |  |" in _rank_section_of(report)
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
