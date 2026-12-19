@@ -162,6 +162,21 @@ func TestRun_FlowsTheFourSchedulersInTheEvaluatorConvertsTheOriginalSimulatorsOu
 			}
 		}
 	}
+	_, tieBreak, found := strings.Cut(string(report), "## 同点を乱数で割ったときの悪化")
+	if !found {
+		t.Fatalf("the report has no section on how much worse the schedulers get when they split ties at random:\n%s", report)
+	}
+	tieBreak, _, _ = strings.Cut(tieBreak, "\n## ")
+	for _, environment := range []string{"evaluator", "original-simulator"} {
+		if heading := "### " + environment; !strings.Contains(tieBreak, heading) {
+			t.Errorf("the section has no table for %q:\n%s", environment, tieBreak)
+		}
+	}
+	for _, scheduler := range []string{"FGD", "BestFit", "DotProd", "GpuPacking", "GpuClustering"} {
+		if row := "| " + scheduler + " |"; !strings.Contains(tieBreak, row) {
+			t.Errorf("the section has no row starting %q:\n%s", row, tieBreak)
+		}
+	}
 	const unallocatableRow = "| 投入量 100% の時点の割り当てられないGPUの割合 | FGDの論文 | 0.0369 |"
 	if !strings.Contains(string(report), unallocatableRow) {
 		t.Errorf("the report has no row starting %q (0.0369 is 1 - 0.9631, the allocation the simulator's merge rule reads from testdata/original/fgd/analysis_allo.csv, the first column of FGD):\n%s", unallocatableRow, report)
