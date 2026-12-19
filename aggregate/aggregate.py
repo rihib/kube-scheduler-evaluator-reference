@@ -626,9 +626,13 @@ def run(
     if tie_rates is None:
         return 1
 
+    ranks = _read_ranks(args.rank_dir, runs)
+    if ranks is None:
+        return 1
+
     writer = writer_factory(Path(args.output_dir))
     try:
-        writer.write_text("report.md", render_report(runs, report_text, seed=args.seed, machine=machine, tie_rates=tie_rates))
+        writer.write_text("report.md", render_report(runs, report_text, seed=args.seed, machine=machine, tie_rates=tie_rates, ranks=ranks))
     except OSError as e:
         # Only a failure to write the files themselves is reported as "the report command
         # failed": a bug inside metrics computation propagates and crashes instead of being
@@ -1451,6 +1455,45 @@ def _read_tie_rates(
     return rates
 
 
+@dataclass(frozen=True)
+class RankSummary:
+    """Where a scheduler's choices stood in the name order of the nodes each Pod fitted on, 0 for the first and near 1 for the last."""
+
+    placements: int
+    median: float
+    mean: float
+
+
+def _read_ranks(rank_dir: str | None, runs: Sequence[RunMetrics]) -> dict[tuple[str, str], RankSummary] | None:
+    """The rank summary of each scheduler in each environment that has a file for it."""
+    ranks: dict[tuple[str, str], RankSummary] = {}
+    if rank_dir is None:
+        return ranks
+    for run in runs:
+        key = (run.environment, run.scheduler)
+        path = Path(rank_dir) / run.environment / f"{run.scheduler}.csv"
+        if key in ranks or not path.exists():
+            continue
+        row = next(csv.DictReader(io.StringIO(path.read_text(encoding="utf-8"))))
+        ranks[key] = RankSummary(int(row["placements"]), float(row["median_rank"]), float(row["mean_rank"]))
+    return ranks
+
+
+def _render_ranks(runs: Sequence[RunMetrics], ranks: dict[tuple[str, str], RankSummary]) -> list[str]:
+    lines = ["## 名前の順の順位", "", "選んだノードが、そのPodが置けたノードを名前の順に並べたときのどこにあったか（0が先頭、1が最後）。", ""]
+    by_environment = _by_environment(runs)
+    for environment, by_scheduler in by_environment.items():
+        if len(by_environment) > 1:
+            lines += [f"### {environment}", ""]
+        lines += ["| スケジューラ | 配置の数 | 順位の中央値 | 順位の平均 |", "| --- | --- | --- | --- |"]
+        for scheduler in sorted(by_scheduler):
+            rank = ranks.get((environment, scheduler))
+            if rank is not None:
+                lines.append(f"| {scheduler} | {rank.placements} | {_format_optional(rank.median)} | {_format_optional(rank.mean)} |")
+        lines.append("")
+    return lines
+
+
 def _mean_over_iterations(row: MetricRow, by_iteration: dict[int, ExperimentMetrics]) -> float | None:
     return _mean_of_present([row.value_of(metrics) for metrics in by_iteration.values()])
 
@@ -1486,7 +1529,13 @@ def _render_tie_break(
 
 
 def render_report(
-    runs: Sequence[RunMetrics], text: ReportText, *, seed: int, machine: str = "", tie_rates: dict[tuple[str, str], float] | None = None
+    runs: Sequence[RunMetrics],
+    text: ReportText,
+    *,
+    seed: int,
+    machine: str = "",
+    tie_rates: dict[tuple[str, str], float] | None = None,
+    ranks: dict[tuple[str, str], RankSummary] | None = None,
 ) -> str:
     """Renders the report of runs, in any number of schedulers and iterations: every run's
     metrics, the difference between each pair of schedulers, and the comparisons and
@@ -1503,6 +1552,8 @@ def render_report(
     lines += _render_differences(ordered, shown, seed=seed)
     if text.tie_break:
         lines += _render_tie_break(ordered, rows, text.tie_break, seed=seed, tie_rates=tie_rates or {})
+    if ranks:
+        lines += _render_ranks(ordered, ranks)
     if text.comparisons:
         lines += _render_comparisons(ordered, rows, text, seed=seed)
     if text.limitations:
