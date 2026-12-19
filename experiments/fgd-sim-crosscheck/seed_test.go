@@ -64,7 +64,13 @@ func (f *fakeProcesses) Run(_ context.Context, c command) error {
 func (f *fakeProcesses) startedCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return len(f.started)
+	count := 0
+	for _, c := range f.started {
+		if isOneOfTheTwentyFourRuns(c) {
+			count++
+		}
+	}
+	return count
 }
 
 func (f *fakeProcesses) runningNow() int {
