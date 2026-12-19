@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -24,6 +26,7 @@ type fakeProcesses struct {
 	failFirst  error
 	runsSeen   int
 	stdout     map[string]string
+	effect     func(command) error
 }
 
 func isOneOfTheTwentyFourRuns(c command) bool {
@@ -57,6 +60,9 @@ func (f *fakeProcesses) Run(_ context.Context, c command) error {
 	}
 	if hold != nil && isOneOfTheTwentyFourRuns(c) {
 		<-hold
+	}
+	if f.effect != nil {
+		return f.effect(c)
 	}
 	return nil
 }
@@ -454,4 +460,85 @@ func TestRunSeed_RefusesWithoutStartingAnythingWhenAFlagCannotMakeARun(t *testin
 			}
 		})
 	}
+}
+
+func TestRunSeed_CountsTheTiesOfTheFiveLoggedRunsFromTheirCompleteLogsThenCompressesTheLogs(t *testing.T) {
+	outDir := filepath.Join(t.TempDir(), "seed-43")
+	var mu sync.Mutex
+	logAtCountTime := map[string]string{}
+	fake := &fakeProcesses{effect: func(c command) error {
+		switch {
+		case c.Path == "/bin/xc" && c.Args[0] == "run" && c.StderrPath != "":
+			name, _ := flagValue(c.Args, "--schedulers")
+			return os.WriteFile(c.StderrPath, []byte("kube-scheduler log of "+name+"\n"), 0o644)
+		case c.Path == "/bin/tierate":
+			logPath, _ := flagValue(c.Args, "--log")
+			scorer, _ := flagValue(c.Args, "--scorer")
+			content, err := os.ReadFile(logPath)
+			if err != nil {
+				return err
+			}
+			mu.Lock()
+			logAtCountTime[scorer] = string(content)
+			mu.Unlock()
+			output, _ := flagValue(c.Args, "--output")
+			return os.WriteFile(output, []byte("tie rate of "+scorer), 0o644)
+		}
+		return nil
+	}}
+
+	code, _, stderr := runSeedWith(t, fake, outDir)
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	counted := map[string]string{"fgd": "FGDScore", "bestfit": "BestFitScore", "dotprod": "DotProductScore", "gpupacking": "GpuPackingScore", "gpuclustering": "GpuClusteringScore"}
+	profiles := map[string]string{"fgd": "FGD", "bestfit": "BestFit", "dotprod": "DotProd", "gpupacking": "GpuPacking", "gpuclustering": "GpuClustering"}
+	if got := len(fake.commands("/bin/tierate", "")); got != len(counted) {
+		t.Errorf("tierate runs = %d, want %d", got, len(counted))
+	}
+	for name, scorer := range counted {
+		wantLog := "kube-scheduler log of " + name + "\n"
+		if got := logAtCountTime[scorer]; got != wantLog {
+			t.Errorf("%s: the log when its ties were counted = %q, want the whole log %q", name, got, wantLog)
+		}
+		if _, err := os.Stat(filepath.Join(outDir, "tie-rates", "evaluator", profiles[name]+".csv")); err != nil {
+			t.Errorf("%s: no tie rate file: %v", name, err)
+		}
+		compressed := filepath.Join(outDir, "log", "evaluator-"+name+".stderr.gz")
+		if got := gunzipped(t, compressed); got != wantLog {
+			t.Errorf("%s: the compressed log = %q, want %q", name, got, wantLog)
+		}
+		if _, err := os.Stat(filepath.Join(outDir, "log", "evaluator-"+name+".stderr")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: the uncompressed log is still there (err: %v)", name, err)
+		}
+	}
+	if exists(filepath.Join(outDir, "log", "evaluator-alibaba-random.stderr.gz")) {
+		t.Errorf("a run that was not logged at the score-logging verbosity has a compressed log")
+	}
+}
+
+func gunzipped(t *testing.T, path string) string {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Errorf("failed to open %s: %v", path, err)
+		return ""
+	}
+	defer f.Close()
+	r, err := gzip.NewReader(f)
+	if err != nil {
+		t.Errorf("%s is not gzip: %v", path, err)
+		return ""
+	}
+	content, err := io.ReadAll(r)
+	if err != nil {
+		t.Errorf("failed to read %s: %v", path, err)
+	}
+	return string(content)
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
