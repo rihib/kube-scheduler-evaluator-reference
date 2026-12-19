@@ -73,20 +73,31 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter) in
 		fmt.Fprintf(stderr, "seed: %v\n", err)
 		return 2
 	}
+	ctx := context.Background()
+	steps := []func() error{
+		func() error { return os.MkdirAll(f.logDir(), 0o755) },
+		func() error { return f.describeMachine(ctx, starter) },
+		func() error { return f.runAll(ctx, starter) },
+		func() error { return f.convertOriginals(ctx, starter) },
+		func() error { return f.compareRecords(ctx, starter, stdout) },
+		func() error { return f.rankChoices(ctx, starter) },
+		func() error { return f.aggregate(ctx, starter) },
+	}
+	for _, step := range steps {
+		if err := step(); err != nil {
+			fmt.Fprintf(stderr, "seed: %v\n", err)
+			return 1
+		}
+	}
+	return 0
+}
+
+func (f *seedFlags) runAll(ctx context.Context, starter processStarter) error {
 	var jobs []func(context.Context) error
-	if err := os.MkdirAll(f.logDir(), 0o755); err != nil {
-		fmt.Fprintf(stderr, "seed: %v\n", err)
-		return 1
-	}
-	if err := f.describeMachine(context.Background(), starter); err != nil {
-		fmt.Fprintf(stderr, "seed: %v\n", err)
-		return 1
-	}
 	for _, s := range seedSchedulers() {
 		for _, dir := range []string{f.evaluatorRecordsDir(s), f.originalOutputDir(s)} {
 			if err := os.MkdirAll(dir, 0o755); err != nil {
-				fmt.Fprintf(stderr, "seed: %v\n", err)
-				return 1
+				return err
 			}
 		}
 		jobs = append(jobs,
@@ -94,28 +105,7 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter) in
 			func(ctx context.Context) error { return starter.Run(ctx, f.originalCommand(s)) },
 		)
 	}
-	ctx := context.Background()
-	if err := runJobs(ctx, f.parallel, jobs); err != nil {
-		fmt.Fprintf(stderr, "seed: %v\n", err)
-		return 1
-	}
-	if err := f.convertOriginals(ctx, starter); err != nil {
-		fmt.Fprintf(stderr, "seed: %v\n", err)
-		return 1
-	}
-	if err := f.compareRecords(ctx, starter, stdout); err != nil {
-		fmt.Fprintf(stderr, "seed: %v\n", err)
-		return 1
-	}
-	if err := f.rankChoices(ctx, starter); err != nil {
-		fmt.Fprintf(stderr, "seed: %v\n", err)
-		return 1
-	}
-	if err := f.aggregate(ctx, starter); err != nil {
-		fmt.Fprintf(stderr, "seed: %v\n", err)
-		return 1
-	}
-	return 0
+	return runJobs(ctx, f.parallel, jobs)
 }
 
 func (f *seedFlags) convertOriginals(ctx context.Context, starter processStarter) error {
