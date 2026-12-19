@@ -636,9 +636,16 @@ def run(
     if ranks is None:
         return 1
 
+    record_match = _read_record_match(args.record_match)
+    if record_match is None:
+        return 1
+
     writer = writer_factory(Path(args.output_dir))
     try:
-        writer.write_text("report.md", render_report(runs, report_text, seed=args.seed, machine=machine, tie_rates=tie_rates, ranks=ranks))
+        writer.write_text(
+            "report.md",
+            render_report(runs, report_text, seed=args.seed, machine=machine, tie_rates=tie_rates, ranks=ranks, record_match=record_match),
+        )
     except OSError as e:
         # Only a failure to write the files themselves is reported as "the report command
         # failed": a bug inside metrics computation propagates and crashes instead of being
@@ -1520,6 +1527,31 @@ def _render_ranks(runs: Sequence[RunMetrics], ranks: dict[tuple[str, str], RankS
     return lines
 
 
+@dataclass(frozen=True)
+class RecordMatch:
+    """How many records of one scheduler were compared between two environments and how many matched, with the first mismatch."""
+
+    compared: int
+    matched: int
+    first_mismatch: str
+
+
+def _read_record_match(path: str | None) -> dict[str, RecordMatch] | None:
+    """The match of each scheduler's records, from the JSON file of --record-match."""
+    if path is None:
+        return {}
+    doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    return {name: RecordMatch(v["compared"], v["matched"], v["first_mismatch"]) for name, v in doc.items()}
+
+
+def _render_record_match(matches: dict[str, RecordMatch]) -> list[str]:
+    lines = ["## 記録の一致", "", "| スケジューラ | 比べた記録の数 | 一致した記録の数 | 最初の食い違い |", "| --- | --- | --- | --- |"]
+    for scheduler in sorted(matches):
+        match = matches[scheduler]
+        lines.append(f"| {scheduler} | {match.compared} | {match.matched} | {match.first_mismatch or 'なし'} |")
+    return [*lines, ""]
+
+
 def _mean_over_iterations(row: MetricRow, by_iteration: dict[int, ExperimentMetrics]) -> float | None:
     return _mean_of_present([row.value_of(metrics) for metrics in by_iteration.values()])
 
@@ -1562,6 +1594,7 @@ def render_report(
     machine: str = "",
     tie_rates: dict[tuple[str, str], float] | None = None,
     ranks: dict[tuple[str, str], RankSummary] | None = None,
+    record_match: dict[str, RecordMatch] | None = None,
 ) -> str:
     """Renders the report of runs, in any number of schedulers and iterations: every run's
     metrics, the difference between each pair of schedulers, and the comparisons and
@@ -1580,6 +1613,8 @@ def render_report(
         lines += _render_tie_break(ordered, rows, text.tie_break, seed=seed, tie_rates=tie_rates or {})
     if ranks:
         lines += _render_ranks(ordered, ranks)
+    if record_match:
+        lines += _render_record_match(record_match)
     if text.comparisons:
         lines += _render_comparisons(ordered, rows, text, seed=seed)
     if text.limitations:
