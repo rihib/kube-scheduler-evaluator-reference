@@ -749,3 +749,35 @@ func TestRunSeed_FailsWhenCompareFailsWithoutSayingHowManyRecordsMatched(t *test
 		t.Errorf("stderr = %q, want it to name the failed compare", stderr)
 	}
 }
+
+func TestRunSeed_FindsWhereTheSixSchedulersChoicesStoodInTheNameOrderInTheRecordsOfBothEnvironments(t *testing.T) {
+	fake := &fakeProcesses{}
+	outDir := filepath.Join(t.TempDir(), "seed-43")
+
+	code, _, stderr := runSeedWith(t, fake, outDir)
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	wantRecords := map[string]string{}
+	for environment, recordsDir := range map[string]string{"evaluator": "evaluator", "original-simulator": "original-records"} {
+		for profile, name := range map[string]string{
+			"FGD": "fgd", "Random": "alibaba-random", "BestFit": "bestfit", "DotProd": "dotprod", "GpuPacking": "gpupacking", "GpuClustering": "gpuclustering",
+		} {
+			wantRecords[filepath.Join(outDir, "rank", environment, profile+".csv")] = filepath.Join(outDir, recordsDir, name, "record.jsonl")
+		}
+	}
+	got := map[string]string{}
+	for _, c := range fake.commands("/bin/namerank", "") {
+		output, _ := flagValue(c.Args, "--output")
+		got[output], _ = flagValue(c.Args, "--record")
+	}
+	for output, record := range wantRecords {
+		if got[output] != record {
+			t.Errorf("%s was found from %q, want %q", output, got[output], record)
+		}
+	}
+	if len(got) != len(wantRecords) {
+		t.Errorf("namerank runs = %d, want %d (FGD, Random and the four, in each environment): %v", len(got), len(wantRecords), got)
+	}
+}
