@@ -77,6 +77,13 @@ func runJobs(ctx context.Context, parallel int, jobs []func(context.Context) err
 	var first error
 	for _, job := range jobs {
 		slots <- struct{}{}
+		mu.Lock()
+		failed := first != nil
+		mu.Unlock()
+		if failed {
+			<-slots
+			break
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
