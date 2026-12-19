@@ -3,9 +3,11 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -60,6 +62,10 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter) in
 		return 2
 	}
 
+	if err := f.validate(); err != nil {
+		fmt.Fprintf(stderr, "seed: %v\n", err)
+		return 2
+	}
 	var jobs []func(context.Context) error
 	if err := os.MkdirAll(f.logDir(), 0o755); err != nil {
 		fmt.Fprintf(stderr, "seed: %v\n", err)
@@ -86,6 +92,31 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter) in
 		return 1
 	}
 	return 0
+}
+
+func (f *seedFlags) validate() error {
+	if f.parallel < 1 {
+		return fmt.Errorf("--parallel must be at least 1, got %d", f.parallel)
+	}
+	for _, required := range []struct{ name, value string }{
+		{"--out-dir", f.outDir}, {"--original-simulator", f.originalSimulator}, {"--fork-simulator", f.forkSimulator},
+		{"--fork-commit", f.forkCommit}, {"--bin-dir", f.binDir},
+	} {
+		if required.value == "" {
+			return fmt.Errorf("%s is required", required.name)
+		}
+	}
+	if filepath.Dir(f.input.nodesPath) != filepath.Dir(f.input.podsPath) {
+		return fmt.Errorf("--nodes and --pods must be in the same folder, which the original simulator reads both from: %s and %s", f.input.nodesPath, f.input.podsPath)
+	}
+	entries, err := os.ReadDir(f.outDir)
+	if err == nil && len(entries) > 0 {
+		return fmt.Errorf("--out-dir %s already has files; a new seed's results go to an empty or new directory", f.outDir)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 type machineProbe struct {
