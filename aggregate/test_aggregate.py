@@ -2059,5 +2059,44 @@ def test_run_fences_the_machine_with_more_backticks_than_its_text_has(tmp_path: 
     assert report.startswith("# 試験の報告\n\n## 流した計算機\n\n````text\ncpu: Apple M1\n```\nnote\n````\n")
 
 
+# --- run: how much worse the schedulers get when ties are split at random ---
+
+
+def _tie_break_section(**overrides) -> dict:
+    section = {
+        "intro": "名前順の割り方をやめたときの悪化を、スケジューラごとに見る。",
+        "metric": "wait_time_mean",
+        "pairs": [{"name_order": "FGD", "random": "FGDRandomTieBreak"}, {"name_order": "BestFit", "random": "BestFitRandomTieBreak"}],
+    }
+    section.update(overrides)
+    return section
+
+
+def _tie_break_report_text(tmp_path: Path, **section_overrides) -> Path:
+    return _write_report_text(tmp_path / "report.json", tie_break=_tie_break_section(**section_overrides))
+
+
+def _tie_break_section_of(report: str) -> str:
+    return report.split("## 同点を乱数で割ったときの悪化")[1].split("\n## ")[0]
+
+
+def test_run_gives_each_scheduler_its_name_order_value_its_random_value_and_how_much_worse_random_is(tmp_path: Path) -> None:
+    report_text = _tie_break_report_text(tmp_path)
+    texts = _environment_texts(
+        ("evaluator", "FGD", 2),
+        ("evaluator", "FGDRandomTieBreak", 5),
+        ("evaluator", "BestFit", 3),
+        ("evaluator", "BestFitRandomTieBreak", 4),
+    )
+
+    report = _report_of(texts, "--report-text", str(report_text))
+
+    section = _tie_break_section_of(report)
+    assert "名前順の割り方をやめたときの悪化を、スケジューラごとに見る。" in section
+    assert "| スケジューラ | 名前順 | 乱数 | 悪化の幅 | 同点の割合 |" in section
+    assert "| FGD | 2.0000 | 5.0000 | 3.0000 |  |" in section
+    assert "| BestFit | 3.0000 | 4.0000 | 1.0000 |  |" in section
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
