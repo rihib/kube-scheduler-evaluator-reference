@@ -2039,6 +2039,18 @@ def test_run_warns_and_leaves_out_the_machine_section_when_there_is_no_machine_t
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("machine_text", ["", " \n\t\n"], ids=["empty", "whitespace_only"])
+def test_run_warns_and_leaves_out_the_machine_section_when_machine_txt_has_no_text(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], machine_text: str
+) -> None:
+    code, report_path = _machine_report(tmp_path, machine_text)
+
+    assert code == 0
+    assert "流した計算機" not in report_path.read_text(encoding="utf-8")
+    assert "warning: no machine.txt under" in capsys.readouterr().err
+
+
+@pytest.mark.integration
 def test_run_fences_the_machine_with_more_backticks_than_its_text_has(tmp_path: Path) -> None:
     code, report_path = _machine_report(tmp_path, "cpu: Apple M1\n```\nnote\n")
 
