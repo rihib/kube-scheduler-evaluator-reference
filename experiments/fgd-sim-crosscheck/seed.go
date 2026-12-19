@@ -47,7 +47,7 @@ type seedFlags struct {
 
 const defaultOriginalSimulatorCommit = "8f3d6417353c5083c6d56617f255fadd8dc306bc"
 
-func runSeed(args []string, stdout, stderr io.Writer, starter processStarter) int {
+func runSeed(args []string, stdout, stderr io.Writer, starter processStarter, now func() time.Time) int {
 	fs := flag.NewFlagSet("fgd-sim-crosscheck seed", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var f seedFlags
@@ -76,7 +76,7 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter) in
 	ctx := context.Background()
 	steps := []func() error{
 		func() error { return os.MkdirAll(f.logDir(), 0o755) },
-		func() error { return f.describeMachine(ctx, starter) },
+		func() error { return f.describeMachine(ctx, starter, now) },
 		func() error { return f.runAll(ctx, starter) },
 		func() error { return f.convertOriginals(ctx, starter) },
 		func() error { return f.compareRecords(ctx, starter, stdout) },
@@ -267,7 +267,7 @@ type machineProbe struct {
 	args []string
 }
 
-func (f *seedFlags) describeMachine(ctx context.Context, starter processStarter) error {
+func (f *seedFlags) describeMachine(ctx context.Context, starter processStarter, now func() time.Time) error {
 	probes := []machineProbe{{"uname", "uname", []string{"-a"}}}
 	if runtime.GOOS == "darwin" {
 		probes = append(probes,
@@ -288,7 +288,7 @@ func (f *seedFlags) describeMachine(ctx context.Context, starter processStarter)
 		values[p.key] = strings.TrimSpace(string(text))
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "captured_at_utc: %s\n", time.Now().UTC().Format(time.RFC3339))
+	fmt.Fprintf(&b, "captured_at_utc: %s\n", now().UTC().Format(time.RFC3339))
 	fmt.Fprintf(&b, "uname: %s\n", values["uname"])
 	fmt.Fprintf(&b, "goos: %s\ngoarch: %s\nncpu: %d\n", runtime.GOOS, runtime.GOARCH, runtime.NumCPU())
 	for _, key := range []string{"cpu", "memsize"} {

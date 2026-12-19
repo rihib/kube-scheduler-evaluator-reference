@@ -27,6 +27,9 @@ func run(
 	if starter == nil {
 		starter = execStarter{}
 	}
+	if now == nil {
+		now = time.Now
+	}
 	switch args[0] {
 	case "run":
 		return runEvaluator(args[1:], stderr, recordWriterFactory, referenceCommitProvider)
@@ -35,7 +38,7 @@ func run(
 	case "compare":
 		return runCompare(args[1:], stdout, stderr)
 	case "seed":
-		return runSeed(args[1:], stdout, stderr, starter)
+		return runSeed(args[1:], stdout, stderr, starter, now)
 	default:
 		fmt.Fprintf(stderr, "unknown entry %q (known: run, convert, compare, seed)\n", args[0])
 		return 2
