@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -57,7 +58,17 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter) in
 	}
 
 	var jobs []func(context.Context) error
+	if err := os.MkdirAll(f.logDir(), 0o755); err != nil {
+		fmt.Fprintf(stderr, "seed: %v\n", err)
+		return 1
+	}
 	for _, s := range seedSchedulers() {
+		for _, dir := range []string{f.evaluatorRecordsDir(s), f.originalOutputDir(s)} {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				fmt.Fprintf(stderr, "seed: %v\n", err)
+				return 1
+			}
+		}
 		jobs = append(jobs,
 			func(ctx context.Context) error { return starter.Run(ctx, f.evaluatorCommand(s)) },
 			func(ctx context.Context) error { return starter.Run(ctx, f.originalCommand(s)) },
@@ -102,12 +113,26 @@ func runJobs(ctx context.Context, parallel int, jobs []func(context.Context) err
 func (f *seedFlags) evaluatorCommand(s seedScheduler) command {
 	args := []string{
 		"run", "--nodes=" + f.input.nodesPath, "--pods=" + f.input.podsPath, "--seed=" + strconv.FormatInt(f.input.params.Seed, 10),
-		"--schedulers=" + s.name, "--out=" + filepath.Join(f.outDir, "evaluator", s.name),
+		"--schedulers=" + s.name, "--out=" + f.evaluatorRecordsDir(s),
 	}
 	if s.scorer != "" {
 		args = append(args, "--scheduler-log-verbosity=10")
 	}
-	return command{Path: filepath.Join(f.binDir, "xc"), Args: args}
+	return command{
+		Path: filepath.Join(f.binDir, "xc"), Args: args,
+		StdoutPath: filepath.Join(f.logDir(), "evaluator-"+s.name+".out"),
+		StderrPath: filepath.Join(f.logDir(), "evaluator-"+s.name+".stderr"),
+	}
+}
+
+func (f *seedFlags) logDir() string { return filepath.Join(f.outDir, "log") }
+
+func (f *seedFlags) evaluatorRecordsDir(s seedScheduler) string {
+	return filepath.Join(f.outDir, "evaluator", s.name)
+}
+
+func (f *seedFlags) originalOutputDir(s seedScheduler) string {
+	return filepath.Join(f.outDir, "original", s.name)
 }
 
 func (f *seedFlags) originalCommand(s seedScheduler) command {
@@ -115,7 +140,7 @@ func (f *seedFlags) originalCommand(s seedScheduler) command {
 	if s.fork {
 		executable = f.forkSimulator
 	}
-	outDir := filepath.Join(f.outDir, "original", s.name)
+	outDir := f.originalOutputDir(s)
 	args := []string{"-d", outDir, "-e", "-b", "-f", filepath.Dir(f.input.podsPath)}
 	args = append(args, s.policy...)
 	if s.randomTieBreak {
@@ -126,5 +151,6 @@ func (f *seedFlags) originalCommand(s seedScheduler) command {
 		"-tuneseed", strconv.FormatInt(f.input.params.Seed, 10),
 		"--shuffle-pod=true", "-y", filepath.Join(outDir, "snapshot", "yaml"),
 	)
-	return command{Path: executable, Args: args}
+	logPath := filepath.Join(f.logDir(), "original-"+s.name+".out")
+	return command{Path: executable, Args: args, StdoutPath: logPath, StderrPath: logPath}
 }
