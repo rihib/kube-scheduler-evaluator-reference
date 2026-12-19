@@ -975,3 +975,55 @@ func TestRunSeed_ReturnsTheFailuresOfEveryRunThatWasRunningWhenOneFailed(t *test
 		}
 	}
 }
+
+func TestRunSeed_FailsNamingTheFolderWhenAnOriginalSimulatorLeftNoLog(t *testing.T) {
+	fake := &fakeProcesses{effect: func(c command) error {
+		if isASimulator(c) {
+			out, _ := flagValue(c.Args, "-d")
+			logs, _ := filepath.Glob(filepath.Join(out, "log-*.log"))
+			for _, log := range logs {
+				if err := os.Remove(log); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}}
+	outDir := filepath.Join(t.TempDir(), "seed-43")
+
+	code, _, stderr := runSeedWith(t, fake, outDir)
+
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1 (stderr: %s)", code, stderr)
+	}
+	if !strings.Contains(stderr, filepath.Join(outDir, "original")) || !strings.Contains(stderr, "log-*.log") {
+		t.Errorf("stderr = %q, want it to name the folder without the original simulator's log", stderr)
+	}
+}
+
+func TestRunSeed_KeepsTheRawLogAndFailsWhenCountingTiesFails(t *testing.T) {
+	fake := &fakeProcesses{effect: func(c command) error {
+		if c.Path == binTool("tierate") {
+			return errors.New("tierate exited with status 1")
+		}
+		return nil
+	}}
+	outDir := filepath.Join(t.TempDir(), "seed-43")
+
+	code, _, stderr := runSeedWith(t, fake, outDir, "--parallel=1")
+
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1 (stderr: %s)", code, stderr)
+	}
+	if !strings.Contains(stderr, "tierate exited with status 1") {
+		t.Errorf("stderr = %q, want the failure of tierate", stderr)
+	}
+	raw := fake.commands(binTool("tierate"), "")
+	if len(raw) == 0 {
+		t.Fatal("tierate was not started")
+	}
+	log, _ := flagValue(raw[0].Args, "--log")
+	if !exists(log) || exists(log+".gz") {
+		t.Errorf("raw log %s exists = %v, compressed exists = %v, want the raw log kept and not compressed", log, exists(log), exists(log+".gz"))
+	}
+}
