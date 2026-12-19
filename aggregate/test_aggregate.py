@@ -2203,8 +2203,9 @@ def test_run_says_why_the_tie_break_metric_is_n_a_when_the_report_does_not_compu
         "scorer,tie_rate\nFGDScore,many\n",
         "scorer,tie_rate\nFGDScore,nan\n",
         "scorer,tie_rate\nFGDScore,1.5\n",
+        "scorer,tie_rate\nFGDScore,-0.1\n",
     ],
-    ids=["no row", "no tie_rate column", "not a number", "not finite", "above 1"],
+    ids=["no row", "no tie_rate column", "not a number", "not finite", "above 1", "below 0"],
 )
 def test_run_fails_without_writing_the_report_when_a_tie_rate_file_is_not_one_the_report_can_use(
     tmp_path: Path, content: str, capsys: pytest.CaptureFixture[str]
@@ -2253,6 +2254,18 @@ def test_run_fails_without_writing_the_report_when_the_tie_rate_dir_does_not_exi
     assert code == 1
     assert "report.md" not in writer.texts
     assert str(missing) in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("tie_rate", "shown"), [("0", "0.0000"), ("1", "1.0000")], ids=["zero", "one"])
+def test_run_accepts_a_tie_rate_of_exactly_zero_or_one(tmp_path: Path, tie_rate: str, shown: str) -> None:
+    report_text = _tie_break_report_text(tmp_path)
+    tie_rates = tmp_path / "tie-rates"
+    _write_tie_rates(tie_rates, "evaluator", "FGD", tie_rate)
+    texts = _environment_texts(("evaluator", "FGD", 2), ("evaluator", "FGDRandomTieBreak", 5))
+
+    report = _report_of(texts, "--report-text", str(report_text), "--tie-rate-dir", str(tie_rates))
+
+    assert f"| FGD | 2.0000 | 5.0000 | 3.0000 | {shown} |" in report
 
 
 if __name__ == "__main__":
