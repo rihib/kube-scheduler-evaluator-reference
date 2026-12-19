@@ -8,18 +8,43 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type fakeProcesses struct {
-	mu      sync.Mutex
-	started []command
+	mu         sync.Mutex
+	started    []command
+	running    int
+	maxRunning int
+	hold       <-chan struct{}
+}
+
+func isOneOfTheTwentyFourRuns(c command) bool {
+	return c.Path == "/simulators/original" || c.Path == "/simulators/fork" || (c.Path == "/bin/xc" && len(c.Args) > 0 && c.Args[0] == "run")
 }
 
 func (f *fakeProcesses) Run(_ context.Context, c command) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.started = append(f.started, c)
+	f.running++
+	f.maxRunning = max(f.maxRunning, f.running)
+	hold := f.hold
+	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		f.running--
+		f.mu.Unlock()
+	}()
+	if hold != nil && isOneOfTheTwentyFourRuns(c) {
+		<-hold
+	}
 	return nil
+}
+
+func (f *fakeProcesses) runningNow() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.running
 }
 
 func (f *fakeProcesses) commands(path string, firstArg string) []command {
@@ -179,4 +204,47 @@ func indexOf(args []string, want string) int {
 		}
 	}
 	return -1
+}
+
+func TestRunSeed_RunsAtMostTheGivenNumberOfRunsAtTheSameTimeAndFourByDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		extra []string
+		want  int
+	}{
+		{"default", nil, 4},
+		{"two", []string{"--parallel=2"}, 2},
+		{"one", []string{"--parallel=1"}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			release := make(chan struct{})
+			fake := &fakeProcesses{hold: release}
+			done := make(chan int, 1)
+			go func() {
+				code, _, _ := runSeedWith(t, fake, filepath.Join(t.TempDir(), "seed-43"), tc.extra...)
+				done <- code
+			}()
+
+			deadline := time.Now().Add(2 * time.Second)
+			for fake.runningNow() < tc.want && time.Now().Before(deadline) {
+				time.Sleep(5 * time.Millisecond)
+			}
+			time.Sleep(100 * time.Millisecond)
+			if got := fake.runningNow(); got != tc.want {
+				t.Errorf("runs at the same time while every run is held = %d, want %d", got, tc.want)
+			}
+			close(release)
+			select {
+			case code := <-done:
+				if code != 0 {
+					t.Errorf("exit code = %d, want 0", code)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("runSeed did not return after the runs were released")
+			}
+			if fake.maxRunning != tc.want {
+				t.Errorf("the most runs at the same time = %d, want %d", fake.maxRunning, tc.want)
+			}
+		})
+	}
 }

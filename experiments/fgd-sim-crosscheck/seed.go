@@ -31,6 +31,7 @@ type seedFlags struct {
 	forkSimulator     string
 	originalCommit    string
 	forkCommit        string
+	parallel          int
 }
 
 const defaultOriginalSimulatorCommit = "8f3d6417353c5083c6d56617f255fadd8dc306bc"
@@ -48,6 +49,7 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter) in
 	fs.StringVar(&f.forkSimulator, "fork-simulator", "", "executable of the original simulator's fork that can break ties at random, taking the same flags")
 	fs.StringVar(&f.originalCommit, "original-commit", defaultOriginalSimulatorCommit, "commit of the original simulator --original-simulator was built from")
 	fs.StringVar(&f.forkCommit, "fork-commit", "", "commit of the fork --fork-simulator was built from")
+	fs.IntVar(&f.parallel, "parallel", 4, "the most runs to run at the same time")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
