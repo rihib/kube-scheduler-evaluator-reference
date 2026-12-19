@@ -2195,5 +2195,37 @@ def test_run_says_why_the_tie_break_metric_is_n_a_when_the_report_does_not_compu
     assert "| FGD |" not in section
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        "scorer,placements,single_candidate_placements,tied_placements,tie_rate,median_top_scored_nodes\n",
+        "scorer,placements\nFGDScore,10\n",
+        "scorer,tie_rate\nFGDScore,many\n",
+        "scorer,tie_rate\nFGDScore,nan\n",
+        "scorer,tie_rate\nFGDScore,1.5\n",
+    ],
+    ids=["no row", "no tie_rate column", "not a number", "not finite", "above 1"],
+)
+def test_run_fails_without_writing_the_report_when_a_tie_rate_file_is_not_one_the_report_can_use(
+    tmp_path: Path, content: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    report_text = _tie_break_report_text(tmp_path)
+    tie_rates = tmp_path / "tie-rates"
+    _write_tie_rates(tie_rates, "evaluator", "FGD", "0.5")
+    bad = tie_rates / "evaluator" / "FGD.csv"
+    bad.write_text(content, encoding="utf-8")
+    writer = FakeReportWriter()
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--report-text", str(report_text), "--tie-rate-dir", str(tie_rates)],
+        read_record_texts=lambda _: _environment_texts(("evaluator", "FGD", 2), ("evaluator", "FGDRandomTieBreak", 5)),
+        writer_factory=lambda _: writer,
+    )
+
+    assert code == 1
+    assert "report.md" not in writer.texts
+    assert str(bad) in capsys.readouterr().err
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
