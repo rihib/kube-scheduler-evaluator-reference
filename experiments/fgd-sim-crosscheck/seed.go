@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/pfnet/kube-scheduler-evaluator-reference/experiments/fgd-sim-crosscheck/scenario"
 )
 
 type command struct {
@@ -101,6 +103,10 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter) in
 		fmt.Fprintf(stderr, "seed: %v\n", err)
 		return 1
 	}
+	if err := f.rankChoices(ctx, starter); err != nil {
+		fmt.Fprintf(stderr, "seed: %v\n", err)
+		return 1
+	}
 	return 0
 }
 
@@ -124,6 +130,30 @@ func (f *seedFlags) convertOriginals(ctx context.Context, starter processStarter
 		)}
 		if err := starter.Run(ctx, convert); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func (f *seedFlags) rankChoices(ctx context.Context, starter processStarter) error {
+	for _, s := range seedSchedulers() {
+		if !s.ranked {
+			continue
+		}
+		for environment, recordsDir := range map[string]string{
+			scenario.EnvironmentEvaluator:         f.evaluatorRecordsDir(s),
+			scenario.EnvironmentOriginalSimulator: f.convertedRecordsDir(s),
+		} {
+			record, err := onlyRecord(recordsDir)
+			if err != nil {
+				return err
+			}
+			rank := command{Path: filepath.Join(f.binDir, "namerank"), Args: []string{
+				"--record=" + record, "--output=" + filepath.Join(f.outDir, "rank", environment, s.profile+".csv"),
+			}}
+			if err := starter.Run(ctx, rank); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
