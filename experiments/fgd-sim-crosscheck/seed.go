@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -304,11 +303,11 @@ func runJobs(ctx context.Context, parallel int, jobs []func(context.Context) err
 	slots := make(chan struct{}, parallel)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	var first error
+	var failures error
 	for _, job := range jobs {
 		slots <- struct{}{}
 		mu.Lock()
-		failed := first != nil
+		failed := failures != nil
 		mu.Unlock()
 		if failed {
 			<-slots
@@ -320,13 +319,13 @@ func runJobs(ctx context.Context, parallel int, jobs []func(context.Context) err
 			defer func() { <-slots }()
 			if err := job(ctx); err != nil {
 				mu.Lock()
-				first = cmp.Or(first, err)
+				failures = errors.Join(failures, err)
 				mu.Unlock()
 			}
 		}()
 	}
 	wg.Wait()
-	return first
+	return failures
 }
 
 func (f *seedFlags) runEvaluator(ctx context.Context, starter processStarter, s seedScheduler) error {
