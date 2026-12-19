@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"compress/gzip"
 	"context"
 	"errors"
 	"flag"
@@ -83,7 +84,7 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter) in
 			}
 		}
 		jobs = append(jobs,
-			func(ctx context.Context) error { return starter.Run(ctx, f.evaluatorCommand(s)) },
+			func(ctx context.Context) error { return f.runEvaluator(ctx, starter, s) },
 			func(ctx context.Context) error { return starter.Run(ctx, f.originalCommand(s)) },
 		)
 	}
@@ -184,6 +185,51 @@ func runJobs(ctx context.Context, parallel int, jobs []func(context.Context) err
 	}
 	wg.Wait()
 	return first
+}
+
+func (f *seedFlags) runEvaluator(ctx context.Context, starter processStarter, s seedScheduler) error {
+	run := f.evaluatorCommand(s)
+	if err := starter.Run(ctx, run); err != nil {
+		return err
+	}
+	if s.scorer == "" {
+		return nil
+	}
+	tieRatesDir := filepath.Join(f.outDir, "tie-rates", "evaluator")
+	if err := os.MkdirAll(tieRatesDir, 0o755); err != nil {
+		return err
+	}
+	count := command{Path: filepath.Join(f.binDir, "tierate"), Args: []string{
+		"--log=" + run.StderrPath, "--scorer=" + s.scorer, "--output=" + filepath.Join(tieRatesDir, s.profile+".csv"),
+	}}
+	if err := starter.Run(ctx, count); err != nil {
+		return err
+	}
+	return gzipAndRemove(run.StderrPath)
+}
+
+func gzipAndRemove(path string) (err error) {
+	in, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.Create(path + ".gz")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, out.Close()) }()
+	w, err := gzip.NewWriterLevel(out, gzip.BestSpeed)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(w, in); err != nil {
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return err
+	}
+	return os.Remove(path)
 }
 
 func (f *seedFlags) evaluatorCommand(s seedScheduler) command {
