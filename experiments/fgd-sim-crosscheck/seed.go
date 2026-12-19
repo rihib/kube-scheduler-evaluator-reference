@@ -1,12 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
 	"io"
 	"path/filepath"
 	"strconv"
+	"sync"
 )
 
 type command struct {
@@ -54,24 +56,51 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter) in
 		return 2
 	}
 
+	var jobs []func(context.Context) error
 	for _, s := range seedSchedulers() {
-		runArgs := []string{
-			"run", "--nodes=" + f.input.nodesPath, "--pods=" + f.input.podsPath, "--seed=" + strconv.FormatInt(f.input.params.Seed, 10),
-			"--schedulers=" + s.name, "--out=" + filepath.Join(f.outDir, "evaluator", s.name),
-		}
-		if s.scorer != "" {
-			runArgs = append(runArgs, "--scheduler-log-verbosity=10")
-		}
-		if err := starter.Run(context.Background(), command{Path: filepath.Join(f.binDir, "xc"), Args: runArgs}); err != nil {
-			fmt.Fprintf(stderr, "seed: %v\n", err)
-			return 1
-		}
-		if err := starter.Run(context.Background(), f.originalCommand(s)); err != nil {
-			fmt.Fprintf(stderr, "seed: %v\n", err)
-			return 1
-		}
+		jobs = append(jobs,
+			func(ctx context.Context) error { return starter.Run(ctx, f.evaluatorCommand(s)) },
+			func(ctx context.Context) error { return starter.Run(ctx, f.originalCommand(s)) },
+		)
+	}
+	if err := runJobs(context.Background(), f.parallel, jobs); err != nil {
+		fmt.Fprintf(stderr, "seed: %v\n", err)
+		return 1
 	}
 	return 0
+}
+
+func runJobs(ctx context.Context, parallel int, jobs []func(context.Context) error) error {
+	slots := make(chan struct{}, parallel)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var first error
+	for _, job := range jobs {
+		slots <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			if err := job(ctx); err != nil {
+				mu.Lock()
+				first = cmp.Or(first, err)
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	return first
+}
+
+func (f *seedFlags) evaluatorCommand(s seedScheduler) command {
+	args := []string{
+		"run", "--nodes=" + f.input.nodesPath, "--pods=" + f.input.podsPath, "--seed=" + strconv.FormatInt(f.input.params.Seed, 10),
+		"--schedulers=" + s.name, "--out=" + filepath.Join(f.outDir, "evaluator", s.name),
+	}
+	if s.scorer != "" {
+		args = append(args, "--scheduler-log-verbosity=10")
+	}
+	return command{Path: filepath.Join(f.binDir, "xc"), Args: args}
 }
 
 func (f *seedFlags) originalCommand(s seedScheduler) command {
