@@ -2184,5 +2184,16 @@ def test_run_fails_when_the_tie_break_of_the_report_text_is_not_one_the_report_c
     assert str(path) in capsys.readouterr().err
 
 
+def test_run_says_why_the_tie_break_metric_is_n_a_when_the_report_does_not_compute_it(tmp_path: Path) -> None:
+    report_text = _tie_break_report_text(tmp_path, metric="point_unallocatable_gpu_fraction")
+    texts = _environment_texts(("evaluator", "FGD", 2), ("evaluator", "FGDRandomTieBreak", 5))
+
+    report = _report_of(texts, "--report-text", str(report_text))
+
+    section = _tie_break_section_of(report)
+    assert "n/a（報告の文章に submission_point_percent が無いので、この指標は求めていない）" in section
+    assert "| FGD |" not in section
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
