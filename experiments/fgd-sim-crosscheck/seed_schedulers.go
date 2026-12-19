@@ -40,3 +40,5 @@ func seedSchedulers() []seedScheduler {
 		{name: alibabagpuclustering.NameRandomTieBreak, profile: alibabagpuclustering.ProfileRandomTieBreak, policy: gpuClusteringPolicy, fork: true, randomTieBreak: true},
 	}
 }
+
+func (s seedScheduler) logsScores() bool { return s.scorer != "" }
