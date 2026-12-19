@@ -2482,5 +2482,31 @@ def test_run_writes_the_tie_rate_and_the_rank_of_each_scheduler_that_has_them_an
     assert result["environments"]["original-simulator"]["FGD"]["rank"] is None
 
 
+def test_run_writes_how_much_worse_each_pair_gets_in_each_environment_and_the_record_match(tmp_path: Path) -> None:
+    report_text = _tie_break_report_text(tmp_path)
+    record_match = _write_record_match(tmp_path / "match.json", FGD={"compared": 12079, "matched": 12079, "first_mismatch": ""})
+    texts = _environment_texts(
+        ("evaluator", "FGD", 2),
+        ("evaluator", "FGDRandomTieBreak", 5),
+        ("evaluator", "BestFit", 3),
+        ("evaluator", "BestFitRandomTieBreak", 4),
+        ("original-simulator", "FGD", 1),
+        ("original-simulator", "FGDRandomTieBreak", 6),
+    )
+
+    result = _seed_result_of(texts, "--report-text", str(report_text), "--record-match", str(record_match))
+
+    assert result["tie_break"]["metric"] == "wait_time_mean"
+    pairs = {pair["name_order"]: pair for pair in result["tie_break"]["pairs"]}
+    assert pairs["FGD"]["random"] == "FGDRandomTieBreak"
+    assert pairs["FGD"]["environments"] == {
+        "evaluator": {"name_order": 2.0, "random": 5.0, "harm": 3.0},
+        "original-simulator": {"name_order": 1.0, "random": 6.0, "harm": 5.0},
+    }
+    assert pairs["BestFit"]["environments"]["evaluator"] == {"name_order": 3.0, "random": 4.0, "harm": 1.0}
+    assert pairs["BestFit"]["environments"]["original-simulator"] == {"name_order": None, "random": None, "harm": None}
+    assert result["record_match"] == {"FGD": {"compared": 12079, "matched": 12079, "first_mismatch": ""}}
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
