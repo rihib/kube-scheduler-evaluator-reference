@@ -2462,6 +2462,16 @@ def test_run_writes_the_seed_of_the_records_and_the_metrics_of_each_scheduler_in
     assert result["environments"]["original-simulator"]["FGD"]["metrics"]["wait_time_mean"] == 1.0
 
 
+def test_run_writes_a_null_seed_when_the_records_were_made_with_different_seeds() -> None:
+    texts = _environment_texts(("evaluator", "FGD", 2), ("evaluator", "BestFit", 3))
+    other = texts[1][1].replace('"seed":"seed-1"', '"seed":"seed-2"').replace('"seed": "seed-1"', '"seed": "seed-2"')
+    assert other != texts[1][1]
+
+    result = _seed_result_of([texts[0], (texts[1][0], other)])
+
+    assert result["seed"] is None
+
+
 def test_run_writes_the_tie_rate_and_the_rank_of_each_scheduler_that_has_them_and_null_for_the_others(tmp_path: Path) -> None:
     report_text = _tie_break_report_text(tmp_path)
     tie_rates = tmp_path / "tie-rates"
