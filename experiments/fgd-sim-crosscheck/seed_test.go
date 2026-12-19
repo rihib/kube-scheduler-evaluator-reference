@@ -66,6 +66,9 @@ func (f *fakeProcesses) Run(_ context.Context, c command) error {
 	if hold != nil && isOneOfTheTwentyFourRuns(c) {
 		<-hold
 	}
+	if err := fakeWorld(c); err != nil {
+		return err
+	}
 	if f.effect != nil {
 		return f.effect(c)
 	}
@@ -577,7 +580,7 @@ func fakeWorld(c command) error {
 }
 
 func TestRunSeed_ConvertsEachOriginalSimulatorsOutputIntoItsOwnFolderWithTheCommitItWasBuiltFromAndTheSeed(t *testing.T) {
-	fake := &fakeProcesses{effect: fakeWorld}
+	fake := &fakeProcesses{}
 	outDir := filepath.Join(t.TempDir(), "seed-43")
 
 	code, _, stderr := runSeedWith(t, fake, outDir)
