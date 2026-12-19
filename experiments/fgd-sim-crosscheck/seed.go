@@ -88,11 +88,52 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter) in
 			func(ctx context.Context) error { return starter.Run(ctx, f.originalCommand(s)) },
 		)
 	}
-	if err := runJobs(context.Background(), f.parallel, jobs); err != nil {
+	ctx := context.Background()
+	if err := runJobs(ctx, f.parallel, jobs); err != nil {
+		fmt.Fprintf(stderr, "seed: %v\n", err)
+		return 1
+	}
+	if err := f.convertOriginals(ctx, starter); err != nil {
 		fmt.Fprintf(stderr, "seed: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+func (f *seedFlags) convertOriginals(ctx context.Context, starter processStarter) error {
+	for _, s := range seedSchedulers() {
+		simulatorOut := f.originalOutputDir(s)
+		logs, err := filepath.Glob(filepath.Join(simulatorOut, "log-*.log"))
+		if err != nil {
+			return err
+		}
+		if len(logs) != 1 {
+			return fmt.Errorf("%s has %d log-*.log files, want exactly 1 (the original simulator's log)", simulatorOut, len(logs))
+		}
+		commit := f.originalCommit
+		if s.fork {
+			commit = f.forkCommit
+		}
+		convert := command{Path: filepath.Join(f.binDir, "xc"), Args: append(f.inputArgs("convert"),
+			"--log="+logs[0], "--snapshot="+filepath.Join(simulatorOut, "snapshot", "yaml", "InitSchedule", "pod-snapshot.yaml"),
+			"--scheduler="+s.name, "--original-commit="+commit, "--out="+f.convertedRecordsDir(s),
+		)}
+		if err := starter.Run(ctx, convert); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *seedFlags) inputArgs(subcommand string) []string {
+	return []string{
+		subcommand, "--nodes=" + f.input.nodesPath, "--pods=" + f.input.podsPath, "--seed=" + strconv.FormatInt(f.input.params.Seed, 10),
+		"--inflation=" + strconv.FormatFloat(f.input.params.Inflation, 'f', -1, 64), "--delta=" + f.input.params.Delta.String(),
+	}
+}
+
+func (f *seedFlags) convertedRecordsDir(s seedScheduler) string {
+	return filepath.Join(f.outDir, "original-records", s.name)
 }
 
 func (f *seedFlags) validate() error {
@@ -233,10 +274,7 @@ func gzipAndRemove(path string) (err error) {
 }
 
 func (f *seedFlags) evaluatorCommand(s seedScheduler) command {
-	args := []string{
-		"run", "--nodes=" + f.input.nodesPath, "--pods=" + f.input.podsPath, "--seed=" + strconv.FormatInt(f.input.params.Seed, 10),
-		"--schedulers=" + s.name, "--out=" + f.evaluatorRecordsDir(s),
-	}
+	args := append(f.inputArgs("run"), "--schedulers="+s.name, "--out="+f.evaluatorRecordsDir(s))
 	if s.scorer != "" {
 		args = append(args, "--scheduler-log-verbosity=10")
 	}
