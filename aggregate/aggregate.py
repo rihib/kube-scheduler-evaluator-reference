@@ -605,6 +605,9 @@ def run(
             unavailable += " and point_fragmentation_rate"
         print(f"warning: --fragmentation-dir not given; {unavailable} will be n/a", file=sys.stderr)
 
+    if report_text.tie_break is not None and args.tie_rate_dir is None:
+        print("warning: --tie-rate-dir not given; the tie rates will be empty", file=sys.stderr)
+
     machine = _read_machine_text(args.records_dir)
     if machine is None:
         return 1
