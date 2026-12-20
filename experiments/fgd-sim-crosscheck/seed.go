@@ -38,6 +38,8 @@ type seedFlags struct {
 	originalCommit    string
 	forkCommit        string
 	parallel          int
+	schedulers        string
+	onlyOriginal      bool
 }
 
 const defaultOriginalSimulatorCommit = "8f3d6417353c5083c6d56617f255fadd8dc306bc"
@@ -56,6 +58,8 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter, no
 	flags.StringVar(&f.originalCommit, "original-commit", defaultOriginalSimulatorCommit, "commit of the original simulator --original-simulator was built from")
 	flags.StringVar(&f.forkCommit, "fork-commit", "", "commit of the fork --fork-simulator was built from")
 	flags.IntVar(&f.parallel, "parallel", 4, "the most runs to run at the same time")
+	flags.StringVar(&f.schedulers, "schedulers", "", "comma-separated names of the schedulers to run (default: all twelve); with it the seed stops after converting the original simulator's output")
+	flags.BoolVar(&f.onlyOriginal, "only-original-simulator", false, "run only the original simulator's side of the chosen schedulers; the seed stops after converting its output")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
