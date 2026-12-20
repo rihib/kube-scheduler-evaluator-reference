@@ -100,11 +100,13 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter, no
 
 func (f *seedFlags) isPartial() bool { return f.schedulers != "" || f.onlyOriginal }
 
+func (f *seedFlags) chosenNames() []string { return strings.Split(f.schedulers, ",") }
+
 func (f *seedFlags) chosenSchedulers() []seedScheduler {
 	if f.schedulers == "" {
 		return seedSchedulers()
 	}
-	names := strings.Split(f.schedulers, ",")
+	names := f.chosenNames()
 	var chosen []seedScheduler
 	for _, s := range seedSchedulers() {
 		if slices.Contains(names, s.name) {
@@ -228,7 +230,7 @@ func (f *seedFlags) validate() error {
 		for _, s := range seedSchedulers() {
 			known = append(known, s.name)
 		}
-		for _, name := range strings.Split(f.schedulers, ",") {
+		for _, name := range f.chosenNames() {
 			if !slices.Contains(known, name) {
 				return fmt.Errorf("--schedulers: %q is not one of %s", name, strings.Join(known, ", "))
 			}
