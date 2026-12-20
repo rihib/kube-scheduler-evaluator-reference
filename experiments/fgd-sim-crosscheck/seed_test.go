@@ -1084,10 +1084,8 @@ func TestRunSeed_RunsOnlyTheChosenSchedulersInTheOriginalSimulatorAndStopsAfterC
 	if got := len(fake.commands(binTool("xc"), "convert")); got != 2 {
 		t.Errorf("conversions = %d, want 2", got)
 	}
-	for _, later := range []string{"compare"} {
-		if got := len(fake.commands(binTool("xc"), later)); got != 0 {
-			t.Errorf("xc %s ran %d times, want 0 after a partial seed", later, got)
-		}
+	if got := len(fake.commands(binTool("xc"), "compare")); got != 0 {
+		t.Errorf("xc compare ran %d times, want 0 after a partial seed", got)
 	}
 	if got := len(fake.commands("uv", "")); got != 0 {
 		t.Errorf("aggregate.py ran %d times, want 0 after a partial seed", got)
