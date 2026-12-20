@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/experiments/fgd-sim-crosscheck/scenario"
@@ -82,6 +84,9 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter, no
 		func() error { return f.rankChoices(ctx, starter) },
 		func() error { return f.aggregate(ctx, starter) },
 	}
+	if f.isPartial() {
+		steps = steps[:4]
+	}
 	for _, step := range steps {
 		if err := step(); err != nil {
 			fmt.Fprintf(stderr, "seed: %v\n", err)
@@ -91,8 +96,24 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter, no
 	return 0
 }
 
-func (f *seedFlags) convertOriginals(ctx context.Context, starter processStarter) error {
+func (f *seedFlags) isPartial() bool { return f.schedulers != "" || f.onlyOriginal }
+
+func (f *seedFlags) chosenSchedulers() []seedScheduler {
+	if f.schedulers == "" {
+		return seedSchedulers()
+	}
+	names := strings.Split(f.schedulers, ",")
+	var chosen []seedScheduler
 	for _, s := range seedSchedulers() {
+		if slices.Contains(names, s.name) {
+			chosen = append(chosen, s)
+		}
+	}
+	return chosen
+}
+
+func (f *seedFlags) convertOriginals(ctx context.Context, starter processStarter) error {
+	for _, s := range f.chosenSchedulers() {
 		simulatorOut := f.originalOutputDir(s)
 		logs, err := filepath.Glob(filepath.Join(simulatorOut, "log-*.log"))
 		if err != nil {
@@ -199,6 +220,17 @@ func (f *seedFlags) makePathsAbsolute() error {
 func (f *seedFlags) validate() error {
 	if f.parallel < 1 {
 		return fmt.Errorf("--parallel must be at least 1, got %d", f.parallel)
+	}
+	if f.schedulers != "" {
+		var known []string
+		for _, s := range seedSchedulers() {
+			known = append(known, s.name)
+		}
+		for _, name := range strings.Split(f.schedulers, ",") {
+			if !slices.Contains(known, name) {
+				return fmt.Errorf("--schedulers: %q is not one of %s", name, strings.Join(known, ", "))
+			}
+		}
 	}
 	for _, required := range []struct{ name, value string }{
 		{"--out-dir", f.outDir}, {"--original-simulator", f.originalSimulator}, {"--fork-simulator", f.forkSimulator},
