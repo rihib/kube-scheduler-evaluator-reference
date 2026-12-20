@@ -80,12 +80,14 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter, no
 		func() error { return f.describeMachine(ctx, starter, now) },
 		func() error { return f.runAll(ctx, starter) },
 		func() error { return f.convertOriginals(ctx, starter) },
+	}
+	stepsNeedingAllRuns := []func() error{
 		func() error { return f.compareRecords(ctx, starter, stdout) },
 		func() error { return f.rankChoices(ctx, starter) },
 		func() error { return f.aggregate(ctx, starter) },
 	}
-	if f.isPartial() {
-		steps = steps[:4]
+	if !f.isPartial() {
+		steps = append(steps, stepsNeedingAllRuns...)
 	}
 	for _, step := range steps {
 		if err := step(); err != nil {
