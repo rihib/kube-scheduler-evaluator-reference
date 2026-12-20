@@ -1114,6 +1114,57 @@ func TestRunSeed_RunsTheChosenSchedulersInTheEvaluatorToo(t *testing.T) {
 	}
 }
 
+func TestRunSeed_StopsAfterConvertingWhenOnlyTheSchedulersAreChosen(t *testing.T) {
+	fake := &fakeProcesses{}
+
+	code, _, stderr := runSeedWith(t, fake, filepath.Join(t.TempDir(), "seed-43"), "--schedulers=fgd-random-tie-break")
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	if got := len(fake.commands(binTool("xc"), "convert")); got != 1 {
+		t.Errorf("conversions = %d, want 1", got)
+	}
+	if got := len(fake.commands(binTool("xc"), "compare")); got != 0 {
+		t.Errorf("xc compare ran %d times, want 0 after a partial seed", got)
+	}
+	if got := len(fake.commands(binTool("namerank"), "")); got != 0 {
+		t.Errorf("namerank ran %d times, want 0 after a partial seed", got)
+	}
+	if got := len(fake.commands("uv", "")); got != 0 {
+		t.Errorf("aggregate.py ran %d times, want 0 after a partial seed", got)
+	}
+}
+
+func TestRunSeed_RunsOnlyTheOriginalSimulatorSideAndStopsAfterConvertingWhenOnlyThatIsAsked(t *testing.T) {
+	fake := &fakeProcesses{}
+
+	code, _, stderr := runSeedWith(t, fake, filepath.Join(t.TempDir(), "seed-43"), "--only-original-simulator")
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	simulatorRuns := len(fake.commands("/simulators/original", "")) + len(fake.commands("/simulators/fork", ""))
+	if simulatorRuns != 12 {
+		t.Errorf("original simulator and fork runs = %d, want 12", simulatorRuns)
+	}
+	if got := len(fake.commands(binTool("xc"), "run")); got != 0 {
+		t.Errorf("evaluator runs = %d, want 0 with --only-original-simulator", got)
+	}
+	if got := len(fake.commands(binTool("xc"), "convert")); got != 12 {
+		t.Errorf("conversions = %d, want 12", got)
+	}
+	if got := len(fake.commands(binTool("xc"), "compare")); got != 0 {
+		t.Errorf("xc compare ran %d times, want 0 after a partial seed", got)
+	}
+	if got := len(fake.commands(binTool("namerank"), "")); got != 0 {
+		t.Errorf("namerank ran %d times, want 0 after a partial seed", got)
+	}
+	if got := len(fake.commands("uv", "")); got != 0 {
+		t.Errorf("aggregate.py ran %d times, want 0 after a partial seed", got)
+	}
+}
+
 func TestRunSeed_RefusesANameThatIsNotOneOfTheTwelveSchedulers(t *testing.T) {
 	fake := &fakeProcesses{}
 
