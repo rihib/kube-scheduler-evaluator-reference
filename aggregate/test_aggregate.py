@@ -2603,5 +2603,31 @@ def test_run_seed_summary_lists_the_mean_name_rank_and_the_tie_rate_of_each_sche
     assert "FGDRandomTieBreak" not in ties
 
 
+def _matches(**schedulers: tuple[int, int]) -> dict:
+    return {
+        name: {"compared": c, "matched": k, "first_mismatch": "" if c == k else "record 13: node n1 != n2"}
+        for name, (c, k) in schedulers.items()
+    }
+
+
+def test_run_seed_summary_lists_the_record_match_of_each_seed_and_leaves_a_mismatched_seed_out_of_the_mean_the_minimum_and_the_maximum(
+    tmp_path: Path,
+) -> None:
+    docs = [
+        _seed_result_doc("42", {"evaluator": _env_result(FGD=0.05)}, record_match=_matches(FGD=(100, 100))),
+        _seed_result_doc("43", {"evaluator": _env_result(FGD=0.90)}, record_match=_matches(FGD=(100, 99))),
+        _seed_result_doc("44", {"evaluator": _env_result(FGD=0.07)}, record_match=_matches(FGD=(100, 100))),
+    ]
+
+    summary = _summary_of(tmp_path, docs)
+
+    match = summary.split("## 記録の一致")[1].split("\n## ")[0]
+    assert "| シード | FGD |" in match
+    assert "| 42 | 100/100 |" in match
+    assert "| 43 | 食い違い 99/100: record 13: node n1 != n2 |" in match
+    assert "| FGD | 0.0500 | 0.9000 | 0.0700 | 0.0600 | 0.0500 | 0.0700 |" in summary
+    assert "平均・最小・最大に入れなかったシード: 43" in summary
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
