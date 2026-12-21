@@ -21,7 +21,7 @@ import math
 import re
 import statistics
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -681,6 +681,53 @@ def _parse_seed_summary_args(argv: list[str]):
     return parser.parse_args(argv)
 
 
+def _render_series(seeds: Sequence[str], series: dict[str, dict[str, list[float | None]]]) -> list[str]:
+    """One table per environment: a row per name with its value in each seed and the mean, minimum and maximum of the values present."""
+    lines: list[str] = []
+    for environment in sorted(series):
+        lines += [
+            f"### {environment}",
+            "",
+            f"| スケジューラ | {' | '.join(seeds)} | 平均 | 最小 | 最大 |",
+            "| --- |" + " --- |" * (len(seeds) + 3),
+        ]
+        for name in sorted(series[environment]):
+            values = series[environment][name]
+            present = [v for v in values if v is not None]
+            cells = [
+                name,
+                *(_format_optional(v) for v in values),
+                _format_optional(_mean(present) if present else None),
+                _format_optional(min(present) if present else None),
+                _format_optional(max(present) if present else None),
+            ]
+            lines.append(f"| {' | '.join(cells)} |")
+        lines.append("")
+    return lines
+
+
+def _series(
+    results: Sequence[dict], cells_of: Callable[[dict], Iterable[tuple[str, str, float | None]]]
+) -> dict[str, dict[str, list[float | None]]]:
+    """The value of each (environment, name) in each seed, from the (environment, name, value) cells cells_of reads out of a
+    seed's result."""
+    series: dict[str, dict[str, list[float | None]]] = {}
+    for index, result in enumerate(results):
+        for environment, name, value in cells_of(result):
+            series.setdefault(environment, {}).setdefault(name, [None] * len(results))[index] = value
+    return series
+
+
+def _scheduler_cells(result: dict, read: Callable[[dict], float | None]) -> Iterator[tuple[str, str, float | None]]:
+    for environment, by_scheduler in result["environments"].items():
+        for scheduler, entry in by_scheduler.items():
+            yield environment, scheduler, read(entry)
+
+
+def _render_section(title: str, seeds: Sequence[str], series: dict[str, dict[str, list[float | None]]]) -> list[str]:
+    return [f"## {title}", "", *_render_series(seeds, series)]
+
+
 def _render_seed_summary(results: Sequence[dict]) -> str:
     seeds = [result["seed"] for result in results]
     lines = ["# シードごとの結果", ""]
@@ -694,26 +741,8 @@ def _render_seed_summary(results: Sequence[dict]) -> str:
         }
     )
     for key in metric_keys:
-        lines += [f"## {key}", ""]
-        for environment in sorted({e for result in results for e in result["environments"]}):
-            lines += [
-                f"### {environment}",
-                "",
-                f"| スケジューラ | {' | '.join(seeds)} | 平均 | 最小 | 最大 |",
-                "| --- |" + " --- |" * (len(seeds) + 3),
-            ]
-            for scheduler in sorted({s for result in results for s in result["environments"].get(environment, {})}):
-                values = [result["environments"].get(environment, {}).get(scheduler, {}).get("metrics", {}).get(key) for result in results]
-                present = [v for v in values if v is not None]
-                cells = [
-                    scheduler,
-                    *(_format_optional(v) for v in values),
-                    _format_optional(_mean(present) if present else None),
-                    _format_optional(min(present) if present else None),
-                    _format_optional(max(present) if present else None),
-                ]
-                lines.append(f"| {' | '.join(cells)} |")
-            lines.append("")
+        series = _series(results, lambda result, key=key: _scheduler_cells(result, lambda entry: entry["metrics"].get(key)))
+        lines += _render_section(key, seeds, series)
     return "\n".join(lines)
 
 
