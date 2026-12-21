@@ -773,9 +773,11 @@ def _render_record_match_by_seed(results: Sequence[dict]) -> list[str]:
     return [*lines, ""]
 
 
-def _render_seed_summary(results: Sequence[dict]) -> str:
+def _render_seed_summary(results: Sequence[dict], missing: Sequence[str]) -> str:
     seeds = [result["seed"] for result in results]
     lines = ["# シードごとの結果", ""]
+    if missing:
+        lines += [f"欠けたシード: {', '.join(missing)}（結果が無い。残りのシードで平均・最小・最大を出した）", ""]
     excluded = _mismatched_seeds(results)
     if excluded:
         lines += [f"平均・最小・最大に入れなかったシード: {', '.join(excluded)}（記録が食い違った。値は表に並べてある）", ""]
@@ -889,7 +891,9 @@ def _run_seed_summary(argv: list[str], *, writer_factory: Callable[[Path], objec
     results = _read_seed_results(args.seed_result)
     if results is None:
         return 1
-    writer_factory(Path(args.output_dir)).write_text(SEED_SUMMARY_FILE_NAME, _render_seed_summary(results))
+    expected = sorted(filter(None, (seed.strip() for seed in (args.expected_seeds or "").split(","))), key=_seed_order)
+    missing = [seed for seed in expected if seed not in {result["seed"] for result in results}]
+    writer_factory(Path(args.output_dir)).write_text(SEED_SUMMARY_FILE_NAME, _render_seed_summary(results, missing))
     return 0
 
 
