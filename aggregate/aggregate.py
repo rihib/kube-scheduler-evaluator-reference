@@ -803,12 +803,40 @@ def _render_seed_summary(results: Sequence[dict]) -> str:
     return "\n".join(lines)
 
 
+def _read_seed_result(path: str) -> dict | None:
+    """The seed-result.json at path; None (after saying why on stderr) if it cannot be read or is not of one seed."""
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not isinstance(doc, dict) or doc.get("format") != SEED_RESULT_FORMAT:
+            raise ValueError(f"not a {SEED_RESULT_FORMAT} file")
+        if not isinstance(doc.get("seed"), str):
+            raise ValueError("the result is not of exactly one seed")  # noqa: TRY004
+    except (OSError, UnicodeDecodeError, ValueError) as e:
+        print(f"error: failed to read the seed result from {path}: {e!r}", file=sys.stderr)
+        return None
+    return doc
+
+
+def _read_seed_results(paths: Sequence[str]) -> list[dict] | None:
+    results = [_read_seed_result(path) for path in paths]
+    if any(result is None for result in results):
+        return None
+    seen: set[str] = set()
+    for result in results:
+        if result["seed"] in seen:
+            print(f"error: two results are of seed {result['seed']}", file=sys.stderr)
+            return None
+        seen.add(result["seed"])
+    return sorted(results, key=lambda result: _seed_order(result["seed"]))
+
+
 def _run_seed_summary(argv: list[str], *, writer_factory: Callable[[Path], object]) -> int:
     """The seed summary command: reads the seed-result.json of each seed given with --seed-result and writes
     seed-summary.md under --output-dir."""
     args = _parse_seed_summary_args(argv)
-    results = [json.loads(Path(path).read_text(encoding="utf-8")) for path in args.seed_result]
-    results.sort(key=lambda result: _seed_order(result["seed"]))
+    results = _read_seed_results(args.seed_result)
+    if results is None:
+        return 1
     writer_factory(Path(args.output_dir)).write_text(SEED_SUMMARY_FILE_NAME, _render_seed_summary(results))
     return 0
 
