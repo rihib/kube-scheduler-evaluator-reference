@@ -2695,5 +2695,57 @@ def test_run_seed_summary_fails_without_writing_the_summary_when_two_results_are
     assert "42" in capsys.readouterr().err
 
 
+def _fails_naming(tmp_path: Path, capsys: pytest.CaptureFixture[str], docs: list[dict]) -> None:
+    paths = [_write_seed_result(tmp_path, doc) for doc in docs]
+    writer = FakeReportWriter()
+
+    code = aggregate.run(
+        ["seed-summary", "--output-dir", "unused", *(arg for path in paths for arg in ("--seed-result", path))],
+        writer_factory=lambda _: writer,
+    )
+
+    assert code == 1
+    assert "seed-summary.md" not in writer.texts
+    assert paths[-1] in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "remove",
+    ["environments", "record_match"],
+    ids=["no environments", "no record_match"],
+)
+def test_run_seed_summary_fails_naming_the_file_when_a_result_lacks_a_part_the_summary_reads(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], remove: str
+) -> None:
+    bad = _seed_result_doc("43", {"evaluator": _env_result(FGD=0.05)})
+    del bad[remove]
+
+    _fails_naming(tmp_path, capsys, [_seed_result_doc("42", {"evaluator": _env_result(FGD=0.05)}), bad])
+
+
+def test_run_seed_summary_fails_naming_the_file_when_the_tie_break_of_a_result_has_no_pairs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = _seed_result_doc("43", {"evaluator": _env_result(FGD=0.05)}, tie_break={"metric": "m"})
+
+    _fails_naming(tmp_path, capsys, [_seed_result_doc("42", {"evaluator": _env_result(FGD=0.05)}), bad])
+
+
+def _with_tie_break(seed: str, metric: str | None) -> dict:
+    extra = {} if metric is None else {"tie_break": _tie_break_of(metric, ("FGD", "FGDRandomTieBreak", {"evaluator": 0.05}))}
+    return _seed_result_doc(seed, {"evaluator": _env_result(FGD=0.05)}, **extra)
+
+
+@pytest.mark.parametrize(
+    ("lower", "higher"),
+    [("m", None), (None, "m"), ("m", "other")],
+    ids=["the later seed has none", "the earlier seed has none", "different metrics"],
+)
+def test_run_seed_summary_fails_naming_the_file_when_the_seeds_disagree_on_how_the_tie_break_was_measured(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], lower: str | None, higher: str | None
+) -> None:
+    _fails_naming(tmp_path, capsys, [_with_tie_break("42", lower), _with_tie_break("43", higher)])
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
