@@ -2774,6 +2774,22 @@ def test_run_seed_summary_takes_the_title_and_the_limitations_from_the_report_te
     assert "## 結果の限界\n\n- 入力は 1 つの変換でできた。" in summary
 
 
+class _FailingWriter:
+    def write_text(self, relpath: str, content: str) -> None:
+        raise OSError("disk full")
+
+
+def test_run_seed_summary_fails_saying_where_it_could_not_write_when_the_summary_cannot_be_written(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    result = _write_seed_result(tmp_path, _seed_result_doc("42", {"evaluator": _env_result(FGD=0.05)}))
+
+    code = aggregate.run(["seed-summary", "--output-dir", "out-dir", "--seed-result", result], writer_factory=lambda _: _FailingWriter())
+
+    assert code == 1
+    assert "out-dir" in capsys.readouterr().err
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
 
