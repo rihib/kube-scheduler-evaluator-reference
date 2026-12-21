@@ -2585,5 +2585,23 @@ def test_run_seed_summary_lists_only_the_metric_the_tie_break_is_measured_in_and
     assert "| FGD | 0.0500 | 0.0300 | 0.0400 | 0.0300 | 0.0500 |" in harm
 
 
+def test_run_seed_summary_lists_the_mean_name_rank_and_the_tie_rate_of_each_scheduler_in_each_seed(tmp_path: Path) -> None:
+    def doc(seed: str, rank_mean: float | None, tie_rate: float | None) -> dict:
+        rank = None if rank_mean is None else {"placements": 10, "median": 0.0, "mean": rank_mean}
+        environments = {
+            "evaluator": {"FGD": {"metrics": {"m": 0.05}, "tie_rate": tie_rate, "rank": rank}, **_env_result(FGDRandomTieBreak=0.1)}
+        }
+        return _seed_result_doc(seed, environments)
+
+    summary = _summary_of(tmp_path, [doc("42", 0.04, 0.8), doc("43", 0.06, 0.9), doc("44", None, None)])
+
+    ranks = summary.split("## 名前の順位の平均")[1].split("\n## ")[0]
+    assert "| FGD | 0.0400 | 0.0600 | n/a | 0.0500 | 0.0400 | 0.0600 |" in ranks
+    ties = summary.split("## 同点の割合")[1].split("\n## ")[0]
+    assert "| FGD | 0.8000 | 0.9000 | n/a | 0.8500 | 0.8000 | 0.9000 |" in ties
+    assert "FGDRandomTieBreak" not in ranks
+    assert "FGDRandomTieBreak" not in ties
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
