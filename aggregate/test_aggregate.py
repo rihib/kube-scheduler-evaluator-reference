@@ -2747,5 +2747,22 @@ def test_run_seed_summary_fails_naming_the_file_when_the_seeds_disagree_on_how_t
     _fails_naming(tmp_path, capsys, [_with_tie_break("42", lower), _with_tie_break("43", higher)])
 
 
+def test_run_seed_summary_names_the_expected_seeds_that_have_no_result_and_takes_the_mean_of_the_rest(tmp_path: Path) -> None:
+    docs = [_seed_result_doc(seed, {"evaluator": _env_result(FGD=value)}) for seed, value in (("42", 0.05), ("44", 0.07))]
+
+    summary = _summary_of(tmp_path, docs, "--expected-seeds", "42,43,44")
+
+    assert "欠けたシード: 43" in summary
+    assert "| FGD | 0.0500 | 0.0700 | 0.0600 | 0.0500 | 0.0700 |" in summary
+
+
+def test_run_seed_summary_does_not_mention_missing_seeds_when_every_expected_seed_has_a_result(tmp_path: Path) -> None:
+    docs = [_seed_result_doc(seed, {"evaluator": _env_result(FGD=0.05)}) for seed in ("42", "43")]
+
+    summary = _summary_of(tmp_path, docs, "--expected-seeds", "42,43")
+
+    assert "欠けた" not in summary
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
