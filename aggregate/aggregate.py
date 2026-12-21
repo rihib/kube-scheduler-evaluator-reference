@@ -21,7 +21,7 @@ import math
 import re
 import statistics
 import sys
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -681,8 +681,8 @@ def _parse_seed_summary_args(argv: list[str]):
     return parser.parse_args(argv)
 
 
-def _render_series(seeds: Sequence[str], series: dict[str, dict[str, list[float | None]]]) -> list[str]:
-    """One table per environment: a row per name with its value in each seed and the mean, minimum and maximum of the values present."""
+def _render_series(seeds: Sequence[str], series: dict[str, dict[str, list[float | None]]], excluded: Collection[str]) -> list[str]:
+    """One table per environment: a row per name with its value in each seed and the mean, minimum and maximum of the values present in the seeds that are not excluded."""
     lines: list[str] = []
     for environment in sorted(series):
         lines += [
@@ -693,7 +693,7 @@ def _render_series(seeds: Sequence[str], series: dict[str, dict[str, list[float 
         ]
         for name in sorted(series[environment]):
             values = series[environment][name]
-            present = [v for v in values if v is not None]
+            present = [v for seed, v in zip(seeds, values, strict=True) if v is not None and seed not in excluded]
             cells = [
                 name,
                 *(_format_optional(v) for v in values),
@@ -734,13 +734,45 @@ def _harm_cells(result: dict) -> Iterator[tuple[str, str, float | None]]:
             yield environment, pair["name_order"], entry["harm"]
 
 
-def _render_section(title: str, seeds: Sequence[str], series: dict[str, dict[str, list[float | None]]]) -> list[str]:
-    return [f"## {title}", "", *_render_series(seeds, series)] if series else []
+def _render_section(
+    title: str, seeds: Sequence[str], series: dict[str, dict[str, list[float | None]]], excluded: Collection[str]
+) -> list[str]:
+    return [f"## {title}", "", *_render_series(seeds, series, excluded)] if series else []
+
+
+def _is_mismatch(match: dict) -> bool:
+    return match["matched"] < match["compared"]
+
+
+def _mismatched_seeds(results: Sequence[dict]) -> list[str]:
+    return [result["seed"] for result in results if any(_is_mismatch(m) for m in result["record_match"].values())]
+
+
+def _match_cell(match: dict | None) -> str:
+    if match is None:
+        return ""
+    if not _is_mismatch(match):
+        return f"{match['matched']}/{match['compared']}"
+    return f"食い違い {match['matched']}/{match['compared']}: {match['first_mismatch']}"
+
+
+def _render_record_match_by_seed(results: Sequence[dict]) -> list[str]:
+    schedulers = sorted({name for result in results for name in result["record_match"]})
+    if not schedulers:
+        return []
+    lines = ["## 記録の一致", "", f"| シード | {' | '.join(schedulers)} |", "| --- |" + " --- |" * len(schedulers)]
+    for result in results:
+        lines.append(f"| {result['seed']} | {' | '.join(_match_cell(result['record_match'].get(name)) for name in schedulers)} |")
+    return [*lines, ""]
 
 
 def _render_seed_summary(results: Sequence[dict]) -> str:
     seeds = [result["seed"] for result in results]
     lines = ["# シードごとの結果", ""]
+    excluded = _mismatched_seeds(results)
+    if excluded:
+        lines += [f"平均・最小・最大に入れなかったシード: {', '.join(excluded)}（記録が食い違った。値は表に並べてある）", ""]
+    lines += _render_record_match_by_seed(results)
     tie_break = results[0].get("tie_break")
     metric_keys = (
         [tie_break["metric"]]
@@ -757,13 +789,13 @@ def _render_seed_summary(results: Sequence[dict]) -> str:
     )
     for key in metric_keys:
         series = _series(results, lambda result, key=key: _scheduler_cells(result, lambda entry: entry["metrics"].get(key)))
-        lines += _render_section(key, seeds, series)
+        lines += _render_section(key, seeds, series, excluded)
     if tie_break:
-        lines += _render_section("同点を乱数で割ったときの悪化の幅", seeds, _series(results, _harm_cells))
+        lines += _render_section("同点を乱数で割ったときの悪化の幅", seeds, _series(results, _harm_cells), excluded)
     ranks = _series(results, lambda result: _scheduler_cells(result, lambda entry: (entry["rank"] or {}).get("mean")))
-    lines += _render_section("名前の順位の平均", seeds, ranks)
+    lines += _render_section("名前の順位の平均", seeds, ranks, excluded)
     ties = _series(results, lambda result: _scheduler_cells(result, lambda entry: entry["tie_rate"]))
-    lines += _render_section("同点の割合", seeds, ties)
+    lines += _render_section("同点の割合", seeds, ties, excluded)
     return "\n".join(lines)
 
 
