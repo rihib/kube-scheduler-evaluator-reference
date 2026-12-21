@@ -803,6 +803,39 @@ def _render_seed_summary(results: Sequence[dict]) -> str:
     return "\n".join(lines)
 
 
+def _check_seed_result_shape(doc: dict) -> None:
+    """Raises ValueError unless doc has the parts the summary reads, in the shape it reads them."""
+    environments = doc.get("environments")
+    if not isinstance(environments, dict) or not all(
+        isinstance(by_scheduler, dict)
+        and all(
+            isinstance(entry, dict) and isinstance(entry.get("metrics"), dict) and "tie_rate" in entry and "rank" in entry
+            for entry in by_scheduler.values()
+        )
+        for by_scheduler in environments.values()
+    ):
+        raise ValueError("'environments' is not an object of schedulers with metrics, tie_rate and rank")
+    record_match = doc.get("record_match")
+    if not isinstance(record_match, dict) or not all(
+        isinstance(match, dict) and {"compared", "matched", "first_mismatch"} <= match.keys() for match in record_match.values()
+    ):
+        raise ValueError("'record_match' is not an object of matches with compared, matched and first_mismatch")
+    tie_break = doc.get("tie_break")
+    if tie_break is not None and not (
+        isinstance(tie_break, dict)
+        and isinstance(tie_break.get("metric"), str)
+        and isinstance(tie_break.get("pairs"), list)
+        and all(
+            isinstance(pair, dict)
+            and isinstance(pair.get("name_order"), str)
+            and isinstance(pair.get("environments"), dict)
+            and all(isinstance(entry, dict) and "harm" in entry for entry in pair["environments"].values())
+            for pair in tie_break["pairs"]
+        )
+    ):
+        raise ValueError("'tie_break' is not an object with a metric and pairs with name_order and the harm in each environment")
+
+
 def _read_seed_result(path: str) -> dict | None:
     """The seed-result.json at path; None (after saying why on stderr) if it cannot be read or is not of one seed."""
     try:
@@ -811,23 +844,39 @@ def _read_seed_result(path: str) -> dict | None:
             raise ValueError(f"not a {SEED_RESULT_FORMAT} file")
         if not isinstance(doc.get("seed"), str):
             raise ValueError("the result is not of exactly one seed")  # noqa: TRY004
+        _check_seed_result_shape(doc)
     except (OSError, UnicodeDecodeError, ValueError) as e:
         print(f"error: failed to read the seed result from {path}: {e!r}", file=sys.stderr)
         return None
     return doc
 
 
+def _tie_break_measure(doc: dict) -> str | None:
+    tie_break = doc.get("tie_break")
+    return None if tie_break is None else tie_break["metric"]
+
+
 def _read_seed_results(paths: Sequence[str]) -> list[dict] | None:
-    results = [_read_seed_result(path) for path in paths]
-    if any(result is None for result in results):
+    read = [(path, _read_seed_result(path)) for path in paths]
+    if any(result is None for _, result in read):
         return None
     seen: set[str] = set()
-    for result in results:
+    for _, result in read:
         if result["seed"] in seen:
             print(f"error: two results are of seed {result['seed']}", file=sys.stderr)
             return None
         seen.add(result["seed"])
-    return sorted(results, key=lambda result: _seed_order(result["seed"]))
+    ordered = sorted(read, key=lambda item: _seed_order(item[1]["seed"]))
+    first_path, first = ordered[0]
+    for path, result in ordered[1:]:
+        if _tie_break_measure(result) != _tie_break_measure(first):
+            print(
+                f"error: {path} (seed {result['seed']}) and {first_path} (seed {first['seed']}) differ in whether and in which metric "
+                "the tie break was measured",
+                file=sys.stderr,
+            )
+            return None
+    return [result for _, result in ordered]
 
 
 def _run_seed_summary(argv: list[str], *, writer_factory: Callable[[Path], object]) -> int:
