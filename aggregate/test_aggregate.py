@@ -2790,6 +2790,33 @@ def test_run_seed_summary_fails_saying_where_it_could_not_write_when_the_summary
     assert "out-dir" in capsys.readouterr().err
 
 
+def test_run_seed_summary_leaves_the_record_match_cell_empty_for_a_seed_without_that_scheduler(tmp_path: Path) -> None:
+    docs = [
+        _seed_result_doc("42", {"evaluator": _env_result(FGD=0.05)}, record_match=_matches(FGD=(10, 10), BestFit=(10, 10))),
+        _seed_result_doc("43", {"evaluator": _env_result(FGD=0.05)}, record_match=_matches(FGD=(10, 10))),
+    ]
+
+    summary = _summary_of(tmp_path, docs)
+
+    assert "| 43 |  | 10/10 |" in summary
+
+
+def test_run_seed_summary_reads_the_result_run_writes_for_a_seed_with_a_tie_break(tmp_path: Path) -> None:
+    report_text = _tie_break_report_text(tmp_path)
+    texts = _environment_texts(
+        ("evaluator", "FGD", 2),
+        ("evaluator", "FGDRandomTieBreak", 5),
+        ("original-simulator", "FGD", 1),
+        ("original-simulator", "FGDRandomTieBreak", 6),
+    )
+
+    summary = _summary_of(tmp_path, [_seed_result_of(texts, "--report-text", str(report_text))])
+
+    harm = summary.split("## 同点を乱数で割ったときの悪化の幅")[1]
+    assert "| FGD | 3.0000 | 3.0000 | 3.0000 | 3.0000 |" in harm
+    assert "| FGD | 5.0000 | 5.0000 | 5.0000 | 5.0000 |" in harm
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
 
