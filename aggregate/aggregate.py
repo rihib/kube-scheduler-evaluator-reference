@@ -724,6 +724,12 @@ def _scheduler_cells(result: dict, read: Callable[[dict], float | None]) -> Iter
             yield environment, scheduler, read(entry)
 
 
+def _harm_cells(result: dict) -> Iterator[tuple[str, str, float | None]]:
+    for pair in result["tie_break"]["pairs"]:
+        for environment, entry in pair["environments"].items():
+            yield environment, pair["name_order"], entry["harm"]
+
+
 def _render_section(title: str, seeds: Sequence[str], series: dict[str, dict[str, list[float | None]]]) -> list[str]:
     return [f"## {title}", "", *_render_series(seeds, series)]
 
@@ -731,18 +737,25 @@ def _render_section(title: str, seeds: Sequence[str], series: dict[str, dict[str
 def _render_seed_summary(results: Sequence[dict]) -> str:
     seeds = [result["seed"] for result in results]
     lines = ["# シードごとの結果", ""]
-    metric_keys = sorted(
-        {
-            key
-            for result in results
-            for by_scheduler in result["environments"].values()
-            for entry in by_scheduler.values()
-            for key in entry["metrics"]
-        }
+    tie_break = results[0].get("tie_break")
+    metric_keys = (
+        [tie_break["metric"]]
+        if tie_break
+        else sorted(
+            {
+                key
+                for result in results
+                for by_scheduler in result["environments"].values()
+                for entry in by_scheduler.values()
+                for key in entry["metrics"]
+            }
+        )
     )
     for key in metric_keys:
         series = _series(results, lambda result, key=key: _scheduler_cells(result, lambda entry: entry["metrics"].get(key)))
         lines += _render_section(key, seeds, series)
+    if tie_break:
+        lines += _render_section("同点を乱数で割ったときの悪化の幅", seeds, _series(results, _harm_cells))
     return "\n".join(lines)
 
 
