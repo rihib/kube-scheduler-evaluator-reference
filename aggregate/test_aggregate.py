@@ -2518,5 +2518,47 @@ def test_run_writes_how_much_worse_each_pair_gets_in_each_environment_and_the_re
     assert result["record_match"] == {"FGD": {"compared": 12079, "matched": 12079, "first_mismatch": ""}}
 
 
+# --- run with seed-summary: the results of several seeds side by side ---
+
+
+# --- run with seed-summary: the results of several seeds side by side ---
+
+
+def _env_result(**schedulers: dict) -> dict:
+    return {name: {"metrics": {"m": value}, "tie_rate": None, "rank": None} for name, value in schedulers.items()}
+
+
+def _seed_result_doc(seed: str | None, environments: dict, **extra) -> dict:
+    return {"format": "seed-result/1", "seed": seed, "environments": environments, "record_match": {}, **extra}
+
+
+def _write_seed_result(directory: Path, doc: dict) -> str:
+    path = directory / f"result-{doc['seed']}-{len(list(directory.iterdir()))}.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return str(path)
+
+
+def _summary_of(tmp_path: Path, docs: list[dict], *extra_args: str) -> str:
+    args = ["--output-dir", "unused", *extra_args]
+    for doc in docs:
+        args += ["--seed-result", _write_seed_result(tmp_path, doc)]
+    writer = FakeReportWriter()
+    code = aggregate.run(["seed-summary", *args], writer_factory=lambda _: writer)
+    assert code == 0
+    return writer.texts["seed-summary.md"]
+
+
+def test_run_seed_summary_lists_each_schedulers_value_in_each_seed_with_the_mean_the_minimum_and_the_maximum(tmp_path: Path) -> None:
+    docs = [
+        _seed_result_doc("43", {"evaluator": _env_result(FGD=0.07)}),
+        _seed_result_doc("42", {"evaluator": _env_result(FGD=0.05)}),
+    ]
+
+    summary = _summary_of(tmp_path, docs)
+
+    assert "| スケジューラ | 42 | 43 | 平均 | 最小 | 最大 |" in summary
+    assert "| FGD | 0.0500 | 0.0700 | 0.0600 | 0.0500 | 0.0700 |" in summary
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))

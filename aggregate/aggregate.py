@@ -666,6 +666,13 @@ def run(
     return 0
 
 
+SEED_SUMMARY_FILE_NAME = "seed-summary.md"
+
+
+def _run_seed_summary(argv: list[str], *, writer_factory: Callable[[Path], object]) -> int:
+    return 1
+
+
 def main() -> None:
     sys.exit(run(sys.argv[1:]))
 
