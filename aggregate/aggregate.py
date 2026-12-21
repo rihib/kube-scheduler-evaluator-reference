@@ -14,6 +14,7 @@ and internal/record/record.go.
 from __future__ import annotations
 
 import csv
+import functools
 import io
 import itertools
 import json
@@ -742,6 +743,26 @@ def _harm_cells(result: dict) -> Iterator[tuple[str, str, float | None]]:
             yield environment, pair["name_order"], entry["harm"]
 
 
+def _metric_keys(results: Sequence[dict]) -> list[str]:
+    """The metrics to lay side by side: the one the tie break is measured in, or every metric the results have."""
+    tie_break = results[0].get("tie_break")
+    if tie_break:
+        return [tie_break["metric"]]
+    return sorted(
+        {
+            key
+            for result in results
+            for by_scheduler in result["environments"].values()
+            for entry in by_scheduler.values()
+            for key in entry["metrics"]
+        }
+    )
+
+
+def _metric_cells(result: dict, *, key: str) -> Iterator[tuple[str, str, float | None]]:
+    return _scheduler_cells(result, lambda entry: entry["metrics"].get(key))
+
+
 def _render_section(
     title: str, seeds: Sequence[str], series: dict[str, dict[str, list[float | None]]], excluded: Collection[str]
 ) -> list[str]:
@@ -784,21 +805,9 @@ def _render_seed_summary(results: Sequence[dict], missing: Sequence[str], text: 
         lines += [f"平均・最小・最大に入れなかったシード: {', '.join(excluded)}（記録が食い違った。値は表に並べてある）", ""]
     lines += _render_record_match_by_seed(results)
     tie_break = results[0].get("tie_break")
-    metric_keys = (
-        [tie_break["metric"]]
-        if tie_break
-        else sorted(
-            {
-                key
-                for result in results
-                for by_scheduler in result["environments"].values()
-                for entry in by_scheduler.values()
-                for key in entry["metrics"]
-            }
-        )
-    )
+    metric_keys = _metric_keys(results)
     for key in metric_keys:
-        series = _series(results, lambda result, key=key: _scheduler_cells(result, lambda entry: entry["metrics"].get(key)))
+        series = _series(results, functools.partial(_metric_cells, key=key))
         lines += _render_section(key, seeds, series, excluded)
     if tie_break:
         lines += _render_section("同点を乱数で割ったときの悪化の幅", seeds, _series(results, _harm_cells), excluded)
