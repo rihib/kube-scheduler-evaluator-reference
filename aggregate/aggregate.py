@@ -774,9 +774,9 @@ def _render_record_match_by_seed(results: Sequence[dict]) -> list[str]:
     return [*lines, ""]
 
 
-def _render_seed_summary(results: Sequence[dict], missing: Sequence[str]) -> str:
+def _render_seed_summary(results: Sequence[dict], missing: Sequence[str], text: ReportText | None) -> str:
     seeds = [result["seed"] for result in results]
-    lines = ["# シードごとの結果", ""]
+    lines = [f"# {text.title if text else 'シードごとの結果'}", ""]
     if missing:
         lines += [f"欠けたシード: {', '.join(missing)}（結果が無い。残りのシードで平均・最小・最大を出した）", ""]
     excluded = _mismatched_seeds(results)
@@ -806,6 +806,8 @@ def _render_seed_summary(results: Sequence[dict], missing: Sequence[str]) -> str
     lines += _render_section("名前の順位の平均", seeds, ranks, excluded)
     ties = _series(results, lambda result: _scheduler_cells(result, lambda entry: entry["tie_rate"]))
     lines += _render_section("同点の割合", seeds, ties, excluded)
+    if text and text.limitations:
+        lines += ["## 結果の限界", "", *(f"- {item}" for item in text.limitations), ""]
     return "\n".join(lines)
 
 
@@ -892,9 +894,12 @@ def _run_seed_summary(argv: list[str], *, writer_factory: Callable[[Path], objec
     results = _read_seed_results(args.seed_result)
     if results is None:
         return 1
+    text = None if args.report_text is None else _read_report_text(args.report_text)
+    if args.report_text is not None and text is None:
+        return 1
     expected = sorted(filter(None, (seed.strip() for seed in (args.expected_seeds or "").split(","))), key=_seed_order)
     missing = [seed for seed in expected if seed not in {result["seed"] for result in results}]
-    writer_factory(Path(args.output_dir)).write_text(SEED_SUMMARY_FILE_NAME, _render_seed_summary(results, missing))
+    writer_factory(Path(args.output_dir)).write_text(SEED_SUMMARY_FILE_NAME, _render_seed_summary(results, missing, text))
     return 0
 
 
