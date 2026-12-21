@@ -681,6 +681,10 @@ def _parse_seed_summary_args(argv: list[str]):
     return parser.parse_args(argv)
 
 
+def _seed_order(seed: str) -> tuple[int, str]:
+    return (0, f"{int(seed):020d}") if seed.isdigit() else (1, seed)
+
+
 def _render_series(seeds: Sequence[str], series: dict[str, dict[str, list[float | None]]], excluded: Collection[str]) -> list[str]:
     """One table per environment: a row per name with its value in each seed and the mean, minimum and maximum of the values present in the seeds that are not excluded."""
     lines: list[str] = []
@@ -804,7 +808,7 @@ def _run_seed_summary(argv: list[str], *, writer_factory: Callable[[Path], objec
     seed-summary.md under --output-dir."""
     args = _parse_seed_summary_args(argv)
     results = [json.loads(Path(path).read_text(encoding="utf-8")) for path in args.seed_result]
-    results.sort(key=lambda result: result["seed"])
+    results.sort(key=lambda result: _seed_order(result["seed"]))
     writer_factory(Path(args.output_dir)).write_text(SEED_SUMMARY_FILE_NAME, _render_seed_summary(results))
     return 0
 
