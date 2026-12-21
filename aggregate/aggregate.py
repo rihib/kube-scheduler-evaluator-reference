@@ -575,7 +575,8 @@ def run(
     writer_factory: Callable[[Path], object] = FileReportWriter,
 ) -> int:
     """The report command: reads every record under --records-dir and writes the report
-    under --output-dir, for any number of schedulers and iterations.
+    under --output-dir, for any number of schedulers and iterations. With seed-summary as the
+    first argument, it lays the seed-result.json files of several seeds side by side instead.
 
     read_record_texts and writer_factory are injected so tests can pass Fakes; the
     defaults are the real file-based adapters. read_record_texts is deliberately thin (it
@@ -583,6 +584,8 @@ def run(
     module's own logic and always runs for real, never behind a Fake. The path travels
     with the text so a parse failure can say which file it came from.
     """
+    if argv[:1] == ["seed-summary"]:
+        return _run_seed_summary(argv[1:], writer_factory=writer_factory)
     if read_record_texts is None:
         read_record_texts = read_record_texts_from_folder
     args = _parse_args(argv)
@@ -669,8 +672,59 @@ def run(
 SEED_SUMMARY_FILE_NAME = "seed-summary.md"
 
 
+def _parse_seed_summary_args(argv: list[str]):
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Lay the results of several seeds side by side.")
+    parser.add_argument("--seed-result", action="append", required=True, help="seed-result.json of one seed. Give it once per seed.")
+    parser.add_argument("--output-dir", required=True, help="Folder to write seed-summary.md into.")
+    return parser.parse_args(argv)
+
+
+def _render_seed_summary(results: Sequence[dict]) -> str:
+    seeds = [result["seed"] for result in results]
+    lines = ["# シードごとの結果", ""]
+    metric_keys = sorted(
+        {
+            key
+            for result in results
+            for by_scheduler in result["environments"].values()
+            for entry in by_scheduler.values()
+            for key in entry["metrics"]
+        }
+    )
+    for key in metric_keys:
+        lines += [f"## {key}", ""]
+        for environment in sorted({e for result in results for e in result["environments"]}):
+            lines += [
+                f"### {environment}",
+                "",
+                f"| スケジューラ | {' | '.join(seeds)} | 平均 | 最小 | 最大 |",
+                "| --- |" + " --- |" * (len(seeds) + 3),
+            ]
+            for scheduler in sorted({s for result in results for s in result["environments"].get(environment, {})}):
+                values = [result["environments"].get(environment, {}).get(scheduler, {}).get("metrics", {}).get(key) for result in results]
+                present = [v for v in values if v is not None]
+                cells = [
+                    scheduler,
+                    *(_format_optional(v) for v in values),
+                    _format_optional(_mean(present) if present else None),
+                    _format_optional(min(present) if present else None),
+                    _format_optional(max(present) if present else None),
+                ]
+                lines.append(f"| {' | '.join(cells)} |")
+            lines.append("")
+    return "\n".join(lines)
+
+
 def _run_seed_summary(argv: list[str], *, writer_factory: Callable[[Path], object]) -> int:
-    return 1
+    """The seed summary command: reads the seed-result.json of each seed given with --seed-result and writes
+    seed-summary.md under --output-dir."""
+    args = _parse_seed_summary_args(argv)
+    results = [json.loads(Path(path).read_text(encoding="utf-8")) for path in args.seed_result]
+    results.sort(key=lambda result: result["seed"])
+    writer_factory(Path(args.output_dir)).write_text(SEED_SUMMARY_FILE_NAME, _render_seed_summary(results))
+    return 0
 
 
 def main() -> None:
