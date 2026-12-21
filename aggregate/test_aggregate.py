@@ -2560,5 +2560,30 @@ def test_run_seed_summary_lists_each_schedulers_value_in_each_seed_with_the_mean
     assert "| FGD | 0.0500 | 0.0700 | 0.0600 | 0.0500 | 0.0700 |" in summary
 
 
+def _tie_break_of(metric: str, *pairs: tuple[str, str, dict[str, float]]) -> dict:
+    return {
+        "metric": metric,
+        "pairs": [
+            {"name_order": name_order, "random": random, "environments": {env: {"harm": harm} for env, harm in harms.items()}}
+            for name_order, random, harms in pairs
+        ],
+    }
+
+
+def test_run_seed_summary_lists_only_the_metric_the_tie_break_is_measured_in_and_how_much_worse_each_pair_gets_in_each_seed(
+    tmp_path: Path,
+) -> None:
+    def doc(seed: str, harm: float) -> dict:
+        environments = {"evaluator": {"FGD": {"metrics": {"m": 0.05, "other": 7.0}, "tie_rate": None, "rank": None}}}
+        return _seed_result_doc(seed, environments, tie_break=_tie_break_of("m", ("FGD", "FGDRandomTieBreak", {"evaluator": harm})))
+
+    summary = _summary_of(tmp_path, [doc("42", 0.05), doc("43", 0.03)])
+
+    assert "## other" not in summary
+    harm = summary.split("## 同点を乱数で割ったときの悪化の幅")[1]
+    assert "| スケジューラ | 42 | 43 | 平均 | 最小 | 最大 |" in harm
+    assert "| FGD | 0.0500 | 0.0300 | 0.0400 | 0.0300 | 0.0500 |" in harm
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
