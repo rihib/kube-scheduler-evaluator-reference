@@ -2629,5 +2629,13 @@ def test_run_seed_summary_lists_the_record_match_of_each_seed_and_leaves_a_misma
     assert "平均・最小・最大に入れなかったシード: 43" in summary
 
 
+def test_run_seed_summary_leaves_the_mean_the_minimum_and_the_maximum_empty_when_every_seed_of_a_row_is_left_out(tmp_path: Path) -> None:
+    docs = [_seed_result_doc("42", {"evaluator": _env_result(FGD=0.9)}, record_match=_matches(FGD=(100, 99)))]
+
+    summary = _summary_of(tmp_path, docs)
+
+    assert "| FGD | 0.9000 | n/a | n/a | n/a |" in summary
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
