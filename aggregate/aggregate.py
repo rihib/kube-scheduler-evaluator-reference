@@ -678,6 +678,7 @@ def _parse_seed_summary_args(argv: list[str]):
     parser = argparse.ArgumentParser(description="Lay the results of several seeds side by side.")
     parser.add_argument("--seed-result", action="append", required=True, help="seed-result.json of one seed. Give it once per seed.")
     parser.add_argument("--output-dir", required=True, help="Folder to write seed-summary.md into.")
+    parser.add_argument("--report-text", default=None, help="JSON file with the title and the limitations of the experiment, as run takes it.")
     parser.add_argument(
         "--expected-seeds", default=None, help="Comma-separated seeds that should have a result; the ones without one are named."
     )

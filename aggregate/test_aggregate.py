@@ -2764,5 +2764,38 @@ def test_run_seed_summary_does_not_mention_missing_seeds_when_every_expected_see
     assert "欠けた" not in summary
 
 
+def test_run_seed_summary_takes_the_title_and_the_limitations_from_the_report_text(tmp_path: Path) -> None:
+    report_text = tmp_path / "report.json"
+    report_text.write_text(json.dumps({"title": "10 本のシードの結果", "limitations": ["入力は 1 つの変換でできた。"]}), encoding="utf-8")
+
+    summary = _summary_of(tmp_path, [_seed_result_doc("42", {"evaluator": _env_result(FGD=0.05)})], "--report-text", str(report_text))
+
+    assert summary.startswith("# 10 本のシードの結果\n")
+    assert "## 結果の限界\n\n- 入力は 1 つの変換でできた。" in summary
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__]))
+
+
+@pytest.mark.parametrize("content", ["not json", '{"title": 3}', None], ids=["not json", "no title text", "no such file"])
+def test_run_seed_summary_fails_without_writing_the_summary_when_the_report_text_is_not_one_the_summary_can_use(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str | None
+) -> None:
+    bad = tmp_path / "report.json"
+    if content is not None:
+        bad.write_text(content, encoding="utf-8")
+    good = _write_seed_result(tmp_path, _seed_result_doc("42", {"evaluator": _env_result(FGD=0.05)}))
+    writer = FakeReportWriter()
+
+    code = aggregate.run(
+        ["seed-summary", "--output-dir", "unused", "--seed-result", good, "--report-text", str(bad)], writer_factory=lambda _: writer
+    )
+
+    assert code == 1
+    assert "seed-summary.md" not in writer.texts
+    assert str(bad) in capsys.readouterr().err
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
