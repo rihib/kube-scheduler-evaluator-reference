@@ -899,7 +899,11 @@ def _run_seed_summary(argv: list[str], *, writer_factory: Callable[[Path], objec
         return 1
     expected = sorted(filter(None, (seed.strip() for seed in (args.expected_seeds or "").split(","))), key=_seed_order)
     missing = [seed for seed in expected if seed not in {result["seed"] for result in results}]
-    writer_factory(Path(args.output_dir)).write_text(SEED_SUMMARY_FILE_NAME, _render_seed_summary(results, missing, text))
+    try:
+        writer_factory(Path(args.output_dir)).write_text(SEED_SUMMARY_FILE_NAME, _render_seed_summary(results, missing, text))
+    except OSError as e:
+        print(f"error: failed to write the seed summary to {args.output_dir}: {e}", file=sys.stderr)
+        return 1
     return 0
 
 
