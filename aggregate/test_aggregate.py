@@ -2645,5 +2645,55 @@ def test_run_seed_summary_orders_the_seeds_by_number_not_by_text(tmp_path: Path)
     assert "| スケジューラ | 9 | 10 | 平均 | 最小 | 最大 |" in summary
 
 
+_GOOD_SEED_RESULT = _seed_result_doc("42", {"evaluator": _env_result(FGD=0.05)})
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["not json", json.dumps({**_GOOD_SEED_RESULT, "format": "seed-result/2"}), json.dumps({**_GOOD_SEED_RESULT, "seed": None}), None],
+    ids=["not json", "other format", "no single seed", "no such file"],
+)
+def test_run_seed_summary_fails_without_writing_the_summary_when_a_result_is_not_one_the_summary_can_use(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str | None
+) -> None:
+    bad = tmp_path / "bad.json"
+    if content is not None:
+        bad.write_text(content, encoding="utf-8")
+    good = _write_seed_result(tmp_path, _seed_result_doc("43", {"evaluator": _env_result(FGD=0.05)}))
+    writer = FakeReportWriter()
+
+    code = aggregate.run(
+        ["seed-summary", "--output-dir", "unused", "--seed-result", good, "--seed-result", str(bad)], writer_factory=lambda _: writer
+    )
+
+    assert code == 1
+    assert "seed-summary.md" not in writer.texts
+    assert str(bad) in capsys.readouterr().err
+
+
+def test_run_seed_summary_fails_without_writing_the_summary_when_two_results_are_of_the_same_seed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    doc = _seed_result_doc("42", {"evaluator": _env_result(FGD=0.05)})
+    writer = FakeReportWriter()
+
+    code = aggregate.run(
+        [
+            "seed-summary",
+            "--output-dir",
+            "unused",
+            "--seed-result",
+            _write_seed_result(tmp_path, doc),
+            "--seed-result",
+            _write_seed_result(tmp_path, doc),
+        ],
+        writer_factory=lambda _: writer,
+    )
+
+    assert code == 1
+    assert "seed-summary.md" not in writer.texts
+    assert "42" in capsys.readouterr().err
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
