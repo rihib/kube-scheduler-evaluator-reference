@@ -2637,5 +2637,13 @@ def test_run_seed_summary_leaves_the_mean_the_minimum_and_the_maximum_empty_when
     assert "| FGD | 0.9000 | n/a | n/a | n/a |" in summary
 
 
+def test_run_seed_summary_orders_the_seeds_by_number_not_by_text(tmp_path: Path) -> None:
+    docs = [_seed_result_doc(seed, {"evaluator": _env_result(FGD=0.05)}) for seed in ("10", "9")]
+
+    summary = _summary_of(tmp_path, docs)
+
+    assert "| スケジューラ | 9 | 10 | 平均 | 最小 | 最大 |" in summary
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
