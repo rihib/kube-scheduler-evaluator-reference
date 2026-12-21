@@ -710,12 +710,16 @@ def _series(
     results: Sequence[dict], cells_of: Callable[[dict], Iterable[tuple[str, str, float | None]]]
 ) -> dict[str, dict[str, list[float | None]]]:
     """The value of each (environment, name) in each seed, from the (environment, name, value) cells cells_of reads out of a
-    seed's result."""
+    seed's result; a row with no value in any seed is left out."""
     series: dict[str, dict[str, list[float | None]]] = {}
     for index, result in enumerate(results):
         for environment, name, value in cells_of(result):
             series.setdefault(environment, {}).setdefault(name, [None] * len(results))[index] = value
-    return series
+    return {
+        environment: {name: values for name, values in rows.items() if any(v is not None for v in values)}
+        for environment, rows in series.items()
+        if any(any(v is not None for v in values) for values in rows.values())
+    }
 
 
 def _scheduler_cells(result: dict, read: Callable[[dict], float | None]) -> Iterator[tuple[str, str, float | None]]:
@@ -731,7 +735,7 @@ def _harm_cells(result: dict) -> Iterator[tuple[str, str, float | None]]:
 
 
 def _render_section(title: str, seeds: Sequence[str], series: dict[str, dict[str, list[float | None]]]) -> list[str]:
-    return [f"## {title}", "", *_render_series(seeds, series)]
+    return [f"## {title}", "", *_render_series(seeds, series)] if series else []
 
 
 def _render_seed_summary(results: Sequence[dict]) -> str:
@@ -756,6 +760,10 @@ def _render_seed_summary(results: Sequence[dict]) -> str:
         lines += _render_section(key, seeds, series)
     if tie_break:
         lines += _render_section("同点を乱数で割ったときの悪化の幅", seeds, _series(results, _harm_cells))
+    ranks = _series(results, lambda result: _scheduler_cells(result, lambda entry: (entry["rank"] or {}).get("mean")))
+    lines += _render_section("名前の順位の平均", seeds, ranks)
+    ties = _series(results, lambda result: _scheduler_cells(result, lambda entry: entry["tie_rate"]))
+    lines += _render_section("同点の割合", seeds, ties)
     return "\n".join(lines)
 
 
