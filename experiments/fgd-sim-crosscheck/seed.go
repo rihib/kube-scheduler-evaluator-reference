@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/experiments/fgd-sim-crosscheck/scenario"
@@ -38,6 +40,8 @@ type seedFlags struct {
 	originalCommit    string
 	forkCommit        string
 	parallel          int
+	schedulers        string
+	onlyOriginal      bool
 }
 
 const defaultOriginalSimulatorCommit = "8f3d6417353c5083c6d56617f255fadd8dc306bc"
@@ -56,6 +60,8 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter, no
 	flags.StringVar(&f.originalCommit, "original-commit", defaultOriginalSimulatorCommit, "commit of the original simulator --original-simulator was built from")
 	flags.StringVar(&f.forkCommit, "fork-commit", "", "commit of the fork --fork-simulator was built from")
 	flags.IntVar(&f.parallel, "parallel", 4, "the most runs to run at the same time")
+	flags.StringVar(&f.schedulers, "schedulers", "", "comma-separated names of the schedulers to run (default: all twelve); with it the seed stops after converting the original simulator's output")
+	flags.BoolVar(&f.onlyOriginal, "only-original-simulator", false, "run only the original simulator's side of the chosen schedulers; the seed stops after converting its output")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -74,9 +80,14 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter, no
 		func() error { return f.describeMachine(ctx, starter, now) },
 		func() error { return f.runAll(ctx, starter) },
 		func() error { return f.convertOriginals(ctx, starter) },
+	}
+	stepsNeedingAllRuns := []func() error{
 		func() error { return f.compareRecords(ctx, starter, stdout) },
 		func() error { return f.rankChoices(ctx, starter) },
 		func() error { return f.aggregate(ctx, starter) },
+	}
+	if !f.isPartial() {
+		steps = append(steps, stepsNeedingAllRuns...)
 	}
 	for _, step := range steps {
 		if err := step(); err != nil {
@@ -87,8 +98,26 @@ func runSeed(args []string, stdout, stderr io.Writer, starter processStarter, no
 	return 0
 }
 
-func (f *seedFlags) convertOriginals(ctx context.Context, starter processStarter) error {
+func (f *seedFlags) isPartial() bool { return f.schedulers != "" || f.onlyOriginal }
+
+func (f *seedFlags) chosenNames() []string { return strings.Split(f.schedulers, ",") }
+
+func (f *seedFlags) chosenSchedulers() []seedScheduler {
+	if f.schedulers == "" {
+		return seedSchedulers()
+	}
+	names := f.chosenNames()
+	var chosen []seedScheduler
 	for _, s := range seedSchedulers() {
+		if slices.Contains(names, s.name) {
+			chosen = append(chosen, s)
+		}
+	}
+	return chosen
+}
+
+func (f *seedFlags) convertOriginals(ctx context.Context, starter processStarter) error {
+	for _, s := range f.chosenSchedulers() {
 		simulatorOut := f.originalOutputDir(s)
 		logs, err := filepath.Glob(filepath.Join(simulatorOut, "log-*.log"))
 		if err != nil {
@@ -195,6 +224,17 @@ func (f *seedFlags) makePathsAbsolute() error {
 func (f *seedFlags) validate() error {
 	if f.parallel < 1 {
 		return fmt.Errorf("--parallel must be at least 1, got %d", f.parallel)
+	}
+	if f.schedulers != "" {
+		var known []string
+		for _, s := range seedSchedulers() {
+			known = append(known, s.name)
+		}
+		for _, name := range f.chosenNames() {
+			if !slices.Contains(known, name) {
+				return fmt.Errorf("--schedulers: %q is not one of %s", name, strings.Join(known, ", "))
+			}
+		}
 	}
 	for _, required := range []struct{ name, value string }{
 		{"--out-dir", f.outDir}, {"--original-simulator", f.originalSimulator}, {"--fork-simulator", f.forkSimulator},

@@ -12,16 +12,18 @@ import (
 
 func (f *seedFlags) runAll(ctx context.Context, starter processStarter) error {
 	var jobs []func(context.Context) error
-	for _, s := range seedSchedulers() {
-		for _, dir := range []string{f.evaluatorRecordsDir(s), f.originalOutputDir(s)} {
+	for _, s := range f.chosenSchedulers() {
+		dirs := []string{f.originalOutputDir(s)}
+		if !f.onlyOriginal {
+			dirs = append(dirs, f.evaluatorRecordsDir(s))
+			jobs = append(jobs, func(ctx context.Context) error { return f.runEvaluator(ctx, starter, s) })
+		}
+		for _, dir := range dirs {
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				return err
 			}
 		}
-		jobs = append(jobs,
-			func(ctx context.Context) error { return f.runEvaluator(ctx, starter, s) },
-			func(ctx context.Context) error { return starter.Run(ctx, f.originalCommand(s)) },
-		)
+		jobs = append(jobs, func(ctx context.Context) error { return starter.Run(ctx, f.originalCommand(s)) })
 	}
 	return runJobs(ctx, f.parallel, jobs)
 }

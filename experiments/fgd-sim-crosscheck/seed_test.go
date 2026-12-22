@@ -1055,3 +1055,126 @@ func TestRunSeed_ExitsWithOneAndNamesTheLogOfTheRunThatExitedWithANonZeroStatus(
 		t.Errorf("log %s = %q (%v), want what the simulator wrote", logs[0], written, err)
 	}
 }
+
+func TestRunSeed_RunsOnlyTheChosenSchedulersInTheOriginalSimulatorAndStopsAfterConvertingTheirOutput(t *testing.T) {
+	fake := &fakeProcesses{}
+	outDir := filepath.Join(t.TempDir(), "seed-43")
+
+	code, _, stderr := runSeedWith(t, fake, outDir, "--schedulers=fgd-random-tie-break,bestfit-random-tie-break", "--only-original-simulator")
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	var policies []string
+	for _, c := range fake.commands("/simulators/fork", "") {
+		from, to := indexOf(c.Args, "-f"), indexOf(c.Args, "-tune")
+		policies = append(policies, strings.Join(c.Args[from+2:to], " "))
+	}
+	sort.Strings(policies)
+	wantPolicies := []string{"-BestFit 1000 --tie-break random", "-FGD 1000 -gpusel FGD -dimext share -norm max --tie-break random"}
+	if !slices.Equal(policies, wantPolicies) {
+		t.Errorf("fork simulator runs = %v, want %v", policies, wantPolicies)
+	}
+	if got := len(fake.commands("/simulators/original", "")); got != 0 {
+		t.Errorf("original simulator runs = %d, want 0", got)
+	}
+	if got := len(fake.commands(binTool("xc"), "run")); got != 0 {
+		t.Errorf("evaluator runs = %d, want 0 with --only-original-simulator", got)
+	}
+	if got := len(fake.commands(binTool("xc"), "convert")); got != 2 {
+		t.Errorf("conversions = %d, want 2", got)
+	}
+	if got := len(fake.commands(binTool("xc"), "compare")); got != 0 {
+		t.Errorf("xc compare ran %d times, want 0 after a partial seed", got)
+	}
+	if got := len(fake.commands("uv", "")); got != 0 {
+		t.Errorf("aggregate.py ran %d times, want 0 after a partial seed", got)
+	}
+}
+
+func TestRunSeed_RunsTheChosenSchedulersInTheEvaluatorToo(t *testing.T) {
+	fake := &fakeProcesses{}
+
+	code, _, stderr := runSeedWith(t, fake, filepath.Join(t.TempDir(), "seed-43"), "--schedulers=fgd-random-tie-break")
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	runs := fake.commands(binTool("xc"), "run")
+	if len(runs) != 1 {
+		t.Fatalf("evaluator runs = %d, want 1", len(runs))
+	}
+	if got, _ := flagValue(runs[0].Args, "--schedulers"); got != "fgd-random-tie-break" {
+		t.Errorf("--schedulers = %q, want fgd-random-tie-break", got)
+	}
+	if got := len(fake.commands("/simulators/fork", "")); got != 1 {
+		t.Errorf("fork simulator runs = %d, want 1", got)
+	}
+}
+
+func TestRunSeed_StopsAfterConvertingWhenOnlyTheSchedulersAreChosen(t *testing.T) {
+	fake := &fakeProcesses{}
+
+	code, _, stderr := runSeedWith(t, fake, filepath.Join(t.TempDir(), "seed-43"), "--schedulers=fgd-random-tie-break")
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	if got := len(fake.commands(binTool("xc"), "convert")); got != 1 {
+		t.Errorf("conversions = %d, want 1", got)
+	}
+	if got := len(fake.commands(binTool("xc"), "compare")); got != 0 {
+		t.Errorf("xc compare ran %d times, want 0 after a partial seed", got)
+	}
+	if got := len(fake.commands(binTool("namerank"), "")); got != 0 {
+		t.Errorf("namerank ran %d times, want 0 after a partial seed", got)
+	}
+	if got := len(fake.commands("uv", "")); got != 0 {
+		t.Errorf("aggregate.py ran %d times, want 0 after a partial seed", got)
+	}
+}
+
+func TestRunSeed_RunsOnlyTheOriginalSimulatorSideAndStopsAfterConvertingWhenOnlyThatIsAsked(t *testing.T) {
+	fake := &fakeProcesses{}
+
+	code, _, stderr := runSeedWith(t, fake, filepath.Join(t.TempDir(), "seed-43"), "--only-original-simulator")
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	simulatorRuns := len(fake.commands("/simulators/original", "")) + len(fake.commands("/simulators/fork", ""))
+	if simulatorRuns != 12 {
+		t.Errorf("original simulator and fork runs = %d, want 12", simulatorRuns)
+	}
+	if got := len(fake.commands(binTool("xc"), "run")); got != 0 {
+		t.Errorf("evaluator runs = %d, want 0 with --only-original-simulator", got)
+	}
+	if got := len(fake.commands(binTool("xc"), "convert")); got != 12 {
+		t.Errorf("conversions = %d, want 12", got)
+	}
+	if got := len(fake.commands(binTool("xc"), "compare")); got != 0 {
+		t.Errorf("xc compare ran %d times, want 0 after a partial seed", got)
+	}
+	if got := len(fake.commands(binTool("namerank"), "")); got != 0 {
+		t.Errorf("namerank ran %d times, want 0 after a partial seed", got)
+	}
+	if got := len(fake.commands("uv", "")); got != 0 {
+		t.Errorf("aggregate.py ran %d times, want 0 after a partial seed", got)
+	}
+}
+
+func TestRunSeed_RefusesANameThatIsNotOneOfTheTwelveSchedulers(t *testing.T) {
+	fake := &fakeProcesses{}
+
+	code, _, stderr := runSeedWith(t, fake, filepath.Join(t.TempDir(), "seed-43"), "--schedulers=fgd-random-tie-break,nonsense")
+
+	if code != 2 {
+		t.Errorf("exit code = %d, want 2", code)
+	}
+	if !strings.Contains(stderr, "nonsense") {
+		t.Errorf("stderr = %q, want it to name nonsense", stderr)
+	}
+	if len(fake.started) != 0 {
+		t.Errorf("processes started = %d, want none", len(fake.started))
+	}
+}
