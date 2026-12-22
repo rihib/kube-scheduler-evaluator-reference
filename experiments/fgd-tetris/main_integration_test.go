@@ -102,8 +102,8 @@ func TestRun_WritesRecordAggregateCanTurnIntoReport(t *testing.T) {
 	if !strings.HasPrefix(string(report), "# FGDとTetrisを比べる報告") {
 		t.Errorf("the report does not start with the title of the experiment's report text:\n%s", report)
 	}
-	if !strings.Contains(string(report), "## 予測") {
-		t.Errorf("report has no predictions section:\n%s", report)
+	if !strings.Contains(string(report), "## 比べる向きと予測") {
+		t.Errorf("report has no comparisons section:\n%s", report)
 	}
 }
 

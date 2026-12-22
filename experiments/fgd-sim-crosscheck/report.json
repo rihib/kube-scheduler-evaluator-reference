@@ -6,7 +6,7 @@
     "point_waiting_task_count": "FGDの論文",
     "point_fragmentation_rate": "FGDの論文"
   },
-  "predictions": {
+  "comparisons": {
     "intro": "名前順に割ることをやめたときの差を、環境ごとに次の向き（左 − 右）で見る。予測を立てたものではなく、読む向きを決めたもの。",
     "items": [
       {
