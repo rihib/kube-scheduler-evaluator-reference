@@ -61,6 +61,11 @@ type Params struct {
 	// waiting (the zero value) or reject it.
 	UnschedulablePolicy definition.UnschedulablePolicy
 
+	// SchedulerLogVerbosity is the klog verbosity of the kube-scheduler during Run. Zero
+	// leaves it as it is. klog's setting is process-wide, so Runs that set it must not
+	// overlap.
+	SchedulerLogVerbosity int
+
 	// MetricsURL is where metrics are sent. Empty means no metrics are sent.
 	MetricsURL string
 
@@ -109,6 +114,9 @@ func Run(ctx context.Context, p Params) int {
 	if p.Iterations < 1 {
 		return fail(2, "iterations must be at least 1, got %d", p.Iterations)
 	}
+	if p.SchedulerLogVerbosity < 0 {
+		return fail(2, "scheduler log verbosity must be 0 or greater, got %d", p.SchedulerLogVerbosity)
+	}
 	selected, code, err := p.selectSchedulers()
 	if err != nil {
 		return fail(code, "%v", err)
@@ -124,6 +132,14 @@ func Run(ctx context.Context, p Params) int {
 	commit, err := commitProvider()
 	if err != nil {
 		return fail(1, "failed to get reference commit: %v", err)
+	}
+
+	if p.SchedulerLogVerbosity != 0 {
+		restore, err := setSchedulerLogVerbosity(p.SchedulerLogVerbosity)
+		if err != nil {
+			return fail(1, "%v", err)
+		}
+		defer restore()
 	}
 
 	// evaluator.WithRecordWriterFactory takes priority over WithRecordOutputDir, so
