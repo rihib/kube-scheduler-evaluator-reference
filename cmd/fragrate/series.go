@@ -68,6 +68,7 @@ var replayHandlers = map[string]replayHandler{
 	"start":           (*replayState).handleStopWaiting,
 	"complete":        (*replayState).handleStopWaiting,
 	"delete":          (*replayState).handleStopWaiting,
+	"reject":          (*replayState).handleStopWaiting,
 	"release":         (*replayState).handleRelease,
 }
 

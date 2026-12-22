@@ -38,6 +38,7 @@ OpStart = "start"
 OpComplete = "complete"
 OpDelete = "delete"
 OpRelease = "release"
+OpReject = "reject"
 OpRegisterNode = "register_node"
 OpDeregisterNode = "deregister_node"
 
@@ -207,6 +208,13 @@ class _World:
         self.instance_status[tr.component_id] = "completed"
         self.pending_instances.discard(tr.component_id)
 
+    def _apply_reject(self, tr: Transition, time_val: float, on_wait) -> None:
+        if tr.state != StateInstanceStatus:
+            return
+        self.instance_status[tr.component_id] = "rejected"
+        self.pending_instances.discard(tr.component_id)
+        self.pending_since.pop(tr.component_id, None)
+
     def _apply_delete(self, tr: Transition, time_val: float, on_wait) -> None:
         if tr.state == StateInstanceStatus:
             self.instance_status[tr.component_id] = "deleted"
@@ -236,6 +244,7 @@ class _World:
         OpAssignNode: _apply_assign_node,
         OpStart: _apply_start,
         OpComplete: _apply_complete,
+        OpReject: _apply_reject,
         OpDelete: _apply_delete,
         OpRelease: _apply_release,
     }

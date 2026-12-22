@@ -71,6 +71,10 @@ func (r *recordBuilder) deleteInstance(seconds int, instance, task string) *reco
 	return r.add(seconds, fmt.Sprintf(`"operation":"delete","component_id":%q,"task_id":%q,"state":"instance_status","before":"pending","after":"deleted"`, instance, task))
 }
 
+func (r *recordBuilder) rejectInstance(seconds int, instance, task string) *recordBuilder {
+	return r.add(seconds, fmt.Sprintf(`"operation":"reject","component_id":%q,"task_id":%q,"state":"instance_status","before":"pending","after":"rejected"`, instance, task))
+}
+
 func (r *recordBuilder) deregisterNode(seconds int, node string) *recordBuilder {
 	return r.add(seconds, fmt.Sprintf(`"operation":"deregister_node","component_id":%q,"state":"node_information","before":true,"after":null`, node))
 }
@@ -394,6 +398,22 @@ func TestRun_StopsCountingAnInstanceDeletedWhileItWaits(t *testing.T) {
 		createTask(0, "i1", "t1", noCPU, `{"gpu":{"shares":["300"]}}`).
 		createTask(10, "i2", "t2", noCPU, `{"gpu":{"shares":["700"]}}`).
 		deleteInstance(15, "i1", "t1")
+
+	rows := mustRun(t, record)
+
+	wantRows(t, rows,
+		row(0, 0, 1000, 300),
+		row(10, 0, 1000, 1000),
+		row(15, 0, 1000, 700),
+	)
+}
+
+func TestRun_StopsCountingAnInstanceRejectedWhileItWaits(t *testing.T) {
+	record := newRecord().
+		registerNode(0, "n0", oneGPUNode).
+		createTask(0, "i1", "t1", noCPU, `{"gpu":{"shares":["300"]}}`).
+		createTask(10, "i2", "t2", noCPU, `{"gpu":{"shares":["700"]}}`).
+		rejectInstance(15, "i1", "t1")
 
 	rows := mustRun(t, record)
 
