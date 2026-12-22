@@ -14,6 +14,7 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/consts"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fragmentation"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tiebreak"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -101,7 +102,7 @@ func fixedArrivals(requests ...fragmentation.Request) Arrivals {
 const rankPrefersNode0Seed = 1
 
 func TestRun_FGDWithArrivalsBuildsTheDistributionFromTheRequestsTheExperimentGives(t *testing.T) {
-	options := fgd.Options{RankTieBreak: true, Seed: rankPrefersNode0Seed}
+	options := fgd.Options{TieBreak: tiebreak.BySeed(rankPrefersNode0Seed)}
 	cases := []struct {
 		name     string
 		arrivals Arrivals
@@ -149,7 +150,7 @@ func addedJob(name string, cpuMilli, gpuMilli int64) definition.Event {
 }
 
 func TestRun_FGDWithArrivalsOfTheBasePodsIgnoresAPodAddedToTheTraceWhenBuildingTheDistribution(t *testing.T) {
-	options := fgd.Options{RankTieBreak: true, Seed: rankPrefersNode0Seed}
+	options := fgd.Options{TieBreak: tiebreak.BySeed(rankPrefersNode0Seed)}
 	events := func() []definition.Event {
 		return []definition.Event{
 			gpuNode("node-0", 3500), gpuNode("node-1", 100000),
