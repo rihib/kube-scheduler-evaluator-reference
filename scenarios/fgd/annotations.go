@@ -131,7 +131,15 @@ func (p *pendingGPUAllocations) nodeStateAndStillPending(nodeInfo *framework.Nod
 		free[i] = alibaba.GPUMilli
 	}
 	stillPending := make(map[types.UID]struct{})
+	var gpuPods []fragmentation.Request
 	for _, podInfo := range nodeInfo.Pods {
+		podRequest, err := requestFromPod(podInfo.Pod)
+		if err != nil {
+			return fragmentation.NodeState{}, nil, fmt.Errorf("fgd.pendingGPUAllocations: node %s: %w", node.Name, err)
+		}
+		if podRequest.GPUCount > 0 {
+			gpuPods = append(gpuPods, podRequest)
+		}
 		indexes, milli, err := alibaba.PlacementOf(podInfo.Pod)
 		if err != nil {
 			return fragmentation.NodeState{}, nil, fmt.Errorf("fgd.pendingGPUAllocations: node %s: %w", node.Name, err)
@@ -149,5 +157,5 @@ func (p *pendingGPUAllocations) nodeStateAndStillPending(nodeInfo *framework.Nod
 			free[idx] -= milli
 		}
 	}
-	return fragmentation.NodeState{MilliCPUFree: cpuFree, GPUType: gpuType, GPUFreeMilli: free}, stillPending, nil
+	return fragmentation.NodeState{MilliCPUFree: cpuFree, GPUType: gpuType, GPUFreeMilli: free, GPUPods: gpuPods}, stillPending, nil
 }

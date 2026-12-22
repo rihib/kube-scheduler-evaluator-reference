@@ -9,6 +9,7 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibababestfit"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabadotprod"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabagpuclustering"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabagpupacking"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabanameorder"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabarandom"
@@ -166,6 +167,19 @@ func AlibabaGpuPacking() Builder {
 // random numbers seeded with seed.
 func AlibabaGpuPackingRandomTieBreak(seed int64) Builder {
 	return alibabaScorer(alibabagpupacking.NameRandomTieBreak, alibabagpupacking.ProfileRandomTieBreak, tiebreak.ByRandom(seed), alibabagpupacking.SchedulerOptions)
+}
+
+// AlibabaGpuClustering assembles GpuClustering, which breaks ties by node name. Like
+// AlibabaBestFit, it only runs an input in Alibaba's shape and is not in DefaultRegistry
+// (package alibabagpuclustering).
+func AlibabaGpuClustering() Builder {
+	return alibabaScorer(alibabagpuclustering.Name, alibabagpuclustering.Profile, tiebreak.ByName(), alibabagpuclustering.SchedulerOptions)
+}
+
+// AlibabaGpuClusteringRandomTieBreak assembles GpuClustering, which breaks ties at random
+// with random numbers seeded with seed.
+func AlibabaGpuClusteringRandomTieBreak(seed int64) Builder {
+	return alibabaScorer(alibabagpuclustering.NameRandomTieBreak, alibabagpuclustering.ProfileRandomTieBreak, tiebreak.ByRandom(seed), alibabagpuclustering.SchedulerOptions)
 }
 
 // KubeScheduler assembles a scheduler that runs inside kube-scheduler with registry's

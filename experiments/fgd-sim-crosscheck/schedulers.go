@@ -7,6 +7,7 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator-reference/runner"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibababestfit"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabadotprod"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabagpuclustering"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabagpupacking"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabanameorder"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabarandom"
@@ -36,6 +37,8 @@ func extraSchedulers() []crosscheckScheduler {
 		{alibabadotprod.NameRandomTieBreak, alibabadotprod.ProfileRandomTieBreak, runner.AlibabaDotProdRandomTieBreak},
 		{alibabagpupacking.Name, alibabagpupacking.Profile, func(int64) runner.Builder { return runner.AlibabaGpuPacking() }},
 		{alibabagpupacking.NameRandomTieBreak, alibabagpupacking.ProfileRandomTieBreak, runner.AlibabaGpuPackingRandomTieBreak},
+		{alibabagpuclustering.Name, alibabagpuclustering.Profile, func(int64) runner.Builder { return runner.AlibabaGpuClustering() }},
+		{alibabagpuclustering.NameRandomTieBreak, alibabagpuclustering.ProfileRandomTieBreak, runner.AlibabaGpuClusteringRandomTieBreak},
 		{alibabarandom.Name, alibabarandom.Profile, runner.AlibabaRandom},
 		{fgdRandomTieBreakName, fgdRandomTieBreakProfile, func(seed int64) runner.Builder {
 			return described(fgdRandomTieBreakProfile, runner.FGDWithArrivals(fgd.Options{TieBreak: tiebreak.ByRandom(seed)}, fgd.BaseRequestsFromEvents))
