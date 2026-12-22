@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fragmentation"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tiebreak"
 
 	apiruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/kubernetes/pkg/scheduler"
@@ -66,6 +67,21 @@ func GPUShareRegistryWithScorer(choose GPUChooser, scorer NodeScorer) frameworkr
 		return &nodeScorePlugin{handle: h, scorer: scorer, pending: pending}, nil
 	}
 	return registry
+}
+
+// ScorerSchedulerOptions returns the registry and scheduler.Options that run a scheduler
+// whose only score plugin is scorer's, under kube-scheduler on schedulerName, with the
+// GPUs of a request chosen by choose and ties of the score broken by rule.
+func ScorerSchedulerOptions(schedulerName string, choose GPUChooser, scorer NodeScorer, rule tiebreak.Rule) (frameworkruntime.Registry, []scheduler.Option, error) {
+	profile, err := GPUShareProfile(schedulerName, rule.ScorePlugins(scorer.Name))
+	if err != nil {
+		return nil, nil, fmt.Errorf("fgd.ScorerSchedulerOptions: %w", err)
+	}
+	registry := GPUShareRegistryWithScorer(choose, scorer)
+	for name, factory := range rule.Registry() {
+		registry[name] = factory
+	}
+	return registry, append([]scheduler.Option{scheduler.WithProfiles(profile)}, rule.SchedulerOptions()...), nil
 }
 
 func gpuShareRegistry(choose GPUChooser, pending *pendingGPUAllocations) frameworkruntime.Registry {

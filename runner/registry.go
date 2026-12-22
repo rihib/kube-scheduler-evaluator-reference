@@ -9,6 +9,7 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibababestfit"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabadotprod"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabagpupacking"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabanameorder"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabarandom"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
@@ -124,13 +125,7 @@ func AlibabaBestFitRandomTieBreak(seed int64) Builder {
 }
 
 func alibabaBestFit(name, profile string, rule tiebreak.Rule) Builder {
-	return func([]definition.Event, []adapter.Adapter) (Assembly, error) {
-		registry, opts, err := alibababestfit.SchedulerOptions(name, rule)
-		if err != nil {
-			return Assembly{}, err
-		}
-		return KubeScheduler(profile, name, registry, opts...), nil
-	}
+	return alibabaScorer(name, profile, rule, alibababestfit.SchedulerOptions)
 }
 
 // AlibabaDotProd assembles DotProd, which breaks ties by node name. Like AlibabaBestFit, it
@@ -147,13 +142,30 @@ func AlibabaDotProdRandomTieBreak(seed int64) Builder {
 }
 
 func alibabaDotProd(name, profile string, rule tiebreak.Rule) Builder {
+	return alibabaScorer(name, profile, rule, alibabadotprod.SchedulerOptions)
+}
+
+func alibabaScorer(name, profile string, rule tiebreak.Rule, schedulerOptions func(string, tiebreak.Rule) (frameworkruntime.Registry, []scheduler.Option, error)) Builder {
 	return func([]definition.Event, []adapter.Adapter) (Assembly, error) {
-		registry, opts, err := alibabadotprod.SchedulerOptions(name, rule)
+		registry, opts, err := schedulerOptions(name, rule)
 		if err != nil {
 			return Assembly{}, err
 		}
 		return KubeScheduler(profile, name, registry, opts...), nil
 	}
+}
+
+// AlibabaGpuPacking assembles GpuPacking, which breaks ties by node name. Like
+// AlibabaBestFit, it only runs an input in Alibaba's shape and is not in DefaultRegistry
+// (package alibabagpupacking).
+func AlibabaGpuPacking() Builder {
+	return alibabaScorer(alibabagpupacking.Name, alibabagpupacking.Profile, tiebreak.ByName(), alibabagpupacking.SchedulerOptions)
+}
+
+// AlibabaGpuPackingRandomTieBreak assembles GpuPacking, which breaks ties at random with
+// random numbers seeded with seed.
+func AlibabaGpuPackingRandomTieBreak(seed int64) Builder {
+	return alibabaScorer(alibabagpupacking.NameRandomTieBreak, alibabagpupacking.ProfileRandomTieBreak, tiebreak.ByRandom(seed), alibabagpupacking.SchedulerOptions)
 }
 
 // KubeScheduler assembles a scheduler that runs inside kube-scheduler with registry's
