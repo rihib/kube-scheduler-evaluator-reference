@@ -8,6 +8,7 @@ import (
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibababestfit"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabadotprod"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabanameorder"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabarandom"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
@@ -125,6 +126,29 @@ func AlibabaBestFitRandomTieBreak(seed int64) Builder {
 func alibabaBestFit(name, profile string, rule tiebreak.Rule) Builder {
 	return func([]definition.Event, []adapter.Adapter) (Assembly, error) {
 		registry, opts, err := alibababestfit.SchedulerOptions(name, rule)
+		if err != nil {
+			return Assembly{}, err
+		}
+		return KubeScheduler(profile, name, registry, opts...), nil
+	}
+}
+
+// AlibabaDotProd assembles DotProd, which breaks ties by node name. Like AlibabaBestFit, it
+// only runs an input in Alibaba's shape and is not in DefaultRegistry (package
+// alibabadotprod).
+func AlibabaDotProd() Builder {
+	return alibabaDotProd(alibabadotprod.Name, alibabadotprod.Profile, tiebreak.ByName())
+}
+
+// AlibabaDotProdRandomTieBreak assembles DotProd, which breaks ties at random with random
+// numbers seeded with seed.
+func AlibabaDotProdRandomTieBreak(seed int64) Builder {
+	return alibabaDotProd(alibabadotprod.NameRandomTieBreak, alibabadotprod.ProfileRandomTieBreak, tiebreak.ByRandom(seed))
+}
+
+func alibabaDotProd(name, profile string, rule tiebreak.Rule) Builder {
+	return func([]definition.Event, []adapter.Adapter) (Assembly, error) {
+		registry, opts, err := alibabadotprod.SchedulerOptions(name, rule)
 		if err != nil {
 			return Assembly{}, err
 		}

@@ -446,6 +446,7 @@ func TestConvert_WritesARecordWhoseHeaderNamesTheSchedulerTheEvaluatorsRecordHas
 		{"fgd-random-tie-break", "FGDRandomTieBreak"},
 		{"alibaba-random", "Random"},
 		{"bestfit-random-tie-break", "BestFitRandomTieBreak"},
+		{"dotprod-random-tie-break", "DotProdRandomTieBreak"},
 	} {
 		t.Run(c.scheduler, func(t *testing.T) {
 			out := t.TempDir()
