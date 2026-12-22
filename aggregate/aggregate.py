@@ -429,13 +429,6 @@ def _parse_args(argv: list[str]):
         "where each metric comes from, the predictions and the limitations. Without it, the report has "
         "a neutral title and neither predictions nor limitations.",
     )
-    parser.add_argument(
-        "--allocation-table",
-        default=None,
-        help="analysis_allo.csv, the allocation table the original simulator's analysis script (scripts/analysis.py) "
-        "wrote from a log. The report then gives the allocation ratio it holds at 100% arrival, read the way the "
-        "simulator's own merge script reads it.",
-    )
     return parser.parse_args(argv)
 
 
@@ -479,13 +472,17 @@ def _complete_records(parsed: list[tuple[Path, RunRecord]], records_dir: str) ->
     return complete
 
 
+def _environment_of(record: RunRecord) -> str:
+    return record.header.params.get("environment", "")
+
+
 def _find_duplicate_run(records: list[tuple[Path, RunRecord]]) -> str | None:
-    """A description of two records of the same scheduler and iteration, or None."""
-    seen: dict[tuple[str, int], Path] = {}
+    """A description of two records of the same environment, scheduler and iteration, or None."""
+    seen: dict[tuple[str, str, int], Path] = {}
     for path, r in records:
-        key = (r.header.scheduler_profile, r.header.iteration)
+        key = (_environment_of(r), r.header.scheduler_profile, r.header.iteration)
         if key in seen:
-            return f"{seen[key]} and {path} are both iteration {key[1]} of scheduler {key[0]}"
+            return f"{seen[key]} and {path} are both iteration {key[2]} of scheduler {key[1]} in environment {key[0]!r}"
         seen[key] = path
     return None
 
@@ -501,54 +498,6 @@ def _read_fragmentation_rows(path: Path) -> list[FragmentationRow] | None:
         # that is not a number. The error names the file instead of leaving a traceback.
         print(f"error: failed to parse the fragmentation series from {path}: {e}", file=sys.stderr)
     return None
-
-
-@dataclass(frozen=True)
-class AllocationSample:
-    """One scheduled pod's row of the original simulator's allocation table."""
-
-    arrived_gpu_milli: int
-    used_gpu_milli: int
-    total_gpus: int
-
-
-def parse_allocation_table(text: str) -> list[AllocationSample]:
-    """Reads analysis_allo.csv the way the original simulator's merge script does: the part of a
-    column name after its last "-" names the quantity, and the first row's total_gpus is the capacity."""
-    rows = csv.DictReader(io.StringIO(text))
-    samples = []
-    for row in rows:
-        by_name = {name.split("-")[-1]: value for name, value in row.items()}
-        samples.append(AllocationSample(int(by_name["arrived_gpu_milli"]), int(by_name["used_gpu_milli"]), int(by_name["total_gpus"])))
-    return samples
-
-
-def allocation_at_arrival(samples: Sequence[AllocationSample], arrival_percent: int) -> float | None:
-    """The mean allocation ratio (percent of the GPU capacity in use) of the samples at which
-    arrived GPU requests, as a percent of the capacity rounded to an integer, are arrival_percent;
-    of the samples one percent either side of it when there is none; None when there is none there either."""
-    capacity = samples[0].total_gpus
-    arrivals = [(round(sample.arrived_gpu_milli / capacity / 10, 0), round(sample.used_gpu_milli / capacity / 10, 2)) for sample in samples]
-    at_arrival = [alloc for arrival, alloc in arrivals if arrival == arrival_percent]
-    if not at_arrival:
-        at_arrival = [alloc for arrival, alloc in arrivals if arrival_percent - 1 <= arrival <= arrival_percent + 1]
-    if not at_arrival:
-        return None
-    return float(np.round(np.mean(at_arrival), 2))
-
-
-class AllocationTableError(Exception):
-    pass
-
-
-def _read_allocation(path: str) -> AllocationReading:
-    try:
-        samples = parse_allocation_table(Path(path).read_text(encoding="utf-8"))
-        return AllocationReading(allocation_at_arrival(samples, 100))
-    except OSError as e:
-        raise AllocationTableError(f"error: failed to read the allocation table from {path}: {e}") from e
-    except (KeyError, ValueError, IndexError) as e:
-        raise AllocationTableError(f"error: failed to parse the allocation table from {path}: {e!r}") from e
 
 
 def _read_report_text(path: str | None) -> ReportText | None:
@@ -575,7 +524,10 @@ def _run_metrics(
             rows = read
         runs.append(
             RunMetrics(
-                r.header.scheduler_profile, r.header.iteration, compute_experiment_metrics(r.transitions, rows, submission_point_percent)
+                r.header.scheduler_profile,
+                r.header.iteration,
+                compute_experiment_metrics(r.transitions, rows, submission_point_percent),
+                _environment_of(r),
             )
         )
     return runs
@@ -634,17 +586,9 @@ def run(
     if runs is None:
         return 1
 
-    allocation: AllocationReading | None = None
-    if args.allocation_table:
-        try:
-            allocation = _read_allocation(args.allocation_table)
-        except AllocationTableError as e:
-            print(e, file=sys.stderr)
-            return 1
-
     writer = writer_factory(Path(args.output_dir))
     try:
-        writer.write_text("report.md", render_report(runs, report_text, seed=args.seed, allocation=allocation))
+        writer.write_text("report.md", render_report(runs, report_text, seed=args.seed))
     except OSError as e:
         # Only a failure to write the files themselves is reported as "the report command
         # failed": a bug inside metrics computation propagates and crashes instead of being
@@ -898,14 +842,38 @@ class _SubmissionPoint:
     def __init__(self, percent: float | None) -> None:
         self._percent = percent
         self._requested_gpu_milli = 0.0
-        self._reached = False
 
-    def is_reached_by(self, tr: Transition, gpu_capacity_milli: float) -> bool:
-        if self._percent is None or self._reached:
-            return False
-        self._requested_gpu_milli += _requested_gpu_milli(tr)
-        self._reached = gpu_capacity_milli > 0 and self._requested_gpu_milli >= gpu_capacity_milli * self._percent / 100
-        return self._reached
+    def add(self, tr: Transition) -> None:
+        if self._percent is not None:
+            self._requested_gpu_milli += _requested_gpu_milli(tr)
+
+    def rounded_percent(self, gpu_capacity_milli: float) -> int | None:
+        if self._percent is None or gpu_capacity_milli <= 0:
+            return None
+        return round(self._requested_gpu_milli / gpu_capacity_milli * 100)
+
+    def pick(self, samples: Sequence[tuple[int, float, PointMetrics]]) -> list[tuple[float, PointMetrics]]:
+        if self._percent is None:
+            return []
+        exact = [(time, point) for percent, time, point in samples if percent == self._percent]
+        return exact or [(time, point) for percent, time, point in samples if abs(percent - self._percent) <= 1]
+
+
+def _mean_of_present(values: Sequence[float | None]) -> float | None:
+    present = [v for v in values if v is not None]
+    return _mean(present) if present else None
+
+
+def _mean_point(samples: Sequence[PointMetrics]) -> PointMetrics | None:
+    if not samples:
+        return None
+    return PointMetrics(
+        unallocatable_gpu_fraction=_mean_of_present([p.unallocatable_gpu_fraction for p in samples]),
+        used_node_count=_mean([p.used_node_count for p in samples]),
+        waiting_task_count=_mean([p.waiting_task_count for p in samples]),
+        completed_task_count=_mean([p.completed_task_count for p in samples]),
+        fragmentation_rate=_mean_of_present([p.fragmentation_rate for p in samples]),
+    )
 
 
 def _point_metrics_of(world: _World, completed_task_count: int) -> PointMetrics:
@@ -998,19 +966,19 @@ def compute_experiment_metrics(
         wait_values.append(wait)
 
     submission_point = _SubmissionPoint(submission_point_percent)
-    point: PointMetrics | None = None
-    point_time: float | None = None
+    point_samples: list[tuple[int, float, PointMetrics]] = []
 
     i, n = 0, len(ordered)
     while i < n:
         t_val = parse_time(ordered[i].time)
         j = i
-        point_reached_here = False
+        arrived_here = False
         while j < n and ordered[j].time == ordered[i].time:
             tr = ordered[j]
             if tr.operation == OpCreateTask and tr.state == StateInstanceStatus and tr.task_id not in task_submitted:
                 task_submitted[tr.task_id] = t_val
-                point_reached_here = point_reached_here or submission_point.is_reached_by(tr, world.gpu_totals()[0])
+                submission_point.add(tr)
+                arrived_here = True
             if tr.operation == OpComplete:
                 task_completed[tr.task_id] = t_val
             world.apply(tr, t_val, on_wait=on_wait)
@@ -1019,9 +987,9 @@ def compute_experiment_metrics(
         capacity, allocated = world.gpu_totals()
         if capacity > 0:
             gpu_fraction_samples.append((t_val, 1.0 - allocated / capacity))
-        if point_reached_here:
-            point_time = t_val
-            point = _point_metrics_of(world, len(task_completed))
+        arrived_percent = submission_point.rounded_percent(capacity) if arrived_here else None
+        if arrived_percent is not None:
+            point_samples.append((arrived_percent, t_val, _point_metrics_of(world, len(task_completed))))
         used_node_samples.append((t_val, float(world.used_node_count())))
 
         pending_requests = world.pending_task_requests()
@@ -1048,8 +1016,9 @@ def compute_experiment_metrics(
     # _time_weighted_average's step function), inflating 断片化率.
     fragmentation_samples = [(parse_time(row.time), _fragmentation_rate(row)) for row in fragmentation_rows]
     fragmentation_rate = _time_weighted_average(fragmentation_samples, window) if window and fragmentation_samples else None
-    if point is not None and point_time is not None:
-        point = replace(point, fragmentation_rate=_rate_at(fragmentation_samples, point_time))
+    point = _mean_point(
+        [replace(sample, fragmentation_rate=_rate_at(fragmentation_samples, time)) for time, sample in submission_point.pick(point_samples)]
+    )
     pending_samples = [(parse_time(row.time), row.pending_gpu_request_milli) for row in fragmentation_rows]
     pending_gpu_request_milli = _time_weighted_average(pending_samples, window) if window and pending_samples else None
 
@@ -1079,11 +1048,13 @@ def compute_experiment_metrics(
 
 @dataclass(frozen=True)
 class RunMetrics:
-    """The metrics of the run of one scheduler in one iteration."""
+    """The metrics of the run of one scheduler in one iteration, in one evaluation environment
+    (empty when the record names none)."""
 
     scheduler: str
     iteration: int
     metrics: ExperimentMetrics
+    environment: str = ""
 
 
 # Each metric: (key, label, the getter off ExperimentMetrics). The key is what the report
@@ -1259,11 +1230,11 @@ def parse_report_text(text: str) -> ReportText:
     )
 
 
-def _by_scheduler(runs: Sequence[RunMetrics]) -> dict[str, dict[int, ExperimentMetrics]]:
-    by_scheduler: dict[str, dict[int, ExperimentMetrics]] = {}
+def _by_environment(runs: Sequence[RunMetrics]) -> dict[str, dict[str, dict[int, ExperimentMetrics]]]:
+    by_environment: dict[str, dict[str, dict[int, ExperimentMetrics]]] = {}
     for run in runs:
-        by_scheduler.setdefault(run.scheduler, {})[run.iteration] = run.metrics
-    return by_scheduler
+        by_environment.setdefault(run.environment, {}).setdefault(run.scheduler, {})[run.iteration] = run.metrics
+    return dict(sorted(by_environment.items()))
 
 
 def _difference(row: MetricRow, left: dict[int, ExperimentMetrics], right: dict[int, ExperimentMetrics], *, seed: int) -> DiffResult | None:
@@ -1279,7 +1250,8 @@ def _difference(row: MetricRow, left: dict[int, ExperimentMetrics], right: dict[
 
 
 def _render_metrics_table(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], text: ReportText) -> list[str]:
-    heading = " | ".join(f"{run.scheduler} #{run.iteration}" for run in runs)
+    several = len({run.environment for run in runs}) > 1
+    heading = " | ".join((f"{run.environment} " if several else "") + f"{run.scheduler} #{run.iteration}" for run in runs)
     lines = ["## 指標", "", f"| 指標 | 出どころ | {heading} |", "| --- | --- " + "| --- " * len(runs) + "|"]
     for row in rows:
         origin = text.metric_origins.get(row.origin_key, "-")
@@ -1290,9 +1262,10 @@ def _render_metrics_table(runs: Sequence[RunMetrics], rows: Sequence[MetricRow],
 
 
 def _render_differences(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], *, seed: int) -> list[str]:
-    by_scheduler = _by_scheduler(runs)
+    by_environment = _by_environment(runs)
+    several = len(by_environment) > 1
     lines = ["## スケジューラの間の差", ""]
-    if len(by_scheduler) < 2:
+    if all(len(by_scheduler) < 2 for by_scheduler in by_environment.values()):
         return [*lines, "スケジューラが1つだけなので、差は求められない。", ""]
     lines += [
         (
@@ -1301,12 +1274,13 @@ def _render_differences(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], *
         ),
         "",
     ]
-    for left, right in itertools.combinations(sorted(by_scheduler), 2):
-        lines += [f"### {left} − {right}", "", "| 指標 | 差 |", "| --- | --- |"]
-        for row in rows:
-            diff = _difference(row, by_scheduler[left], by_scheduler[right], seed=seed)
-            lines.append(f"| {row.label} | {_format_diff(diff) if diff else 'n/a'} |")
-        lines.append("")
+    for environment, by_scheduler in by_environment.items():
+        for left, right in itertools.combinations(sorted(by_scheduler), 2):
+            lines += [f"### {environment + ': ' if several else ''}{left} − {right}", "", "| 指標 | 差 |", "| --- | --- |"]
+            for row in rows:
+                diff = _difference(row, by_scheduler[left], by_scheduler[right], seed=seed)
+                lines.append(f"| {row.label} | {_format_diff(diff) if diff else 'n/a'} |")
+            lines.append("")
     return lines
 
 
@@ -1339,56 +1313,45 @@ def _missing_row_reason(metric: str) -> str:
 
 
 def _render_predictions(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], text: ReportText, *, seed: int) -> list[str]:
-    by_scheduler = _by_scheduler(runs)
+    by_environment = _by_environment(runs)
+    several = len(by_environment) > 1
     row_by_key = {row.key: row for row in rows}
     lines = ["## 予測", ""]
     if text.predictions_intro:
         lines += [text.predictions_intro, ""]
     for prediction in text.predictions:
         row = row_by_key.get(prediction.metric)
-        missing = [name for name in (prediction.left, prediction.right) if name not in by_scheduler]
-        if missing:
-            lines.append(f"- {prediction.id}: {prediction.claim} — n/a（{', '.join(missing)} の記録が無い）")
-            continue
-        if row is None:
-            lines.append(f"- {prediction.id}: {prediction.claim} — n/a（{_missing_row_reason(prediction.metric)}）")
-            continue
-        diff = _difference(row, by_scheduler[prediction.left], by_scheduler[prediction.right], seed=seed)
-        if diff is None:
-            lines.append(f"- {prediction.id}: {prediction.claim} — n/a（この指標が、どちらかのスケジューラの反復で求まらなかった）")
-        else:
-            direction = _diff_direction(diff, prediction.left, prediction.right)
-            lines.append(f"- {prediction.id}: {prediction.claim} — 差 {_format_diff(diff)}（{direction}）")
+        for environment, by_scheduler in by_environment.items():
+            label = f"{prediction.id}（{environment}）" if several else prediction.id
+            missing = [name for name in (prediction.left, prediction.right) if name not in by_scheduler]
+            if missing:
+                lines.append(f"- {label}: {prediction.claim} — n/a（{', '.join(missing)} の記録が無い）")
+                continue
+            if row is None:
+                lines.append(f"- {label}: {prediction.claim} — n/a（{_missing_row_reason(prediction.metric)}）")
+                continue
+            diff = _difference(row, by_scheduler[prediction.left], by_scheduler[prediction.right], seed=seed)
+            if diff is None:
+                lines.append(f"- {label}: {prediction.claim} — n/a（この指標が、どちらかのスケジューラの反復で求まらなかった）")
+            else:
+                direction = _diff_direction(diff, prediction.left, prediction.right)
+                lines.append(f"- {label}: {prediction.claim} — 差 {_format_diff(diff)}（{direction}）")
     lines.append("")
     if text.predictions_note:
         lines += [text.predictions_note, ""]
     return lines
 
 
-@dataclass(frozen=True)
-class AllocationReading:
-    """The allocation ratio read from the original simulator's table; None when the table has no sample near 100% arrival."""
-
-    value: float | None
-
-
-def _render_allocation(allocation: AllocationReading) -> list[str]:
-    value = "n/a" if allocation.value is None else f"{allocation.value:.2f}%"
-    return ["## 付属の結果と照らす値", "", f"- 投入量 100% の点の割り当て率の平均: {value}", ""]
-
-
-def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int, allocation: AllocationReading | None = None) -> str:
+def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int) -> str:
     """Renders the report of runs, in any number of schedulers and iterations: every run's
     metrics, the difference between each pair of schedulers, and the predictions and
     limitations the experiment wrote."""
-    ordered = sorted(runs, key=lambda run: (run.scheduler, run.iteration))
+    ordered = sorted(runs, key=lambda run: (run.environment, run.scheduler, run.iteration))
     rows = _metric_rows(ordered, text.submission_point_percent)
     shown = [row for row in rows if text.metrics is None or row.origin_key in text.metrics]
     lines = [f"# {text.title}", ""]
     lines += _render_metrics_table(ordered, shown, text)
     lines += _render_differences(ordered, shown, seed=seed)
-    if allocation is not None:
-        lines += _render_allocation(allocation)
     if text.predictions:
         lines += _render_predictions(ordered, rows, text, seed=seed)
     if text.limitations:

@@ -12,6 +12,6 @@ FGD の公開の変換でできた `openb_pod_list_default` の YAML を `.cache
 2. 元のシミュレータを、FGD は FGD の旗（`-y` で最初の Pod の状態を書き出す）、名前順は `-gpusel best`（点のプラグインを付けない）で流し、`log-*.log` と `snapshot/yaml/InitSchedule/pod-snapshot.yaml` を得る。
 3. 元の側の記録に直す: `convert --log=<log> --snapshot=<pod-snapshot.yaml> --scheduler=<fgd か alibaba-name-order> --original-commit=<commit> --out=<元の記録の置き場>`。
 4. 突き合わせる: `compare --evaluator-dir=<evaluator の記録の置き場> --original-dir=<元の記録の置き場>`。Pod ごとに選ばれたノードを順に比べ、食い違いを先頭から出す。
-5. 集計する: 各記録を `cmd/fragrate` に通して `aggregate/aggregate.py --report-text=experiments/fgd-sim-crosscheck/report.json` で報告にする。元の側には `--allocation-table=<analysis_allo.csv>` で、付属の結果と同じ規則の割り当て率を足せる。
+5. 集計する: 各記録を `cmd/fragrate` に通して `aggregate/aggregate.py --report-text=experiments/fgd-sim-crosscheck/report.json` で報告にする。4 つの記録（2 つの環境 × FGD と名前順）を 1 つのフォルダに置いて 1 回で流すと、環境ごとの列と、環境ごとの FGD と名前順の差が出る。投入量 100% の時点の値は、元の側の FGD も記録から求め、付属の結果の割り当て率とは `1 - 割り当てられないGPUの割合` で照らす。
 
-比べ方と、元の側の割り当て率を付属の結果と照らす規則は `testdata/README.md` に書いてある。
+比べ方と、付属の結果と照らす規則は `testdata/README.md` に書いてある。

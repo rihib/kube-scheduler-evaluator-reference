@@ -92,40 +92,44 @@ func TestRun_FlowsFGDAndNameOrderInTheEvaluatorConvertsTheOriginalSimulatorsOutp
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("failed to build fragrate: %v (output: %s)", err, out)
 	}
-	for _, dir := range []string{evaluatorDir, originalDir} {
-		seriesDir := t.TempDir()
-		reportDir := t.TempDir()
-		for _, recordPath := range recordFiles(t, dir) {
-			outputPath := filepath.Join(seriesDir, strings.TrimSuffix(filepath.Base(recordPath), ".jsonl")+".csv")
-			if out, err := exec.Command(fragrate, "--record="+recordPath, "--output="+outputPath).CombinedOutput(); err != nil {
-				t.Fatalf("fragrate could not read the record %s: %v (output: %s)", recordPath, err, out)
-			}
-		}
-		aggregateArgs := []string{
-			"run", filepath.Join(repoRoot, "aggregate", "aggregate.py"),
-			"--records-dir=" + dir, "--fragmentation-dir=" + seriesDir, "--output-dir=" + reportDir,
-			"--report-text=" + filepath.Join(repoRoot, "experiments", "fgd-sim-crosscheck", "report.json"),
-		}
-		if dir == originalDir {
-			aggregateArgs = append(aggregateArgs, "--allocation-table="+filepath.Join(original, "analysis_allo.csv"))
-		}
-		aggregate := exec.Command("uv", aggregateArgs...)
-		if out, err := aggregate.CombinedOutput(); err != nil {
-			t.Fatalf("aggregate.py could not aggregate the records in %s: %v (output: %s)", dir, err, out)
-		}
-		report, err := os.ReadFile(filepath.Join(reportDir, "report.md"))
+	recordsDir := t.TempDir()
+	seriesDir := t.TempDir()
+	reportDir := t.TempDir()
+	for _, recordPath := range append(recordFiles(t, evaluatorDir), recordFiles(t, originalDir)...) {
+		content, err := os.ReadFile(recordPath)
 		if err != nil {
-			t.Fatalf("failed to read the report aggregate.py wrote for %s: %v", dir, err)
+			t.Fatalf("failed to read the record %s: %v", recordPath, err)
 		}
-		if !strings.Contains(string(report), "FGD #0") {
-			t.Errorf("the report of %s has no column %q:\n%s", dir, "FGD #0", report)
+		if err := os.WriteFile(filepath.Join(recordsDir, filepath.Base(recordPath)), content, 0o644); err != nil {
+			t.Fatalf("failed to copy the record %s: %v", recordPath, err)
 		}
-		if !strings.Contains(string(report), "投入量 100% の時点の割り当てられないGPUの割合") {
-			t.Errorf("the report of %s has no row of the unallocatable GPU fraction at 100%% arrival:\n%s", dir, report)
+		outputPath := filepath.Join(seriesDir, strings.TrimSuffix(filepath.Base(recordPath), ".jsonl")+".csv")
+		if out, err := exec.Command(fragrate, "--record="+recordPath, "--output="+outputPath).CombinedOutput(); err != nil {
+			t.Fatalf("fragrate could not read the record %s: %v (output: %s)", recordPath, err, out)
 		}
-		hasAllocation := strings.Contains(string(report), "- 投入量 100% の点の割り当て率の平均: 96.31%")
-		if (dir == originalDir) != hasAllocation {
-			t.Errorf("the report of %s: allocation line present = %v, want %v (96.31 is what the simulator's merge rule reads from testdata/original/fgd/analysis_allo.csv):\n%s", dir, hasAllocation, dir == originalDir, report)
+	}
+	aggregate := exec.Command("uv", "run", filepath.Join(repoRoot, "aggregate", "aggregate.py"),
+		"--records-dir="+recordsDir, "--fragmentation-dir="+seriesDir, "--output-dir="+reportDir,
+		"--report-text="+filepath.Join(repoRoot, "experiments", "fgd-sim-crosscheck", "report.json"))
+	if out, err := aggregate.CombinedOutput(); err != nil {
+		t.Fatalf("aggregate.py could not aggregate the four records: %v (output: %s)", err, out)
+	}
+	report, err := os.ReadFile(filepath.Join(reportDir, "report.md"))
+	if err != nil {
+		t.Fatalf("failed to read the report aggregate.py wrote: %v", err)
+	}
+	for _, column := range []string{"evaluator FGD #0", "evaluator NameOrder #0", "original-simulator FGD #0", "original-simulator NameOrder #0"} {
+		if !strings.Contains(string(report), column) {
+			t.Errorf("the report has no column %q:\n%s", column, report)
 		}
+	}
+	for _, heading := range []string{"### evaluator: FGD − NameOrder", "### original-simulator: FGD − NameOrder"} {
+		if !strings.Contains(string(report), heading) {
+			t.Errorf("the report has no section %q:\n%s", heading, report)
+		}
+	}
+	const unallocatableRow = "| 投入量 100% の時点の割り当てられないGPUの割合 | FGDの論文 | 0.0369 | 0.0369 | 0.0369 | 0.0369 |"
+	if !strings.Contains(string(report), unallocatableRow) {
+		t.Errorf("the report has no row %q (0.0369 is 1 - 0.9631, the allocation the simulator's merge rule reads from testdata/original/fgd/analysis_allo.csv):\n%s", unallocatableRow, report)
 	}
 }
