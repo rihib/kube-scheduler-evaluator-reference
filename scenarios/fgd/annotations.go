@@ -49,10 +49,21 @@ func RequestFromAnnotations(containers []v1.Container, annotations map[string]st
 // (the fragmentation measurement) build the same distribution from the same input the
 // same way. Both already depend on this package.
 func RequestsFromEvents(events []definition.Event) ([]fragmentation.Request, error) {
+	return requestsFromEvents(events, func(*appsv1.ReplicaSet) bool { return true })
+}
+
+// BaseRequestsFromEvents is RequestsFromEvents without the Pods an experiment added to
+// the trace's own (alibaba.MarkAdded): the Pods public FGD implementation builds its
+// arrival task distribution from.
+func BaseRequestsFromEvents(events []definition.Event) ([]fragmentation.Request, error) {
+	return requestsFromEvents(events, func(rs *appsv1.ReplicaSet) bool { return !alibaba.IsAdded(rs) })
+}
+
+func requestsFromEvents(events []definition.Event, keep func(*appsv1.ReplicaSet) bool) ([]fragmentation.Request, error) {
 	var requests []fragmentation.Request
 	for _, e := range events {
 		rs, ok := e.Object().(*appsv1.ReplicaSet)
-		if !ok {
+		if !ok || !keep(rs) {
 			continue
 		}
 		req, err := RequestFromAnnotations(rs.Spec.Template.Spec.Containers, rs.Spec.Template.Annotations)

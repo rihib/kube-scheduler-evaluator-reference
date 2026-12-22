@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
 )
 
 type recordBuilder struct {
@@ -36,6 +38,14 @@ func (r *recordBuilder) labelNode(seconds int, node, labels string) *recordBuild
 
 func (r *recordBuilder) createTask(seconds int, instance, task, request, detail string) *recordBuilder {
 	immutable := fmt.Sprintf(`"resource_request":%s`, request)
+	if detail != "" {
+		immutable += fmt.Sprintf(`,"request_detail":%s`, detail)
+	}
+	return r.add(seconds, fmt.Sprintf(`"operation":"create_task","component_id":%q,"task_id":%q,"state":"instance_status","after":"pending","task_immutable":{%s}`, instance, task, immutable))
+}
+
+func (r *recordBuilder) createAddedTask(seconds int, instance, task, request, detail string) *recordBuilder {
+	immutable := fmt.Sprintf(`"job_id":%q,"resource_request":%s`, alibaba.AddedJobUID, request)
 	if detail != "" {
 		immutable += fmt.Sprintf(`,"request_detail":%s`, detail)
 	}
@@ -527,4 +537,27 @@ func TestRun_FailsWhenAnAllocationOrAReleaseHasAValueThatIsNotAQuantity(t *testi
 			t.Errorf("%s: exit code = %d, stderr = %q, want a failure naming the node", name, code, stderr)
 		}
 	}
+}
+
+func TestRun_BuildsTheDistributionFromTheTasksThatWereNotAddedButStillCountsTheAddedOnesRequests(t *testing.T) {
+	record := newRecord().
+		registerNode(0, "n0", oneGPUNode).
+		createTask(0, "i1", "t1", noCPU, halfGPU).
+		createTask(0, "i2", "t2", cpuOnly, "").
+		createAddedTask(0, "i3", "t3", `{"cpu":"2"}`, halfGPU)
+
+	rows := mustRun(t, record)
+
+	wantRows(t, rows, row(0, 500, 1000, 1000))
+}
+
+func TestRun_LeavesAnAddedTaskThatAsksForNoGPUOutOfTheDistribution(t *testing.T) {
+	record := newRecord().
+		registerNode(0, "n0", oneGPUNode).
+		createTask(0, "i1", "t1", noCPU, halfGPU).
+		createAddedTask(0, "i2", "t2", cpuOnly, "")
+
+	rows := mustRun(t, record)
+
+	wantRows(t, rows, row(0, 0, 1000, 500))
 }

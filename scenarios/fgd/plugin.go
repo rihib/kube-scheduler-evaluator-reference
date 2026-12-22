@@ -158,9 +158,6 @@ func (p *fgdScorePlugin) Score(_ context.Context, _ *framework.CycleState, pod *
 	if err != nil {
 		return 0, framework.AsStatus(err)
 	}
-	if req.GPUCount == 0 {
-		return maxScore, nil
-	}
 	nodeInfo, err := p.handle.SnapshotSharedLister().NodeInfos().Get(nodeName)
 	if err != nil {
 		return 0, framework.AsStatus(fmt.Errorf("fgd.fgdScorePlugin.Score: %w", err))

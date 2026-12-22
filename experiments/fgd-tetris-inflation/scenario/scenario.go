@@ -62,7 +62,11 @@ func Build(nodesCSV, podsCSV io.Reader, p Params) ([]definition.Event, error) {
 		if i == 0 {
 			interval = 0
 		}
-		events = append(events, definition.NewEvent(definition.EventTypeCreate, alibaba.NewReplicaSet(pod, p.DurationScale), interval))
+		job := alibaba.NewReplicaSet(pod, p.DurationScale)
+		if i >= len(pods) {
+			alibaba.MarkAdded(job)
+		}
+		events = append(events, definition.NewEvent(definition.EventTypeCreate, job, interval))
 	}
 	events = append(events, clusterdata.NodeDeleteEvents(nodes)...)
 	return events, nil

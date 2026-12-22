@@ -26,6 +26,7 @@ type transitionLine struct {
 }
 
 type taskImmutableLine struct {
+	JobID           string                     `json:"job_id"`
 	ResourceRequest map[string]string          `json:"resource_request"`
 	RequestDetail   map[string]json.RawMessage `json:"request_detail"`
 }
