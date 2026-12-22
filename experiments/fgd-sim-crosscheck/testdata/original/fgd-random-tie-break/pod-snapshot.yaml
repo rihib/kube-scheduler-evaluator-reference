@@ -1,0 +1,1299 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/assume-time: "1797219833596113000"
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-index: "0"
+    alibabacloud.com/gpu-milli: "500"
+  creationTimestamp: null
+  name: openb-pod-0000
+  namespace: paib-gpu
+  uid: 4e964348-3c0b-4e40-b440-4e6fdab9edf4
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "2"
+        memory: 16Gi
+      requests:
+        cpu: "2"
+        memory: 16Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0002
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/assume-time: "1797219833805291000"
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-index: "5"
+    alibabacloud.com/gpu-milli: "460"
+  creationTimestamp: null
+  name: openb-pod-0001
+  namespace: paib-gpu
+  uid: 8342a335-8d3b-45d2-98ba-34126281eb38
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "6"
+        memory: 4Gi
+      requests:
+        cpu: "6"
+        memory: 4Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0003
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/assume-time: "1797219833640805000"
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-index: "1"
+    alibabacloud.com/gpu-milli: "700"
+  creationTimestamp: null
+  name: openb-pod-0002
+  namespace: paib-gpu
+  uid: 00f858fb-bddd-4b9a-b64b-39af5d09e653
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "4"
+        memory: 16Gi
+      requests:
+        cpu: "4"
+        memory: 16Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0002
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  creationTimestamp: null
+  name: openb-pod-0003
+  namespace: paib-gpu
+  uid: 0af4b7f1-9280-49f6-b1db-80afd8210ccb
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "1"
+        memory: 2Gi
+      requests:
+        cpu: "1"
+        memory: 2Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0001
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  creationTimestamp: null
+  name: openb-pod-0003-tuned-11
+  namespace: paib-gpu
+  uid: 854c34e5-f703-4520-a187-04aa2b507360
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "1"
+        memory: 2Gi
+      requests:
+        cpu: "1"
+        memory: 2Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0000
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  creationTimestamp: null
+  name: openb-pod-0003-tuned-4
+  namespace: paib-gpu
+  uid: 3668a206-a2b2-4dcc-9731-6a955012a901
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "1"
+        memory: 2Gi
+      requests:
+        cpu: "1"
+        memory: 2Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0000
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/assume-time: "1797219833548440000"
+    alibabacloud.com/gpu-card-model: V100M32
+    alibabacloud.com/gpu-count: "2"
+    alibabacloud.com/gpu-index: 0-1
+    alibabacloud.com/gpu-milli: "1000"
+  creationTimestamp: null
+  name: openb-pod-0004
+  namespace: paib-gpu
+  uid: 9456cc2c-dba6-47d4-9fc2-99f84fcad966
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "8"
+        memory: 16Gi
+      requests:
+        cpu: "8"
+        memory: 16Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0003
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  creationTimestamp: null
+  name: openb-pod-0005
+  namespace: paib-gpu
+  uid: 6c4d385c-9eac-489d-860b-566e7e60879e
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "4"
+        memory: 2Gi
+      requests:
+        cpu: "4"
+        memory: 2Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0001
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/assume-time: "1797219833722981000"
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-index: "3"
+    alibabacloud.com/gpu-milli: "1000"
+  creationTimestamp: null
+  name: openb-pod-0006
+  namespace: paib-gpu
+  uid: 4659b340-8bd7-4600-97fa-3768b9acab50
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "4"
+        memory: 8Gi
+      requests:
+        cpu: "4"
+        memory: 8Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0003
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/assume-time: "1797219833614596000"
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-index: "1"
+    alibabacloud.com/gpu-milli: "100"
+  creationTimestamp: null
+  name: openb-pod-0007
+  namespace: paib-gpu
+  uid: 5b5a06ac-7566-47c5-b40e-0727af6664c1
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "2"
+        memory: 16Gi
+      requests:
+        cpu: "2"
+        memory: 16Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0002
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/assume-time: "1797219833775956000"
+    alibabacloud.com/gpu-card-model: V100M16|V100M32
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-index: "5"
+    alibabacloud.com/gpu-milli: "500"
+  creationTimestamp: null
+  name: openb-pod-0008
+  namespace: paib-gpu
+  uid: 41a75b21-9fa1-4a76-9b4a-f2f085de5016
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "4"
+        memory: 8Gi
+      requests:
+        cpu: "4"
+        memory: 8Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0003
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  creationTimestamp: null
+  name: openb-pod-0009
+  namespace: paib-gpu
+  uid: 03aef53c-d01d-43d0-a5bc-6a24949ce60d
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "1"
+        memory: 2Gi
+      requests:
+        cpu: "1"
+        memory: 2Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0001
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/assume-time: "1797219833652934000"
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-index: "1"
+    alibabacloud.com/gpu-milli: "1000"
+  creationTimestamp: null
+  name: openb-pod-0010
+  namespace: paib-gpu
+  uid: 6bb4833d-2c8c-400c-b5b5-f543714804a0
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "8"
+        memory: 16Gi
+      requests:
+        cpu: "8"
+        memory: 16Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0001
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/assume-time: "1797219833611540000"
+    alibabacloud.com/gpu-card-model: P100
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-index: "0"
+    alibabacloud.com/gpu-milli: "1000"
+  creationTimestamp: null
+  name: openb-pod-0011
+  namespace: paib-gpu
+  uid: 32e40e25-77a6-46aa-9b17-edeb16a04546
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "4"
+        memory: 8Gi
+      requests:
+        cpu: "4"
+        memory: 8Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0001
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/assume-time: "1797219833739674000"
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-index: "2"
+    alibabacloud.com/gpu-milli: "200"
+  creationTimestamp: null
+  name: openb-pod-0012
+  namespace: paib-gpu
+  uid: 7a369548-6ca5-4388-a890-366b4cd8017a
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "2"
+        memory: 16Gi
+      requests:
+        cpu: "2"
+        memory: 16Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0003
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/assume-time: "1797219833735669000"
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-index: "4"
+    alibabacloud.com/gpu-milli: "460"
+  creationTimestamp: null
+  name: openb-pod-0013
+  namespace: paib-gpu
+  uid: 734040c5-f5a1-4efc-8adc-0a1bfeec1dc6
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "2"
+        memory: 4Gi
+      requests:
+        cpu: "2"
+        memory: 4Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0003
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/assume-time: "1797219833661447000"
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-index: "2"
+    alibabacloud.com/gpu-milli: "200"
+  creationTimestamp: null
+  name: openb-pod-0014
+  namespace: paib-gpu
+  uid: b7763002-7066-43a2-ab3a-8189a5885dc5
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "8"
+        memory: 4Gi
+      requests:
+        cpu: "8"
+        memory: 4Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0003
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/assume-time: "1797219833814378000"
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-index: "1"
+    alibabacloud.com/gpu-milli: "200"
+  creationTimestamp: null
+  name: openb-pod-0014-tuned-2
+  namespace: paib-gpu
+  uid: 2ea99fe4-d080-42cc-ab37-068551670539
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "8"
+        memory: 4Gi
+      requests:
+        cpu: "8"
+        memory: 4Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0000
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/assume-time: "1797219833849321000"
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-index: "1"
+    alibabacloud.com/gpu-milli: "200"
+  creationTimestamp: null
+  name: openb-pod-0014-tuned-8
+  namespace: paib-gpu
+  uid: 30cdbbca-efb6-4069-a186-4e52665c2f39
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "8"
+        memory: 4Gi
+      requests:
+        cpu: "8"
+        memory: 4Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0000
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/assume-time: "1797219833645465000"
+    alibabacloud.com/gpu-count: "8"
+    alibabacloud.com/gpu-index: 0-1-2-3-4-5-6-7
+    alibabacloud.com/gpu-milli: "1000"
+  creationTimestamp: null
+  name: openb-pod-0015
+  namespace: paib-gpu
+  uid: 05ae2ad1-011b-4c33-bc57-aa0ab60888d3
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "64"
+        memory: 128Gi
+      requests:
+        cpu: "64"
+        memory: 128Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0004
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/assume-time: "1797219833799672000"
+    alibabacloud.com/gpu-count: "2"
+    alibabacloud.com/gpu-index: 6-7
+    alibabacloud.com/gpu-milli: "1000"
+  creationTimestamp: null
+  name: openb-pod-0016
+  namespace: paib-gpu
+  uid: dce3edaa-afac-4edb-96ef-457f644260fb
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "16"
+        memory: 32Gi
+      requests:
+        cpu: "16"
+        memory: 32Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0003
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/assume-time: "1797219833608413000"
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-index: "1"
+    alibabacloud.com/gpu-milli: "200"
+  creationTimestamp: null
+  name: openb-pod-0017
+  namespace: paib-gpu
+  uid: eb8c7024-bf66-4e7a-8ace-d03c6da180fd
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "8"
+        memory: 4Gi
+      requests:
+        cpu: "8"
+        memory: 4Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0002
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/assume-time: "1797219833779365000"
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-index: "0"
+    alibabacloud.com/gpu-milli: "1000"
+  creationTimestamp: null
+  name: openb-pod-0018
+  namespace: paib-gpu
+  uid: d594f1d2-63a6-4fca-9038-00398d8f62fb
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "4"
+        memory: 8Gi
+      requests:
+        cpu: "4"
+        memory: 8Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0000
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/assume-time: "1797219833657024000"
+    alibabacloud.com/gpu-count: "2"
+    alibabacloud.com/gpu-index: 2-3
+    alibabacloud.com/gpu-milli: "1000"
+  creationTimestamp: null
+  name: openb-pod-0020
+  namespace: paib-gpu
+  uid: 0a5bbf9c-2879-407e-90b0-6b2eb6b1b5f2
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "8"
+        memory: 32Gi
+      requests:
+        cpu: "8"
+        memory: 32Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0002
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/assume-time: "1797219833773333000"
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-index: "4"
+    alibabacloud.com/gpu-milli: "460"
+  creationTimestamp: null
+  name: openb-pod-0021
+  namespace: paib-gpu
+  uid: 70cad53a-59e4-464a-ba64-fe4ae439e133
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "2"
+        memory: 16Gi
+      requests:
+        cpu: "2"
+        memory: 16Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0003
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  creationTimestamp: null
+  name: openb-pod-0022
+  namespace: paib-gpu
+  uid: 87eb6dac-e435-4829-87d0-84034df498c8
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "4"
+        memory: 2Gi
+      requests:
+        cpu: "4"
+        memory: 2Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0002
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  creationTimestamp: null
+  name: openb-pod-0022-tuned-7
+  namespace: paib-gpu
+  uid: 8794964c-ec53-4bab-ba9a-1b8cc0385443
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "4"
+        memory: 2Gi
+      requests:
+        cpu: "4"
+        memory: 2Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0001
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/assume-time: "1797219833717321000"
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-index: "2"
+    alibabacloud.com/gpu-milli: "500"
+  creationTimestamp: null
+  name: openb-pod-0023
+  namespace: paib-gpu
+  uid: 1b272307-c7b1-41b4-8e4e-34623f581f8a
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "2"
+        memory: 4Gi
+      requests:
+        cpu: "2"
+        memory: 4Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0003
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/assume-time: "1797219833808400000"
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-index: "1"
+    alibabacloud.com/gpu-milli: "500"
+  creationTimestamp: null
+  name: openb-pod-0023-tuned-0
+  namespace: paib-gpu
+  uid: a43f97ef-ea61-4ad0-93f6-7f87a8802bc8
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "2"
+        memory: 4Gi
+      requests:
+        cpu: "2"
+        memory: 4Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0000
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  creationTimestamp: null
+  name: openb-pod-0024
+  namespace: paib-gpu
+  uid: 67e48aa6-6e9d-4076-b3d0-ae04f48ff4c5
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "4"
+        memory: 2Gi
+      requests:
+        cpu: "4"
+        memory: 2Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0001
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  creationTimestamp: null
+  name: openb-pod-0024-tuned-10
+  namespace: paib-gpu
+  uid: 4a332f63-d393-4876-b94d-9a2d5264ef25
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "4"
+        memory: 2Gi
+      requests:
+        cpu: "4"
+        memory: 2Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0004
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/assume-time: "1797219833393729000"
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-index: "0"
+    alibabacloud.com/gpu-milli: "500"
+  creationTimestamp: null
+  name: openb-pod-0025
+  namespace: paib-gpu
+  uid: b80a3e35-a9ee-4f83-868d-23779560eb12
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "2"
+        memory: 8Gi
+      requests:
+        cpu: "2"
+        memory: 8Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0002
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  creationTimestamp: null
+  name: openb-pod-0026
+  namespace: paib-gpu
+  uid: c446b799-12bc-4ec2-af5b-5aef23a20929
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "2"
+        memory: 2Gi
+      requests:
+        cpu: "2"
+        memory: 2Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0002
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  creationTimestamp: null
+  name: openb-pod-0027
+  namespace: paib-gpu
+  uid: 6c390e92-6150-41f2-98bd-d8e54c88e2de
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "1"
+        memory: 2Gi
+      requests:
+        cpu: "1"
+        memory: 2Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0004
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  creationTimestamp: null
+  name: openb-pod-0027-tuned-1
+  namespace: paib-gpu
+  uid: 64ebf9af-eda7-484a-a4e2-8ef6b4b8dc59
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "1"
+        memory: 2Gi
+      requests:
+        cpu: "1"
+        memory: 2Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  nodeSelector:
+    kubernetes.io/hostname: openb-node-0001
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-card-model: G3
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-milli: "1000"
+    simon/pod-unscheduled: "true"
+  creationTimestamp: null
+  name: openb-pod-0019
+  namespace: paib-gpu
+  uid: 3d1d3be8-baed-43d5-9104-970e405b567a
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "6"
+        memory: 8Gi
+      requests:
+        cpu: "6"
+        memory: 8Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-milli: "700"
+    simon/pod-unscheduled: "true"
+  creationTimestamp: null
+  name: openb-pod-0002-tuned-3
+  namespace: paib-gpu
+  uid: 86de8110-a614-4f5a-927b-e2111150c4e8
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "4"
+        memory: 16Gi
+      requests:
+        cpu: "4"
+        memory: 16Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-milli: "1000"
+    simon/pod-unscheduled: "true"
+  creationTimestamp: null
+  name: openb-pod-0010-tuned-5
+  namespace: paib-gpu
+  uid: 6d1fb946-c41a-4656-ba11-e84923819260
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "8"
+        memory: 16Gi
+      requests:
+        cpu: "8"
+        memory: 16Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-milli: "460"
+    simon/pod-unscheduled: "true"
+  creationTimestamp: null
+  name: openb-pod-0001-tuned-6
+  namespace: paib-gpu
+  uid: e55a2b9d-7cb9-4387-ae88-a8564b2bf66b
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "6"
+        memory: 4Gi
+      requests:
+        cpu: "6"
+        memory: 4Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-card-model: P100
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-milli: "1000"
+    simon/pod-unscheduled: "true"
+  creationTimestamp: null
+  name: openb-pod-0011-tuned-9
+  namespace: paib-gpu
+  uid: bafb60ed-0e98-4097-836a-458e2cb8442f
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "4"
+        memory: 8Gi
+      requests:
+        cpu: "4"
+        memory: 8Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-card-model: P100
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-milli: "1000"
+    simon/pod-unscheduled: "true"
+  creationTimestamp: null
+  name: openb-pod-0011-tuned-12
+  namespace: paib-gpu
+  uid: 365cf215-8cd5-4c07-b6c4-7898d52aa42f
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "4"
+        memory: 8Gi
+      requests:
+        cpu: "4"
+        memory: 8Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-card-model: G3
+    alibabacloud.com/gpu-count: "1"
+    alibabacloud.com/gpu-milli: "1000"
+    simon/pod-unscheduled: "true"
+  creationTimestamp: null
+  name: openb-pod-0019-tuned-13
+  namespace: paib-gpu
+  uid: 090e9785-de43-4594-8d8a-b29e38b35129
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "6"
+        memory: 8Gi
+      requests:
+        cpu: "6"
+        memory: 8Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    alibabacloud.com/gpu-card-model: V100M32
+    alibabacloud.com/gpu-count: "2"
+    alibabacloud.com/gpu-milli: "1000"
+    simon/pod-unscheduled: "true"
+  creationTimestamp: null
+  name: openb-pod-0004-tuned-14
+  namespace: paib-gpu
+  uid: 94c539ac-cda2-46d2-a418-7222dba89b58
+spec:
+  containers:
+  - image: tensorflow:latest
+    imagePullPolicy: Always
+    name: main
+    resources:
+      limits:
+        cpu: "8"
+        memory: 16Gi
+      requests:
+        cpu: "8"
+        memory: 16Gi
+    terminationMessagePolicy: FallbackToLogsOnError
+  dnsPolicy: Default
+  restartPolicy: OnFailure
+  schedulerName: simon-scheduler
+status: {}

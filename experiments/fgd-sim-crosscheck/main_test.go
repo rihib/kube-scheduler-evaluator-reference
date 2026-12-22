@@ -441,6 +441,30 @@ func TestConvert_WritesANameOrderRecordWhoseHeaderNamesTheSchedulerTheEvaluators
 	}
 }
 
+func TestConvert_WritesARecordWhoseHeaderNamesTheSchedulerTheEvaluatorsRecordHasForTheSchedulersThatBreakTiesAtRandom(t *testing.T) {
+	for _, c := range []struct{ scheduler, profile string }{
+		{"fgd-random-tie-break", "FGDRandomTieBreak"},
+		{"alibaba-random", "Random"},
+	} {
+		t.Run(c.scheduler, func(t *testing.T) {
+			out := t.TempDir()
+
+			code, stderr := convertSmallOf(t, c.scheduler, out)
+
+			if code != 0 {
+				t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr)
+			}
+			header := readJSONL(t, filepath.Join(out, "original-simulator-"+c.scheduler+".jsonl"))[0]
+			if got := nested(header, "scheduler", "profile"); got != c.profile {
+				t.Errorf("scheduler profile = %v, want %s", got, c.profile)
+			}
+			if got := nested(header, "scenario_id"); got != "scenario-fgd-sim-crosscheck-"+c.scheduler {
+				t.Errorf("scenario id = %v, want the one the evaluator's record has", got)
+			}
+		})
+	}
+}
+
 func TestConvert_RefusesALogTheRebuiltInputDoesNotMatch(t *testing.T) {
 	code, stderr := convertSmall(t, t.TempDir(), "--seed=1")
 
