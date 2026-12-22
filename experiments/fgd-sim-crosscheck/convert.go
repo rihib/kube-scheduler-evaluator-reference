@@ -13,8 +13,6 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator-reference/experiments/fgd-sim-crosscheck/original"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/experiments/fgd-sim-crosscheck/scenario"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/runner"
-	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabanameorder"
-	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabarandom"
 )
 
 const scenarioName = "fgd-sim-crosscheck"
@@ -45,19 +43,12 @@ type convertedSchedule struct {
 	Profile string `json:"profile"`
 }
 
-var convertibleProfiles = map[string]string{
-	"fgd":                 "FGD",
-	alibabanameorder.Name: alibabanameorder.Profile,
-	fgdRandomTieBreakName: fgdRandomTieBreakProfile,
-	alibabarandom.Name:    alibabarandom.Profile,
-}
-
 func runConvert(args []string, stderr io.Writer, referenceCommitProvider func() (string, error)) int {
 	fs := flag.NewFlagSet("fgd-sim-crosscheck convert", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var input inputFlags
 	input.register(fs)
-	scheduler := fs.String("scheduler", "fgd", "scheduler the original simulator was run with (fgd, alibaba-name-order, fgd-random-tie-break or alibaba-random)")
+	scheduler := fs.String("scheduler", "fgd", "scheduler the original simulator was run with (one of: "+convertibleNames()+")")
 	logPath := fs.String("log", "", "log the original simulator wrote")
 	snapshotPath := fs.String("snapshot", "", "pod-snapshot.yaml the original simulator wrote with -y")
 	originalCommit := fs.String("original-commit", "", "commit of the original simulator that was run")
@@ -65,9 +56,9 @@ func runConvert(args []string, stderr io.Writer, referenceCommitProvider func() 
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	profile, ok := convertibleProfiles[*scheduler]
+	profile, ok := convertibleProfiles()[*scheduler]
 	if !ok {
-		fmt.Fprintf(stderr, "convert: unknown scheduler %q (known: fgd, alibaba-name-order, fgd-random-tie-break, alibaba-random)\n", *scheduler)
+		fmt.Fprintf(stderr, "convert: unknown scheduler %q (known: %s)\n", *scheduler, convertibleNames())
 		return 2
 	}
 	for name, value := range map[string]string{"--log": *logPath, "--snapshot": *snapshotPath, "--original-commit": *originalCommit} {

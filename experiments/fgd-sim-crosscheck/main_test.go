@@ -445,6 +445,7 @@ func TestConvert_WritesARecordWhoseHeaderNamesTheSchedulerTheEvaluatorsRecordHas
 	for _, c := range []struct{ scheduler, profile string }{
 		{"fgd-random-tie-break", "FGDRandomTieBreak"},
 		{"alibaba-random", "Random"},
+		{"bestfit-random-tie-break", "BestFitRandomTieBreak"},
 	} {
 		t.Run(c.scheduler, func(t *testing.T) {
 			out := t.TempDir()

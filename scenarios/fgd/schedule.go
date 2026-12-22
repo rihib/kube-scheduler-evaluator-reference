@@ -45,6 +45,29 @@ func GPUShareRegistry(choose GPUChooser) frameworkruntime.Registry {
 	return gpuShareRegistry(choose, newPendingGPUAllocations())
 }
 
+// NodeScorer is the score plugin of a scheduler that scores a node from that node's
+// state and the Pod's request alone. Score returns ErrDoesNotFit for a request the node
+// cannot hold.
+type NodeScorer struct {
+	Name  string
+	Score func(node fragmentation.NodeState, req fragmentation.Request) (int64, error)
+	// Normalize, if set, rewrites the scores of all the nodes that fit a Pod in place,
+	// once they are scored.
+	Normalize func(scores []int64)
+}
+
+// GPUShareRegistryWithScorer registers GPUShareName, choosing the GPUs of a request with
+// choose, and scorer's plugin, which reads the GPUs GPUShareName has handed out but not
+// yet bound the same way GPUShareName does.
+func GPUShareRegistryWithScorer(choose GPUChooser, scorer NodeScorer) frameworkruntime.Registry {
+	pending := newPendingGPUAllocations()
+	registry := gpuShareRegistry(choose, pending)
+	registry[scorer.Name] = func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
+		return &nodeScorePlugin{handle: h, scorer: scorer, pending: pending}, nil
+	}
+	return registry
+}
+
 func gpuShareRegistry(choose GPUChooser, pending *pendingGPUAllocations) frameworkruntime.Registry {
 	return frameworkruntime.Registry{
 		GPUShareName: func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
