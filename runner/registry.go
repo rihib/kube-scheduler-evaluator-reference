@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabanameorder"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tetris"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
@@ -77,6 +78,18 @@ func FGDWithArrivals(options fgd.Options, arrivals Arrivals) Builder {
 			return Assembly{}, err
 		}
 		return KubeScheduler("FGD", name, registry, opts...), nil
+	}
+}
+
+// AlibabaNameOrder assembles the name-order scheduler. It is not in DefaultRegistry: it
+// only runs an input in Alibaba's shape (package alibabanameorder).
+func AlibabaNameOrder() Builder {
+	return func([]definition.Event, []adapter.Adapter) (Assembly, error) {
+		registry, opts, err := alibabanameorder.SchedulerOptions(alibabanameorder.Name)
+		if err != nil {
+			return Assembly{}, err
+		}
+		return KubeScheduler(alibabanameorder.Profile, alibabanameorder.Name, registry, opts...), nil
 	}
 }
 

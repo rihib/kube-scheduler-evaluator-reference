@@ -62,12 +62,23 @@ func (r Rule) Registry() frameworkruntime.Registry {
 	}
 }
 
+// ScorePlugins returns the score plugins that rank the nodes, along with the plugin named
+// primary, which outweighs them.
 func (r Rule) ScorePlugins(primary string) []schedulerapi.Plugin {
 	if !r.IsSet() {
 		return []schedulerapi.Plugin{{Name: primary, Weight: 1}}
 	}
+	return append([]schedulerapi.Plugin{{Name: primary, Weight: primaryWeight}}, r.RankPlugins()...)
+}
+
+// RankPlugins returns the score plugins that rank the nodes and nothing else, for a
+// scheduler that has no score of its own to break ties of. It returns none for an unset
+// Rule.
+func (r Rule) RankPlugins() []schedulerapi.Plugin {
+	if !r.IsSet() {
+		return nil
+	}
 	return []schedulerapi.Plugin{
-		{Name: primary, Weight: primaryWeight},
 		{Name: highName, Weight: highWeight},
 		{Name: lowName, Weight: lowWeight},
 	}

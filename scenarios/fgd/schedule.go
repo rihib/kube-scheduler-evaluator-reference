@@ -27,13 +27,12 @@ const (
 // they consult the same arrival task distribution.
 func Registry(dist fragmentation.Distribution, opts Options) frameworkruntime.Registry {
 	pending := newPendingGPUAllocations()
-	registry := frameworkruntime.Registry{
-		GPUShareName: func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
-			return &gpuSharePlugin{handle: h, dist: dist, pending: pending}, nil
-		},
-		FGDScoreName: func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
-			return &fgdScorePlugin{handle: h, dist: dist, pending: pending}, nil
-		},
+	registry := gpuShareRegistry(func(node fragmentation.NodeState, req fragmentation.Request) ([]int, error) {
+		_, gpuIndexes, err := ScoreAndGPUIndexes(node, req, dist)
+		return gpuIndexes, err
+	}, pending)
+	registry[FGDScoreName] = func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
+		return &fgdScorePlugin{handle: h, dist: dist, pending: pending}, nil
 	}
 	for name, factory := range opts.TieBreak.Registry() {
 		registry[name] = factory
@@ -41,14 +40,29 @@ func Registry(dist fragmentation.Distribution, opts Options) frameworkruntime.Re
 	return registry
 }
 
-func profile(schedulerName string, opts Options) (schedulerapi.KubeSchedulerProfile, error) {
+// GPUShareRegistry registers GPUShareName alone, choosing the GPUs of a request with choose.
+func GPUShareRegistry(choose GPUChooser) frameworkruntime.Registry {
+	return gpuShareRegistry(choose, newPendingGPUAllocations())
+}
+
+func gpuShareRegistry(choose GPUChooser, pending *pendingGPUAllocations) frameworkruntime.Registry {
+	return frameworkruntime.Registry{
+		GPUShareName: func(_ context.Context, _ apiruntime.Object, h framework.Handle) (framework.Plugin, error) {
+			return &gpuSharePlugin{handle: h, choose: choose, pending: pending}, nil
+		},
+	}
+}
+
+// GPUShareProfile is kube-scheduler's default profile on schedulerName with GPUShareName
+// added and the score plugins replaced by score.
+func GPUShareProfile(schedulerName string, score []schedulerapi.Plugin) (schedulerapi.KubeSchedulerProfile, error) {
 	// kube-scheduler's fully-defaulted default profile (schedulerlatest.Default, the same
 	// defaulting cmd/kube-scheduler applies to a KubeSchedulerConfiguration file —
 	// including the typed PluginConfig.Args every in-tree plugin that needs one
 	// requires, which scheduler.New does not fill in on its own).
 	cfg, err := schedulerlatest.Default()
 	if err != nil {
-		return schedulerapi.KubeSchedulerProfile{}, fmt.Errorf("fgd.profile: failed to build kube-scheduler's default configuration: %w", err)
+		return schedulerapi.KubeSchedulerProfile{}, fmt.Errorf("fgd.GPUShareProfile: failed to build kube-scheduler's default configuration: %w", err)
 	}
 	p := cfg.Profiles[0]
 	p.SchedulerName = schedulerName
@@ -56,7 +70,7 @@ func profile(schedulerName string, opts Options) (schedulerapi.KubeSchedulerProf
 	p.Plugins.Reserve.Enabled = append(p.Plugins.Reserve.Enabled, schedulerapi.Plugin{Name: GPUShareName})
 	p.Plugins.Score = schedulerapi.PluginSet{
 		Disabled: []schedulerapi.Plugin{{Name: "*"}},
-		Enabled:  opts.TieBreak.ScorePlugins(FGDScoreName),
+		Enabled:  score,
 	}
 	// DefaultBinder is enabled via MultiPoint, so it must be named here to keep it out of
 	// the expanded Bind list, or both binders would run (the first one to succeed wins,
@@ -72,7 +86,7 @@ func profile(schedulerName string, opts Options) (schedulerapi.KubeSchedulerProf
 // kube-scheduler on schedulerName, for the registry and options of a
 // definition.KubeSchedulerSpec.
 func SchedulerOptions(schedulerName string, dist fragmentation.Distribution, opts Options) (frameworkruntime.Registry, []scheduler.Option, error) {
-	p, err := profile(schedulerName, opts)
+	p, err := GPUShareProfile(schedulerName, opts.TieBreak.ScorePlugins(FGDScoreName))
 	if err != nil {
 		return nil, nil, err
 	}

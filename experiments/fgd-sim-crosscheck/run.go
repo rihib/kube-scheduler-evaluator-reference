@@ -11,6 +11,7 @@ import (
 	"github.com/pfnet/kube-scheduler-evaluator-reference/runner"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibabanameorder"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fgd"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/tiebreak"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
@@ -26,7 +27,7 @@ func runEvaluator(
 	fs.SetOutput(stderr)
 	var input inputFlags
 	input.register(fs)
-	schedulers := fs.String("schedulers", "fgd", "comma-separated names of the schedulers to run, in order")
+	schedulers := fs.String("schedulers", "fgd,"+alibabanameorder.Name, "comma-separated names of the schedulers to run, in order")
 	outDir := fs.String("out", "records", "directory each run's transition record is written to")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -56,6 +57,7 @@ func runEvaluator(
 		OutDir:               *outDir,
 		Identity:             scenario.Identity(inputID, input.params, scenario.EnvironmentEvaluator),
 		Adapters:             []adapter.Adapter{alibaba.Adapter{}},
+		ExtraSchedulers:      runner.Registry{alibabanameorder.Name: runner.AlibabaNameOrder()},
 		ConfiguredSchedulers: runner.Registry{"fgd": runner.FGDWithArrivals(fgd.Options{TieBreak: tiebreak.ByName()}, fgd.BaseRequestsFromEvents)},
 		UnschedulablePolicy:  definition.RejectUnschedulable,
 		RecordWriterFactory:  recordWriterFactory,
