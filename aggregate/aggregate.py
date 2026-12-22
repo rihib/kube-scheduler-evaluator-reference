@@ -437,6 +437,18 @@ def _parse_args(argv: list[str]):
         help="Folder with the share of placements decided by a tie, as cmd/tierate writes it: "
         "<environment>/<name-order scheduler profile>.csv. Without a file, the tie rate of that row is left empty.",
     )
+    parser.add_argument(
+        "--rank-dir",
+        default=None,
+        help="Folder with where each scheduler's choices stood in the name order of the nodes the Pod fitted on, "
+        "as cmd/namerank writes it: <environment>/<scheduler profile>.csv.",
+    )
+    parser.add_argument(
+        "--record-match",
+        default=None,
+        help="JSON file with, for each scheduler whose records of two environments were compared one by one, "
+        "how many were compared and matched and the first mismatch.",
+    )
     return parser.parse_args(argv)
 
 
@@ -620,9 +632,31 @@ def run(
     if tie_rates is None:
         return 1
 
+    ranks = _read_ranks(args.rank_dir, runs)
+    if ranks is None:
+        return 1
+
+    record_match = _read_record_match(args.record_match)
+    if record_match is None:
+        return 1
+
     writer = writer_factory(Path(args.output_dir))
     try:
-        writer.write_text("report.md", render_report(runs, report_text, seed=args.seed, machine=machine, tie_rates=tie_rates))
+        writer.write_text(
+            "report.md",
+            render_report(runs, report_text, seed=args.seed, machine=machine, tie_rates=tie_rates, ranks=ranks, record_match=record_match),
+        )
+        writer.write_text(
+            SEED_RESULT_FILE_NAME,
+            json.dumps(
+                build_seed_result(
+                    runs, report_text, {r.header.seed for _, r in records}, tie_rates=tie_rates, ranks=ranks, record_match=record_match
+                ),
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+        )
     except OSError as e:
         # Only a failure to write the files themselves is reported as "the report command
         # failed": a bug inside metrics computation propagates and crashes instead of being
@@ -1445,6 +1479,109 @@ def _read_tie_rates(
     return rates
 
 
+@dataclass(frozen=True)
+class RankSummary:
+    """Where a scheduler's choices stood in the name order of the nodes each Pod fitted on, 0 for the first and 1 for the last.
+    The median and the mean are None for a scheduler that placed nothing."""
+
+    placements: int
+    median: float | None
+    mean: float | None
+
+
+def _parse_rank_row(row: dict[str, str]) -> RankSummary:
+    placements = int(row["placements"])
+    median, mean = row["median_rank"], row["mean_rank"]
+    if placements == 0 and not median and not mean:
+        return RankSummary(0, None, None)
+    values = (float(median), float(mean))
+    if not all(0 <= value <= 1 for value in values):
+        raise ValueError(f"a rank is not between 0 and 1: median {median}, mean {mean}")
+    return RankSummary(placements, *values)
+
+
+def _read_ranks(rank_dir: str | None, runs: Sequence[RunMetrics]) -> dict[tuple[str, str], RankSummary] | None:
+    """The rank summary of each scheduler in each environment that has a file for it; None if a file cannot be read."""
+    ranks: dict[tuple[str, str], RankSummary] = {}
+    if rank_dir is None:
+        return ranks
+    if not Path(rank_dir).is_dir():
+        print(f"error: the rank folder {rank_dir} is not a folder", file=sys.stderr)
+        return None
+    for run in runs:
+        key = (run.environment, run.scheduler)
+        path = Path(rank_dir) / run.environment / f"{run.scheduler}.csv"
+        if key in ranks or not path.exists():
+            continue
+        try:
+            ranks[key] = _parse_rank_row(next(csv.DictReader(io.StringIO(path.read_text(encoding="utf-8")))))
+        except (OSError, UnicodeDecodeError, StopIteration, KeyError, TypeError, ValueError) as e:
+            print(f"error: failed to read the ranks from {path}: {e!r}", file=sys.stderr)
+            return None
+    return ranks
+
+
+def _render_ranks(runs: Sequence[RunMetrics], ranks: dict[tuple[str, str], RankSummary]) -> list[str]:
+    lines = ["## 名前の順の順位", "", "選んだノードが、そのPodが置けたノードを名前の順に並べたときのどこにあったか（0が先頭、1が最後）。", ""]
+    by_environment = _by_environment(runs)
+    for environment, by_scheduler in by_environment.items():
+        if len(by_environment) > 1:
+            lines += [f"### {environment}", ""]
+        lines += ["| スケジューラ | 配置の数 | 順位の中央値 | 順位の平均 |", "| --- | --- | --- | --- |"]
+        for scheduler in sorted(by_scheduler):
+            rank = ranks.get((environment, scheduler))
+            if rank is not None:
+                median = "" if rank.median is None else _format_optional(rank.median)
+                mean = "" if rank.mean is None else _format_optional(rank.mean)
+                lines.append(f"| {scheduler} | {rank.placements} | {median} | {mean} |")
+        lines.append("")
+    return lines
+
+
+@dataclass(frozen=True)
+class RecordMatch:
+    """How many records of one scheduler were compared between two environments and how many matched, with the first mismatch."""
+
+    compared: int
+    matched: int
+    first_mismatch: str
+
+
+def _parse_record_match(doc: object) -> dict[str, RecordMatch]:
+    if not isinstance(doc, dict):
+        raise TypeError("the top level is not an object of schedulers")
+    matches = {}
+    for name, v in doc.items():
+        match = RecordMatch(v["compared"], v["matched"], v["first_mismatch"])
+        if not (isinstance(match.compared, int) and isinstance(match.matched, int) and isinstance(match.first_mismatch, str)):
+            raise TypeError(f"{name}: compared and matched must be integers and first_mismatch a string")
+        if not 0 <= match.matched <= match.compared:
+            raise ValueError(f"{name}: matched {match.matched} is not between 0 and compared {match.compared}")
+        if match.matched < match.compared and not match.first_mismatch:
+            raise ValueError(f"{name}: some records did not match but first_mismatch is empty")
+        matches[name] = match
+    return matches
+
+
+def _read_record_match(path: str | None) -> dict[str, RecordMatch] | None:
+    """The match of each scheduler's records, from the JSON file of --record-match; None if it cannot be used."""
+    if path is None:
+        return {}
+    try:
+        return _parse_record_match(json.loads(Path(path).read_text(encoding="utf-8")))
+    except (OSError, UnicodeDecodeError, ValueError, KeyError, TypeError) as e:
+        print(f"error: failed to read the record match from {path}: {e!r}", file=sys.stderr)
+        return None
+
+
+def _render_record_match(matches: dict[str, RecordMatch]) -> list[str]:
+    lines = ["## 記録の一致", "", "| スケジューラ | 比べた記録の数 | 一致した記録の数 | 最初の食い違い |", "| --- | --- | --- | --- |"]
+    for scheduler in sorted(matches):
+        match = matches[scheduler]
+        lines.append(f"| {scheduler} | {match.compared} | {match.matched} | {match.first_mismatch or 'なし'} |")
+    return [*lines, ""]
+
+
 def _mean_over_iterations(row: MetricRow, by_iteration: dict[int, ExperimentMetrics]) -> float | None:
     return _mean_of_present([row.value_of(metrics) for metrics in by_iteration.values()])
 
@@ -1479,8 +1616,71 @@ def _render_tie_break(
     return lines
 
 
+def _rank_to_data(rank: RankSummary | None) -> dict | None:
+    return None if rank is None else {"placements": rank.placements, "median": rank.median, "mean": rank.mean}
+
+
+SEED_RESULT_FILE_NAME = "seed-result.json"
+SEED_RESULT_FORMAT = "seed-result/1"
+
+
+def build_seed_result(
+    runs: Sequence[RunMetrics],
+    text: ReportText,
+    seeds: set[str],
+    *,
+    tie_rates: dict[tuple[str, str], float],
+    ranks: dict[tuple[str, str], RankSummary],
+    record_match: dict[str, RecordMatch],
+) -> dict:
+    """The result of one seed as plain data: the seed the records were run with (None if they name more than one), and, for each
+    scheduler in each environment, its metrics averaged over the iterations, its tie rate and its ranks (None where there are none)."""
+    rows = [row for row in _metric_rows(runs, text.submission_point_percent) if text.metrics is None or row.origin_key in text.metrics]
+    environments: dict[str, dict[str, dict]] = {}
+    for environment, by_scheduler in _by_environment(runs).items():
+        environments[environment] = {
+            scheduler: {
+                "metrics": {row.key: _mean_over_iterations(row, by_iteration) for row in rows},
+                "tie_rate": tie_rates.get((environment, scheduler)),
+                "rank": _rank_to_data(ranks.get((environment, scheduler))),
+            }
+            for scheduler, by_iteration in sorted(by_scheduler.items())
+        }
+    result = {"format": SEED_RESULT_FORMAT, "seed": next(iter(seeds)) if len(seeds) == 1 else None, "environments": environments}
+    if text.tie_break is not None:
+        result["tie_break"] = _tie_break_to_data(runs, rows, text.tie_break)
+    result["record_match"] = {
+        name: {"compared": m.compared, "matched": m.matched, "first_mismatch": m.first_mismatch} for name, m in sorted(record_match.items())
+    }
+    return result
+
+
+def _tie_break_to_data(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], section: TieBreakSection) -> dict:
+    """For each pair, in each environment, the metric of the name-order scheduler and of the random one and how much worse the
+    random one is, each averaged over the iterations (None where a scheduler has no record or the metric was not measured)."""
+    row = next((row for row in rows if row.key == section.metric), None)
+    by_environment = _by_environment(runs)
+    pairs = []
+    for pair in section.pairs:
+        environments = {}
+        for environment, by_scheduler in by_environment.items():
+            name_order = _mean_over_iterations(row, by_scheduler.get(pair.name_order, {})) if row else None
+            random = _mean_over_iterations(row, by_scheduler.get(pair.random, {})) if row else None
+            harm = None if name_order is None or random is None else random - name_order
+            environments[environment] = {"name_order": name_order, "random": random, "harm": harm}
+        pairs.append({"name_order": pair.name_order, "random": pair.random, "environments": environments})
+    return {"metric": section.metric, "pairs": pairs}
+
+
 def render_report(
-    runs: Sequence[RunMetrics], text: ReportText, *, seed: int, machine: str = "", tie_rates: dict[tuple[str, str], float] | None = None
+    runs: Sequence[RunMetrics],
+    text: ReportText,
+    *,
+    seed: int,
+    machine: str = "",
+    tie_rates: dict[tuple[str, str], float] | None = None,
+    ranks: dict[tuple[str, str], RankSummary] | None = None,
+    record_match: dict[str, RecordMatch] | None = None,
 ) -> str:
     """Renders the report of runs, in any number of schedulers and iterations: every run's
     metrics, the difference between each pair of schedulers, and the comparisons and
@@ -1497,6 +1697,10 @@ def render_report(
     lines += _render_differences(ordered, shown, seed=seed)
     if text.tie_break:
         lines += _render_tie_break(ordered, rows, text.tie_break, seed=seed, tie_rates=tie_rates or {})
+    if ranks:
+        lines += _render_ranks(ordered, ranks)
+    if record_match:
+        lines += _render_record_match(record_match)
     if text.comparisons:
         lines += _render_comparisons(ordered, rows, text, seed=seed)
     if text.limitations:

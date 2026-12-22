@@ -37,7 +37,7 @@ func runScheduler(t *testing.T, scheduler, nodesYAML, podsYAML, seed, inflation 
 	code := run([]string{
 		"run", "--nodes=" + writeFile(t, "openb_nodes.yaml", nodesYAML), "--pods=" + writeFile(t, "openb_pods.yaml", podsYAML),
 		"--seed=" + seed, "--inflation=" + inflation, "--schedulers=" + scheduler,
-	}, &stdout, &stderr, store.factory, fakeCommit)
+	}, &stdout, &stderr, store.factory, fakeCommit, nil, nil)
 
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())

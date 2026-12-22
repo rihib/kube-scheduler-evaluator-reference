@@ -2268,5 +2268,255 @@ def test_run_accepts_a_tie_rate_of_exactly_zero_or_one(tmp_path: Path, tie_rate:
     assert f"| FGD | 2.0000 | 5.0000 | 3.0000 | {shown} |" in report
 
 
+# --- run: where each scheduler's choice stood in the name order of the nodes the Pod fitted on ---
+
+
+def _write_ranks(directory: Path, environment: str, profile: str, placements: str, median: str, mean: str) -> None:
+    (directory / environment).mkdir(parents=True, exist_ok=True)
+    (directory / environment / f"{profile}.csv").write_text(
+        f"placements,median_rank,mean_rank\n{placements},{median},{mean}\n", encoding="utf-8"
+    )
+
+
+def _rank_section_of(report: str) -> str:
+    return report.split("## 名前の順の順位")[1].split("\n## ")[0]
+
+
+def test_run_lists_the_name_order_rank_of_each_scheduler_that_has_a_rank_file_in_each_environment(tmp_path: Path) -> None:
+    ranks = tmp_path / "ranks"
+    _write_ranks(ranks, "evaluator", "FGD", "8334", "0.0164", "0.0475")
+    _write_ranks(ranks, "evaluator", "BestFit", "8334", "0.1", "0.2")
+    _write_ranks(ranks, "original-simulator", "FGD", "8334", "0.0164", "0.0475")
+    texts = _environment_texts(
+        ("evaluator", "FGD", 2),
+        ("evaluator", "BestFit", 3),
+        ("evaluator", "NameOrder", 4),
+        ("original-simulator", "FGD", 1),
+    )
+
+    report = _report_of(texts, "--rank-dir", str(ranks))
+
+    section = _rank_section_of(report)
+    evaluator = section.split("### evaluator")[1].split("### original-simulator")[0]
+    original = section.split("### original-simulator")[1]
+    assert "| スケジューラ | 配置の数 | 順位の中央値 | 順位の平均 |" in evaluator
+    assert "| FGD | 8334 | 0.0164 | 0.0475 |" in evaluator
+    assert "| BestFit | 8334 | 0.1000 | 0.2000 |" in evaluator
+    assert "NameOrder" not in evaluator
+    assert "| FGD | 8334 | 0.0164 | 0.0475 |" in original
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "placements,median_rank,mean_rank\n",
+        "placements,mean_rank\n10,0.5\n",
+        "placements,median_rank,mean_rank\nmany,0.5,0.5\n",
+        "placements,median_rank,mean_rank\n10,0.5,nan\n",
+        "placements,median_rank,mean_rank\n10,0.5,1.5\n",
+        "placements,median_rank,mean_rank\n10,-0.1,0.5\n",
+        "placements,median_rank,mean_rank\n10,,\n",
+    ],
+    ids=["no row", "no median column", "placements not a number", "not finite", "above 1", "below 0", "no ranks though it placed"],
+)
+def test_run_fails_without_writing_the_report_when_a_rank_file_is_not_one_the_report_can_use(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str
+) -> None:
+    ranks = tmp_path / "ranks"
+    _write_ranks(ranks, "evaluator", "FGD", "10", "0.5", "0.5")
+    bad = ranks / "evaluator" / "FGD.csv"
+    bad.write_text(content, encoding="utf-8")
+    writer = FakeReportWriter()
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--rank-dir", str(ranks)],
+        read_record_texts=lambda _: _environment_texts(("evaluator", "FGD", 2)),
+        writer_factory=lambda _: writer,
+    )
+
+    assert code == 1
+    assert "report.md" not in writer.texts
+    assert str(bad) in capsys.readouterr().err
+
+
+def test_run_fails_without_writing_the_report_when_the_rank_dir_does_not_exist(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    missing = tmp_path / "no-such-dir"
+    writer = FakeReportWriter()
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--rank-dir", str(missing)],
+        read_record_texts=lambda _: _environment_texts(("evaluator", "FGD", 2)),
+        writer_factory=lambda _: writer,
+    )
+
+    assert code == 1
+    assert "report.md" not in writer.texts
+    assert str(missing) in capsys.readouterr().err
+
+
+def test_run_leaves_the_ranks_empty_for_a_scheduler_that_placed_nothing(tmp_path: Path) -> None:
+    ranks = tmp_path / "ranks"
+    _write_ranks(ranks, "evaluator", "FGD", "0", "", "")
+
+    report = _report_of(_environment_texts(("evaluator", "FGD", 2)), "--rank-dir", str(ranks))
+
+    assert "| FGD | 0 |  |  |" in _rank_section_of(report)
+
+
+# --- run: whether the records of the two environments matched ---
+
+
+def _write_record_match(path: Path, **schedulers: dict) -> Path:
+    path.write_text(json.dumps(schedulers, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def _record_match_section_of(report: str) -> str:
+    return report.split("## 記録の一致")[1].split("\n## ")[0]
+
+
+def test_run_lists_how_many_records_of_each_scheduler_were_compared_and_matched_and_the_first_mismatch(tmp_path: Path) -> None:
+    record_match = _write_record_match(
+        tmp_path / "match.json",
+        FGD={"compared": 12079, "matched": 12079, "first_mismatch": ""},
+        BestFit={"compared": 12079, "matched": 12000, "first_mismatch": "record 13: node n1 != n2"},
+    )
+
+    report = _report_of(_environment_texts(("evaluator", "FGD", 2)), "--record-match", str(record_match))
+
+    section = _record_match_section_of(report)
+    assert "| スケジューラ | 比べた記録の数 | 一致した記録の数 | 最初の食い違い |" in section
+    assert "| BestFit | 12079 | 12000 | record 13: node n1 != n2 |" in section
+    assert "| FGD | 12079 | 12079 | なし |" in section
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not json",
+        "[]",
+        '{"FGD": {"compared": 10, "matched": 10}}',
+        '{"FGD": {"compared": "many", "matched": 10, "first_mismatch": ""}}',
+        '{"FGD": {"compared": 10, "matched": 11, "first_mismatch": ""}}',
+        '{"FGD": {"compared": 10, "matched": 9, "first_mismatch": ""}}',
+    ],
+    ids=["not json", "not an object", "no first_mismatch", "compared not a number", "matched above compared", "mismatch without a place"],
+)
+def test_run_fails_without_writing_the_report_when_the_record_match_file_is_not_one_the_report_can_use(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str
+) -> None:
+    bad = tmp_path / "match.json"
+    bad.write_text(content, encoding="utf-8")
+    writer = FakeReportWriter()
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--record-match", str(bad)],
+        read_record_texts=lambda _: _environment_texts(("evaluator", "FGD", 2)),
+        writer_factory=lambda _: writer,
+    )
+
+    assert code == 1
+    assert "report.md" not in writer.texts
+    assert str(bad) in capsys.readouterr().err
+
+
+def test_run_fails_without_writing_the_report_when_the_record_match_file_does_not_exist(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    missing = tmp_path / "no-such.json"
+    writer = FakeReportWriter()
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--record-match", str(missing)],
+        read_record_texts=lambda _: _environment_texts(("evaluator", "FGD", 2)),
+        writer_factory=lambda _: writer,
+    )
+
+    assert code == 1
+    assert "report.md" not in writer.texts
+    assert str(missing) in capsys.readouterr().err
+
+
+# --- run: the result of one seed, in a form another aggregation can read ---
+
+
+def _seed_result_of(texts: list[tuple[Path, str]], *extra_args: str) -> dict:
+    writer = FakeReportWriter()
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", *extra_args],
+        read_record_texts=lambda _: texts,
+        writer_factory=lambda _: writer,
+    )
+    assert code == 0
+    return json.loads(writer.texts["seed-result.json"])
+
+
+def test_run_writes_the_seed_of_the_records_and_the_metrics_of_each_scheduler_in_each_environment_as_json() -> None:
+    texts = _environment_texts(("evaluator", "FGD", 2), ("evaluator", "BestFit", 3), ("original-simulator", "FGD", 1))
+
+    result = _seed_result_of(texts)
+
+    assert result["seed"] == "seed-1"
+    assert result["environments"]["evaluator"]["FGD"]["metrics"]["wait_time_mean"] == 2.0
+    assert result["environments"]["evaluator"]["BestFit"]["metrics"]["wait_time_mean"] == 3.0
+    assert result["environments"]["original-simulator"]["FGD"]["metrics"]["wait_time_mean"] == 1.0
+
+
+def test_run_writes_a_null_seed_when_the_records_were_made_with_different_seeds() -> None:
+    texts = _environment_texts(("evaluator", "FGD", 2), ("evaluator", "BestFit", 3))
+    other = texts[1][1].replace('"seed":"seed-1"', '"seed":"seed-2"').replace('"seed": "seed-1"', '"seed": "seed-2"')
+    assert other != texts[1][1]
+
+    result = _seed_result_of([texts[0], (texts[1][0], other)])
+
+    assert result["seed"] is None
+
+
+def test_run_writes_the_tie_rate_and_the_rank_of_each_scheduler_that_has_them_and_null_for_the_others(tmp_path: Path) -> None:
+    report_text = _tie_break_report_text(tmp_path)
+    tie_rates = tmp_path / "tie-rates"
+    _write_tie_rates(tie_rates, "evaluator", "FGD", "0.8906")
+    ranks = tmp_path / "ranks"
+    _write_ranks(ranks, "evaluator", "FGD", "8334", "0.0164", "0.0475")
+    _write_ranks(ranks, "evaluator", "FGDRandomTieBreak", "0", "", "")
+    texts = _environment_texts(("evaluator", "FGD", 2), ("evaluator", "FGDRandomTieBreak", 5), ("original-simulator", "FGD", 1))
+
+    result = _seed_result_of(texts, "--report-text", str(report_text), "--tie-rate-dir", str(tie_rates), "--rank-dir", str(ranks))
+
+    fgd = result["environments"]["evaluator"]["FGD"]
+    assert fgd["tie_rate"] == 0.8906
+    assert fgd["rank"] == {"placements": 8334, "median": 0.0164, "mean": 0.0475}
+    assert result["environments"]["evaluator"]["FGDRandomTieBreak"]["tie_rate"] is None
+    assert result["environments"]["evaluator"]["FGDRandomTieBreak"]["rank"] == {"placements": 0, "median": None, "mean": None}
+    assert result["environments"]["original-simulator"]["FGD"]["tie_rate"] is None
+    assert result["environments"]["original-simulator"]["FGD"]["rank"] is None
+
+
+def test_run_writes_how_much_worse_each_pair_gets_in_each_environment_and_the_record_match(tmp_path: Path) -> None:
+    report_text = _tie_break_report_text(tmp_path)
+    record_match = _write_record_match(tmp_path / "match.json", FGD={"compared": 12079, "matched": 12079, "first_mismatch": ""})
+    texts = _environment_texts(
+        ("evaluator", "FGD", 2),
+        ("evaluator", "FGDRandomTieBreak", 5),
+        ("evaluator", "BestFit", 3),
+        ("evaluator", "BestFitRandomTieBreak", 4),
+        ("original-simulator", "FGD", 1),
+        ("original-simulator", "FGDRandomTieBreak", 6),
+    )
+
+    result = _seed_result_of(texts, "--report-text", str(report_text), "--record-match", str(record_match))
+
+    assert result["tie_break"]["metric"] == "wait_time_mean"
+    pairs = {pair["name_order"]: pair for pair in result["tie_break"]["pairs"]}
+    assert pairs["FGD"]["random"] == "FGDRandomTieBreak"
+    assert pairs["FGD"]["environments"] == {
+        "evaluator": {"name_order": 2.0, "random": 5.0, "harm": 3.0},
+        "original-simulator": {"name_order": 1.0, "random": 6.0, "harm": 5.0},
+    }
+    assert pairs["BestFit"]["environments"]["evaluator"] == {"name_order": 3.0, "random": 4.0, "harm": 1.0}
+    assert pairs["BestFit"]["environments"]["original-simulator"] == {"name_order": None, "random": None, "harm": None}
+    assert result["record_match"] == {"FGD": {"compared": 12079, "matched": 12079, "first_mismatch": ""}}
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
