@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/pfnet/kube-scheduler-evaluator-reference/internal/transitionlog"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fragmentation"
@@ -49,7 +50,7 @@ func (s *replayState) nodeOf(id string) *nodeState {
 	return n
 }
 
-func (s *replayState) apply(tr transitionLine) error {
+func (s *replayState) apply(tr transitionlog.Line) error {
 	handler, ok := replayHandlers[tr.Operation]
 	if !ok {
 		return nil
@@ -57,7 +58,7 @@ func (s *replayState) apply(tr transitionLine) error {
 	return handler(s, tr)
 }
 
-type replayHandler func(*replayState, transitionLine) error
+type replayHandler func(*replayState, transitionlog.Line) error
 
 var replayHandlers = map[string]replayHandler{
 	"register_node":   (*replayState).handleRegisterNode,
@@ -72,10 +73,10 @@ var replayHandlers = map[string]replayHandler{
 	"release":         (*replayState).handleRelease,
 }
 
-func (s *replayState) handleRegisterNode(tr transitionLine) error {
+func (s *replayState) handleRegisterNode(tr transitionlog.Line) error {
 	switch tr.State {
 	case "resource_capacity":
-		m, err := parseResourceMap(tr.After)
+		m, err := transitionlog.ParseResourceMap(tr.After)
 		if err != nil {
 			return fmt.Errorf("node %s: %w", tr.ComponentID, err)
 		}
@@ -92,12 +93,12 @@ func (s *replayState) handleRegisterNode(tr transitionLine) error {
 	return nil
 }
 
-func (s *replayState) handleDeregisterNode(tr transitionLine) error {
+func (s *replayState) handleDeregisterNode(tr transitionlog.Line) error {
 	delete(s.nodes, tr.ComponentID)
 	return nil
 }
 
-func (s *replayState) handleCreateTaskOrRecreate(tr transitionLine) error {
+func (s *replayState) handleCreateTaskOrRecreate(tr transitionlog.Line) error {
 	if tr.State != "instance_status" {
 		return nil
 	}
@@ -106,11 +107,11 @@ func (s *replayState) handleCreateTaskOrRecreate(tr transitionLine) error {
 	return nil
 }
 
-func (s *replayState) handleAssignNode(tr transitionLine) error {
+func (s *replayState) handleAssignNode(tr transitionlog.Line) error {
 	if tr.State != "allocated_resource" {
 		return nil
 	}
-	m, err := parseResourceMap(tr.After)
+	m, err := transitionlog.ParseResourceMap(tr.After)
 	if err != nil {
 		return fmt.Errorf("node %s: %w", tr.ComponentID, err)
 	}
@@ -121,13 +122,13 @@ func (s *replayState) handleAssignNode(tr transitionLine) error {
 	return nil
 }
 
-func (s *replayState) handleStopWaiting(tr transitionLine) error {
+func (s *replayState) handleStopWaiting(tr transitionlog.Line) error {
 	delete(s.pendingInstances, tr.ComponentID)
 	return nil
 }
 
-func (s *replayState) handleRelease(tr transitionLine) error {
-	m, err := parseResourceMap(tr.Before)
+func (s *replayState) handleRelease(tr transitionlog.Line) error {
+	m, err := transitionlog.ParseResourceMap(tr.Before)
 	if err != nil {
 		return fmt.Errorf("node %s: %w", tr.ComponentID, err)
 	}
@@ -138,7 +139,7 @@ func (s *replayState) handleRelease(tr transitionLine) error {
 	return nil
 }
 
-func requestOf(tr transitionLine) (fragmentation.Request, error) {
+func requestOf(tr transitionlog.Line) (fragmentation.Request, error) {
 	if tr.TaskImmutable == nil {
 		return fragmentation.Request{}, fmt.Errorf("task %s: the line that creates it carries no task_immutable", tr.TaskID)
 	}
@@ -167,7 +168,7 @@ func requestOf(tr transitionLine) (fragmentation.Request, error) {
 	return request, nil
 }
 
-func requestsOf(lines []transitionLine) (map[string]fragmentation.Request, []fragmentation.Request, error) {
+func requestsOf(lines []transitionlog.Line) (map[string]fragmentation.Request, []fragmentation.Request, error) {
 	byTask := map[string]fragmentation.Request{}
 	var arrivals []fragmentation.Request
 	for _, tr := range lines {
@@ -187,7 +188,7 @@ func requestsOf(lines []transitionLine) (map[string]fragmentation.Request, []fra
 }
 
 func buildFragmentationSeries(recordText string) ([]seriesRow, error) {
-	lines, err := parseTransitionLines(recordText)
+	lines, err := transitionlog.Parse(recordText)
 	if err != nil {
 		return nil, err
 	}
