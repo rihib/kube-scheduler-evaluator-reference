@@ -2059,5 +2059,214 @@ def test_run_fences_the_machine_with_more_backticks_than_its_text_has(tmp_path: 
     assert report.startswith("# 試験の報告\n\n## 流した計算機\n\n````text\ncpu: Apple M1\n```\nnote\n````\n")
 
 
+# --- run: how much worse the schedulers get when ties are split at random ---
+
+
+def _tie_break_section(**overrides) -> dict:
+    section = {
+        "intro": "名前順の割り方をやめたときの悪化を、スケジューラごとに見る。",
+        "metric": "wait_time_mean",
+        "pairs": [{"name_order": "FGD", "random": "FGDRandomTieBreak"}, {"name_order": "BestFit", "random": "BestFitRandomTieBreak"}],
+    }
+    section.update(overrides)
+    return section
+
+
+def _tie_break_report_text(tmp_path: Path, **section_overrides) -> Path:
+    return _write_report_text(tmp_path / "report.json", tie_break=_tie_break_section(**section_overrides))
+
+
+def _tie_break_section_of(report: str) -> str:
+    return report.split("## 同点を乱数で割ったときの悪化")[1].split("\n## ")[0]
+
+
+def test_run_gives_each_scheduler_its_name_order_value_its_random_value_and_how_much_worse_random_is(tmp_path: Path) -> None:
+    report_text = _tie_break_report_text(tmp_path)
+    texts = _environment_texts(
+        ("evaluator", "FGD", 2),
+        ("evaluator", "FGDRandomTieBreak", 5),
+        ("evaluator", "BestFit", 3),
+        ("evaluator", "BestFitRandomTieBreak", 4),
+    )
+
+    report = _report_of(texts, "--report-text", str(report_text))
+
+    section = _tie_break_section_of(report)
+    assert "名前順の割り方をやめたときの悪化を、スケジューラごとに見る。" in section
+    assert "| スケジューラ | 名前順 | 乱数 | 悪化の幅 | 同点の割合 |" in section
+    assert "| FGD | 2.0000 | 5.0000 | 3.0000 |  |" in section
+    assert "| BestFit | 3.0000 | 4.0000 | 1.0000 |  |" in section
+
+
+def _write_tie_rates(directory: Path, environment: str, profile: str, tie_rate: str) -> None:
+    (directory / environment).mkdir(parents=True, exist_ok=True)
+    (directory / environment / f"{profile}.csv").write_text(
+        f"scorer,placements,single_candidate_placements,tied_placements,tie_rate,median_top_scored_nodes\nFGDScore,10,0,9,{tie_rate},3\n",
+        encoding="utf-8",
+    )
+
+
+def test_run_puts_the_tie_rate_of_the_name_order_scheduler_in_the_same_row_in_the_environment_that_has_it(tmp_path: Path) -> None:
+    report_text = _tie_break_report_text(tmp_path)
+    tie_rates = tmp_path / "tie-rates"
+    _write_tie_rates(tie_rates, "evaluator", "FGD", "0.8906")
+    texts = _environment_texts(
+        ("evaluator", "FGD", 2),
+        ("evaluator", "FGDRandomTieBreak", 5),
+        ("evaluator", "BestFit", 3),
+        ("evaluator", "BestFitRandomTieBreak", 4),
+        ("original-simulator", "FGD", 1),
+        ("original-simulator", "FGDRandomTieBreak", 6),
+        ("original-simulator", "BestFit", 2),
+        ("original-simulator", "BestFitRandomTieBreak", 3),
+    )
+
+    report = _report_of(texts, "--report-text", str(report_text), "--tie-rate-dir", str(tie_rates))
+
+    section = _tie_break_section_of(report)
+    evaluator = section.split("### evaluator")[1].split("### original-simulator")[0]
+    original = section.split("### original-simulator")[1]
+    assert "| FGD | 2.0000 | 5.0000 | 3.0000 | 0.8906 |" in evaluator
+    assert "| BestFit | 3.0000 | 4.0000 | 1.0000 |  |" in evaluator
+    assert "| FGD | 1.0000 | 6.0000 | 5.0000 |  |" in original
+
+
+def test_run_says_n_a_for_a_scheduler_of_a_pair_that_has_no_record(tmp_path: Path) -> None:
+    report_text = _tie_break_report_text(tmp_path)
+    texts = _environment_texts(("evaluator", "FGD", 2), ("evaluator", "FGDRandomTieBreak", 5), ("evaluator", "BestFit", 3))
+
+    report = _report_of(texts, "--report-text", str(report_text))
+
+    section = _tie_break_section_of(report)
+    assert "| FGD | 2.0000 | 5.0000 | 3.0000 |  |" in section
+    assert "| BestFit | 3.0000 | n/a | n/a |  |" in section
+
+
+@pytest.mark.parametrize(
+    "tie_break",
+    [
+        "FGD",
+        {"pairs": []},
+        _tie_break_section(metric="wait_time"),
+        _tie_break_section(metric=3),
+        {"metric": "wait_time_mean"},
+        _tie_break_section(pairs="FGD"),
+        _tie_break_section(pairs=["FGD"]),
+        _tie_break_section(pairs=[{"name_order": "FGD"}]),
+        _tie_break_section(pairs=[{"name_order": "FGD", "random": 3}]),
+        _tie_break_section(intro=3),
+    ],
+    ids=[
+        "tie_break is not an object",
+        "no metric",
+        "unknown metric",
+        "metric is not a string",
+        "no pairs",
+        "pairs is not a list",
+        "a pair is not an object",
+        "a pair has no random",
+        "a pair names a scheduler that is not a string",
+        "intro is not a string",
+    ],
+)
+def test_run_fails_when_the_tie_break_of_the_report_text_is_not_one_the_report_can_use(
+    tmp_path: Path, tie_break: object, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _write_report_text(tmp_path / "report.json", tie_break=tie_break)
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--report-text", str(path)],
+        read_record_texts=lambda _: _run_texts(("FGD", 0, 5)),
+        writer_factory=lambda _: FakeReportWriter(),
+    )
+
+    assert code == 1
+    assert str(path) in capsys.readouterr().err
+
+
+def test_run_says_why_the_tie_break_metric_is_n_a_when_the_report_does_not_compute_it(tmp_path: Path) -> None:
+    report_text = _tie_break_report_text(tmp_path, metric="point_unallocatable_gpu_fraction")
+    texts = _environment_texts(("evaluator", "FGD", 2), ("evaluator", "FGDRandomTieBreak", 5))
+
+    report = _report_of(texts, "--report-text", str(report_text))
+
+    section = _tie_break_section_of(report)
+    assert "n/a（報告の文章に submission_point_percent が無いので、この指標は求めていない）" in section
+    assert "| FGD |" not in section
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "scorer,placements,single_candidate_placements,tied_placements,tie_rate,median_top_scored_nodes\n",
+        "scorer,placements\nFGDScore,10\n",
+        "scorer,tie_rate\nFGDScore,many\n",
+        "scorer,tie_rate\nFGDScore,nan\n",
+        "scorer,tie_rate\nFGDScore,1.5\n",
+        "scorer,tie_rate\nFGDScore,-0.1\n",
+    ],
+    ids=["no row", "no tie_rate column", "not a number", "not finite", "above 1", "below 0"],
+)
+def test_run_fails_without_writing_the_report_when_a_tie_rate_file_is_not_one_the_report_can_use(
+    tmp_path: Path, content: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    report_text = _tie_break_report_text(tmp_path)
+    tie_rates = tmp_path / "tie-rates"
+    _write_tie_rates(tie_rates, "evaluator", "FGD", "0.5")
+    bad = tie_rates / "evaluator" / "FGD.csv"
+    bad.write_text(content, encoding="utf-8")
+    writer = FakeReportWriter()
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--report-text", str(report_text), "--tie-rate-dir", str(tie_rates)],
+        read_record_texts=lambda _: _environment_texts(("evaluator", "FGD", 2), ("evaluator", "FGDRandomTieBreak", 5)),
+        writer_factory=lambda _: writer,
+    )
+
+    assert code == 1
+    assert "report.md" not in writer.texts
+    assert str(bad) in capsys.readouterr().err
+
+
+def test_run_warns_when_the_report_text_has_a_tie_break_but_no_tie_rate_dir_is_given(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    report_text = _tie_break_report_text(tmp_path)
+    texts = _environment_texts(("evaluator", "FGD", 2), ("evaluator", "FGDRandomTieBreak", 5))
+
+    report = _report_of(texts, "--report-text", str(report_text))
+
+    assert "| FGD | 2.0000 | 5.0000 | 3.0000 |  |" in report
+    assert "warning: --tie-rate-dir not given; the tie rates will be empty" in capsys.readouterr().err
+
+
+def test_run_fails_without_writing_the_report_when_the_tie_rate_dir_does_not_exist(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    report_text = _tie_break_report_text(tmp_path)
+    missing = tmp_path / "no-such-dir"
+    writer = FakeReportWriter()
+
+    code = aggregate.run(
+        ["--records-dir", "unused", "--output-dir", "unused", "--report-text", str(report_text), "--tie-rate-dir", str(missing)],
+        read_record_texts=lambda _: _environment_texts(("evaluator", "FGD", 2), ("evaluator", "FGDRandomTieBreak", 5)),
+        writer_factory=lambda _: writer,
+    )
+
+    assert code == 1
+    assert "report.md" not in writer.texts
+    assert str(missing) in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("tie_rate", "shown"), [("0", "0.0000"), ("1", "1.0000")], ids=["zero", "one"])
+def test_run_accepts_a_tie_rate_of_exactly_zero_or_one(tmp_path: Path, tie_rate: str, shown: str) -> None:
+    report_text = _tie_break_report_text(tmp_path)
+    tie_rates = tmp_path / "tie-rates"
+    _write_tie_rates(tie_rates, "evaluator", "FGD", tie_rate)
+    texts = _environment_texts(("evaluator", "FGD", 2), ("evaluator", "FGDRandomTieBreak", 5))
+
+    report = _report_of(texts, "--report-text", str(report_text), "--tie-rate-dir", str(tie_rates))
+
+    assert f"| FGD | 2.0000 | 5.0000 | 3.0000 | {shown} |" in report
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))

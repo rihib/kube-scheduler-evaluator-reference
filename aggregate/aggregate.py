@@ -431,6 +431,12 @@ def _parse_args(argv: list[str]):
         "where each metric comes from, the comparisons and the limitations. Without it, the report has "
         "a neutral title and neither comparisons nor limitations.",
     )
+    parser.add_argument(
+        "--tie-rate-dir",
+        default=None,
+        help="Folder with the share of placements decided by a tie, as cmd/tierate writes it: "
+        "<environment>/<name-order scheduler profile>.csv. Without a file, the tie rate of that row is left empty.",
+    )
     return parser.parse_args(argv)
 
 
@@ -599,6 +605,9 @@ def run(
             unavailable += " and point_fragmentation_rate"
         print(f"warning: --fragmentation-dir not given; {unavailable} will be n/a", file=sys.stderr)
 
+    if report_text.tie_break is not None and args.tie_rate_dir is None:
+        print("warning: --tie-rate-dir not given; the tie rates will be empty", file=sys.stderr)
+
     machine = _read_machine_text(args.records_dir)
     if machine is None:
         return 1
@@ -607,9 +616,13 @@ def run(
     if runs is None:
         return 1
 
+    tie_rates = _read_tie_rates(args.tie_rate_dir, runs, report_text.tie_break)
+    if tie_rates is None:
+        return 1
+
     writer = writer_factory(Path(args.output_dir))
     try:
-        writer.write_text("report.md", render_report(runs, report_text, seed=args.seed, machine=machine))
+        writer.write_text("report.md", render_report(runs, report_text, seed=args.seed, machine=machine, tie_rates=tie_rates))
     except OSError as e:
         # Only a failure to write the files themselves is reported as "the report command
         # failed": a bug inside metrics computation propagates and crashes instead of being
@@ -1148,6 +1161,23 @@ class Comparison:
 
 
 @dataclass(frozen=True)
+class TieBreakPair:
+    """A scheduler that splits ties by name and the one that splits them at random."""
+
+    name_order: str
+    random: str
+
+
+@dataclass(frozen=True)
+class TieBreakSection:
+    """The table of how much worse each scheduler gets when it splits ties at random."""
+
+    intro: str
+    metric: str
+    pairs: tuple[TieBreakPair, ...]
+
+
+@dataclass(frozen=True)
 class ReportText:
     """The text of a report that belongs to the experiment, not to the aggregation."""
 
@@ -1159,6 +1189,7 @@ class ReportText:
     limitations: tuple[str, ...]
     submission_point_percent: float | None = None
     metrics: tuple[str, ...] | None = None
+    tie_break: TieBreakSection | None = None
 
     @classmethod
     def neutral(cls) -> ReportText:
@@ -1197,10 +1228,29 @@ def _text_field(obj: dict, name: str, where: str) -> str:
     return value
 
 
+def _parse_tie_break(doc: object) -> TieBreakSection:
+    if not isinstance(doc, dict):
+        raise ValueError("'tie_break' is not an object")  # noqa: TRY004
+    intro = doc.get("intro", "")
+    if not isinstance(intro, str):
+        raise ValueError("'tie_break.intro' is not a string")  # noqa: TRY004
+    metric = _text_field(doc, "metric", "'tie_break'")
+    if not _is_comparison_metric_key(metric):
+        raise ValueError(f"not a metric of the report: {metric}")
+    pairs = doc.get("pairs")
+    if not isinstance(pairs, list) or not all(isinstance(pair, dict) for pair in pairs):
+        raise ValueError("'tie_break.pairs' is not a list of objects")
+    return TieBreakSection(
+        intro=intro,
+        metric=metric,
+        pairs=tuple(TieBreakPair(*(_text_field(pair, name, "a tie_break pair") for name in ("name_order", "random"))) for pair in pairs),
+    )
+
+
 def parse_report_text(text: str) -> ReportText:
     """Parses the JSON text of a report: {"title", "metric_origins", "comparisons":
     {"intro", "items": [{"id", "metric", "left", "right", "claim"}], "note"}, "limitations",
-    "submission_point_percent", "metrics"}.
+    "submission_point_percent", "metrics", "tie_break": {"intro", "metric", "pairs": [{"name_order", "random"}]}}.
     Only the title is required. Raises ValueError for anything else the report cannot use."""
     doc = json.loads(text)
     if not isinstance(doc, dict):
@@ -1241,6 +1291,8 @@ def parse_report_text(text: str) -> ReportText:
     limitations = doc.get("limitations", [])
     if not isinstance(limitations, list) or not all(isinstance(item, str) for item in limitations):
         raise ValueError("'limitations' is not a list of strings")
+    tie_break_doc = doc.get("tie_break")
+    tie_break = None if tie_break_doc is None else _parse_tie_break(tie_break_doc)
     return ReportText(
         title=title,
         metric_origins=dict(origins),
@@ -1250,6 +1302,7 @@ def parse_report_text(text: str) -> ReportText:
         limitations=tuple(limitations),
         submission_point_percent=percent,
         metrics=None if listed is None else tuple(listed),
+        tie_break=tie_break,
     )
 
 
@@ -1365,7 +1418,70 @@ def _render_comparisons(runs: Sequence[RunMetrics], rows: Sequence[MetricRow], t
     return lines
 
 
-def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int, machine: str = "") -> str:
+def _read_tie_rates(
+    tie_rate_dir: str | None, runs: Sequence[RunMetrics], section: TieBreakSection | None
+) -> dict[tuple[str, str], float] | None:
+    """The tie rate of each name-order scheduler of the section in each environment that has a file for it; None if a file cannot be read."""
+    rates: dict[tuple[str, str], float] = {}
+    if tie_rate_dir is None or section is None:
+        return rates
+    if not Path(tie_rate_dir).is_dir():
+        print(f"error: the tie rate folder {tie_rate_dir} is not a folder", file=sys.stderr)
+        return None
+    for environment in sorted({run.environment for run in runs}):
+        for pair in section.pairs:
+            path = Path(tie_rate_dir) / environment / f"{pair.name_order}.csv"
+            if not path.exists():
+                continue
+            try:
+                rate = float(next(csv.DictReader(io.StringIO(path.read_text(encoding="utf-8"))))["tie_rate"])
+            except (OSError, UnicodeDecodeError, StopIteration, KeyError, TypeError, ValueError) as e:
+                print(f"error: failed to read the tie rate from {path}: {e!r}", file=sys.stderr)
+                return None
+            if not 0 <= rate <= 1:
+                print(f"error: the tie rate in {path} is not between 0 and 1: {rate}", file=sys.stderr)
+                return None
+            rates[(environment, pair.name_order)] = rate
+    return rates
+
+
+def _mean_over_iterations(row: MetricRow, by_iteration: dict[int, ExperimentMetrics]) -> float | None:
+    return _mean_of_present([row.value_of(metrics) for metrics in by_iteration.values()])
+
+
+def _render_tie_break(
+    runs: Sequence[RunMetrics], rows: Sequence[MetricRow], section: TieBreakSection, *, seed: int, tie_rates: dict[tuple[str, str], float]
+) -> list[str]:
+    lines = ["## 同点を乱数で割ったときの悪化", ""]
+    if section.intro:
+        lines += [section.intro, ""]
+    row = next((row for row in rows if row.key == section.metric), None)
+    if row is None:
+        return [*lines, f"n/a（{_missing_row_reason(section.metric)}）", ""]
+    by_environment = _by_environment(runs)
+    for environment, by_scheduler in by_environment.items():
+        if len(by_environment) > 1:
+            lines += [f"### {environment}", ""]
+        lines += ["| スケジューラ | 名前順 | 乱数 | 悪化の幅 | 同点の割合 |", "| --- | --- | --- | --- | --- |"]
+        for pair in section.pairs:
+            name_order, random = by_scheduler.get(pair.name_order, {}), by_scheduler.get(pair.random, {})
+            diff = _difference(row, random, name_order, seed=seed)
+            tie_rate = tie_rates.get((environment, pair.name_order))
+            cells = [
+                pair.name_order,
+                _format_optional(_mean_over_iterations(row, name_order)),
+                _format_optional(_mean_over_iterations(row, random)),
+                _format_diff(diff) if diff else "n/a",
+                "" if tie_rate is None else _format_optional(tie_rate),
+            ]
+            lines.append(f"| {' | '.join(cells)} |")
+        lines.append("")
+    return lines
+
+
+def render_report(
+    runs: Sequence[RunMetrics], text: ReportText, *, seed: int, machine: str = "", tie_rates: dict[tuple[str, str], float] | None = None
+) -> str:
     """Renders the report of runs, in any number of schedulers and iterations: every run's
     metrics, the difference between each pair of schedulers, and the comparisons and
     limitations the experiment wrote."""
@@ -1379,6 +1495,8 @@ def render_report(runs: Sequence[RunMetrics], text: ReportText, *, seed: int, ma
         lines += ["## 流した計算機", "", f"{fence}text", machine.rstrip("\n"), fence, ""]
     lines += _render_metrics_table(ordered, shown, text)
     lines += _render_differences(ordered, shown, seed=seed)
+    if text.tie_break:
+        lines += _render_tie_break(ordered, rows, text.tie_break, seed=seed, tie_rates=tie_rates or {})
     if text.comparisons:
         lines += _render_comparisons(ordered, rows, text, seed=seed)
     if text.limitations:
