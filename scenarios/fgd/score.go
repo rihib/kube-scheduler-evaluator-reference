@@ -56,20 +56,30 @@ func ScoreAndGPUIndexes(node fragmentation.NodeState, req fragmentation.Request,
 		return bestScore, []int{bestIndex}, nil
 	}
 
-	idle := make([]int, 0, req.GPUCount)
+	idle, err := FirstIdleGPUs(node, req.GPUCount)
+	if err != nil {
+		return 0, nil, err
+	}
+	after := fragmentation.FragmentationAmount(placeOnGPUs(node, req, idle), dist)
+	return fragmentationScore(before, after), idle, nil
+}
+
+// FirstIdleGPUs returns the count GPUs of node with the smallest indexes that nobody
+// uses, or ErrDoesNotFit when node has fewer.
+func FirstIdleGPUs(node fragmentation.NodeState, count int) ([]int, error) {
+	idle := make([]int, 0, count)
 	for i, free := range node.GPUFreeMilli {
-		if len(idle) == req.GPUCount {
+		if len(idle) == count {
 			break
 		}
 		if free == gpuCapacityMilli {
 			idle = append(idle, i)
 		}
 	}
-	if len(idle) < req.GPUCount {
-		return 0, nil, ErrDoesNotFit
+	if len(idle) < count {
+		return nil, ErrDoesNotFit
 	}
-	after := fragmentation.FragmentationAmount(placeOnGPUs(node, req, idle), dist)
-	return fragmentationScore(before, after), idle, nil
+	return idle, nil
 }
 
 func fragmentationScore(before, after float64) int64 {

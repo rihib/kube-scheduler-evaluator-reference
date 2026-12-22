@@ -792,3 +792,17 @@ func TestRun_KeepsAPodNoNodeCanHoldWaitingWhenTheExperimentDoesNotChoose(t *test
 		t.Errorf("reject lines = %+v, want none", rejects)
 	}
 }
+
+func TestRun_TheAlibabaRandomSchedulerIsNotOneEveryExperimentCanChoose(t *testing.T) {
+	store := &fakeRecordStore{}
+	var stderr bytes.Buffer
+
+	code := Run(context.Background(), baseParams(store, &stderr, "alibaba-random"))
+
+	if code != 2 || len(store.runs) != 0 {
+		t.Errorf("exit code = %d, runs = %d, want 2 and no run (stderr: %s)", code, len(store.runs), stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "alibaba-random") {
+		t.Errorf("stderr = %q, want it to name alibaba-random", stderr.String())
+	}
+}

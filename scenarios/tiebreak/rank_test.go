@@ -42,7 +42,7 @@ func scoreFirstNodeOfCluster(t *testing.T, rule Rule, nodeCount int) []*framewor
 }
 
 func TestRule_RefusesToRankMoreNodesThanTheScoreItBreaksTiesOfCanOrder(t *testing.T) {
-	for name, rule := range map[string]Rule{"by seed": BySeed(7), "by name": ByName()} {
+	for name, rule := range map[string]Rule{"by seed": BySeed(7), "by name": ByName(), "by random": ByRandom(7)} {
 		for _, status := range scoreFirstNodeOfCluster(t, rule, 10001) {
 			if status.IsSuccess() {
 				t.Errorf("%s: scoring a cluster of 10001 nodes succeeded, want an error: the ranks of 10001 nodes add up to at least one score step, so the order of (score, rank) would break", name)
@@ -52,7 +52,7 @@ func TestRule_RefusesToRankMoreNodesThanTheScoreItBreaksTiesOfCanOrder(t *testin
 }
 
 func TestRule_RanksTenThousandNodes(t *testing.T) {
-	for name, rule := range map[string]Rule{"by seed": BySeed(7), "by name": ByName()} {
+	for name, rule := range map[string]Rule{"by seed": BySeed(7), "by name": ByName(), "by random": ByRandom(7)} {
 		for _, status := range scoreFirstNodeOfCluster(t, rule, 10000) {
 			if !status.IsSuccess() {
 				t.Errorf("%s: scoring a cluster of 10000 nodes failed with %v, want success: 10000 ranks still fit within one score step", name, status.AsError())
