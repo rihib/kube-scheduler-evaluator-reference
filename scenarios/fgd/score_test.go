@@ -127,3 +127,91 @@ func TestScoreAndGPUIndexes_CPUOnlyRequest_ScoresByTheFragmentationItsCPUCausesA
 		})
 	}
 }
+
+func originalLogDistribution() fragmentation.Distribution {
+	classes := []struct {
+		request fragmentation.Request
+		count   int
+	}{
+		{fragmentation.Request{MilliCPU: 3152, MilliGPU: 810, GPUCount: 1}, 1047},
+		{fragmentation.Request{MilliCPU: 11300, MilliGPU: 1000, GPUCount: 1}, 874},
+		{fragmentation.Request{MilliCPU: 11400, MilliGPU: 1000, GPUCount: 1}, 599},
+		{fragmentation.Request{MilliCPU: 3152, MilliGPU: 1000, GPUCount: 1}, 470},
+		{fragmentation.Request{MilliCPU: 11908, MilliGPU: 470, GPUCount: 1}, 388},
+		{fragmentation.Request{MilliCPU: 12500}, 366},
+		{fragmentation.Request{MilliCPU: 8000, MilliGPU: 470, GPUCount: 1}, 360},
+		{fragmentation.Request{MilliCPU: 12000, MilliGPU: 1000, GPUCount: 1}, 326},
+		{fragmentation.Request{MilliCPU: 32000}, 290},
+		{fragmentation.Request{MilliCPU: 18708, MilliGPU: 1000, GPUCount: 1}, 255},
+		{fragmentation.Request{MilliCPU: 11908, MilliGPU: 650, GPUCount: 1}, 237},
+		{fragmentation.Request{MilliCPU: 4000, MilliGPU: 320, GPUCount: 1}, 232},
+		{fragmentation.Request{MilliCPU: 9810, MilliGPU: 1000, GPUCount: 1}, 195},
+		{fragmentation.Request{MilliCPU: 8000}, 185},
+		{fragmentation.Request{MilliCPU: 8000, MilliGPU: 1000, GPUCount: 1}, 164},
+		{fragmentation.Request{MilliCPU: 4000, MilliGPU: 1000, GPUCount: 1}, 159},
+		{fragmentation.Request{MilliCPU: 15700, MilliGPU: 1000, GPUCount: 1}, 158},
+		{fragmentation.Request{MilliCPU: 11908, MilliGPU: 1000, GPUCount: 1}, 153},
+		{fragmentation.Request{MilliCPU: 16000, MilliGPU: 1000, GPUCount: 1}, 150},
+		{fragmentation.Request{MilliCPU: 4000, MilliGPU: 230, GPUCount: 1}, 122},
+		{fragmentation.Request{MilliCPU: 15400}, 120},
+		{fragmentation.Request{MilliCPU: 6000, MilliGPU: 460, GPUCount: 1}, 120},
+		{fragmentation.Request{MilliCPU: 16500}, 95},
+		{fragmentation.Request{MilliCPU: 14200, MilliGPU: 1000, GPUCount: 1}, 93},
+		{fragmentation.Request{MilliCPU: 24200, MilliGPU: 1000, GPUCount: 1}, 84},
+		{fragmentation.Request{MilliCPU: 3152, MilliGPU: 590, GPUCount: 1}, 75},
+		{fragmentation.Request{MilliCPU: 8000, MilliGPU: 320, GPUCount: 1}, 72},
+		{fragmentation.Request{MilliCPU: 4152, MilliGPU: 550, GPUCount: 1}, 72},
+		{fragmentation.Request{MilliCPU: 11900, MilliGPU: 1000, GPUCount: 1}, 55},
+		{fragmentation.Request{MilliCPU: 4000, MilliGPU: 160, GPUCount: 1}, 54},
+		{fragmentation.Request{MilliCPU: 4152, MilliGPU: 370, GPUCount: 1}, 45},
+		{fragmentation.Request{MilliCPU: 4000, MilliGPU: 220, GPUCount: 1}, 43},
+		{fragmentation.Request{MilliCPU: 8200, MilliGPU: 1000, GPUCount: 1}, 41},
+		{fragmentation.Request{MilliCPU: 15200, MilliGPU: 1000, GPUCount: 1}, 36},
+		{fragmentation.Request{MilliCPU: 4152, MilliGPU: 810, GPUCount: 1}, 31},
+	}
+	const allPods = 8152
+	var requests []fragmentation.Request
+	for _, c := range classes {
+		for range c.count {
+			requests = append(requests, c.request)
+		}
+	}
+	for cpu := int64(1); len(requests) < allPods; cpu++ {
+		requests = append(requests, fragmentation.Request{MilliCPU: cpu, MilliGPU: 1000, GPUCount: 1})
+	}
+	return fragmentation.BuildDistribution(requests)
+}
+
+func TestScoreAndGPUIndexes_CPUOnlyRequestOnNodesWithOnlyFragmentedGPUs_ScoresTheWayTheOriginalSimulatorLogged(t *testing.T) {
+	dist := originalLogDistribution()
+	req := fragmentation.Request{MilliCPU: 15400}
+
+	tests := []struct {
+		name string
+		node fragmentation.NodeState
+		want int64
+	}{
+		{"0305-openb-node-0484", fragmentation.NodeState{MilliCPUFree: 24992, GPUFreeMilli: []int64{190, 0, 190, 0, 0, 0, 190, 190}}, 49},
+		{"0306-openb-node-0793", fragmentation.NodeState{MilliCPUFree: 19930, GPUFreeMilli: []int64{60, 0, 0, 0, 0, 0, 190, 0}}, 50},
+	}
+	for _, tt := range tests {
+		score, _, err := ScoreAndGPUIndexes(tt.node, req, dist)
+		if err != nil {
+			t.Fatalf("%s: ScoreAndGPUIndexes() error = %v", tt.name, err)
+		}
+		if score != tt.want {
+			t.Errorf("%s: score = %d, want %d (the score the original simulator logged for pod openb-pod-3051 on this node)", tt.name, score, tt.want)
+		}
+	}
+}
+
+func TestFragmentationAmount_BucketsSummedInIndexOrder_EqualsTheOriginalSimulatorLoggedValue(t *testing.T) {
+	dist := originalLogDistribution()
+	node := fragmentation.NodeState{MilliCPUFree: 18684, GPUFreeMilli: []int64{0, 0, 0, 190, 0, 70, 190, 190}}
+
+	got := fragmentation.FragmentationAmount(node, dist)
+
+	if want := 636.03656966263179; got != want {
+		t.Errorf("FragmentationAmount = %.17g, want %.17g", got, want)
+	}
+}

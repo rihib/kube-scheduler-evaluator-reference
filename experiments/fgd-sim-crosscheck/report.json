@@ -1,0 +1,21 @@
+{
+  "title": "FGD の元のシミュレータと evaluator の記録の集計",
+  "metric_origins": {
+    "point_unallocatable_gpu_fraction": "FGDの論文",
+    "point_used_node_count": "FGDの論文",
+    "point_waiting_task_count": "FGDの論文",
+    "point_fragmentation_rate": "FGDの論文"
+  },
+  "submission_point_percent": 100,
+  "metrics": [
+    "point_unallocatable_gpu_fraction",
+    "point_used_node_count",
+    "point_waiting_task_count",
+    "point_fragmentation_rate"
+  ],
+  "limitations": [
+    "入力は FGD の公開の変換でできた openb_pod_list_default で、種は 42 の 1 本だけ。種による揺れは測っていない。",
+    "投入量100%の時点は、GPUの要求の累計がクラスタのGPUの容量の合計に届いた最初のタスクの作成の時刻で決める。付属の結果と照らす値は、元のシミュレータの割り当ての表を付属の結果と同じ規則（到着量を整数に丸めて100になる点の平均）で読んだもので、この時点の値とは求め方が違う。",
+    "置けないPodは拒否としていて、待っているタスクには数えない。"
+  ]
+}
