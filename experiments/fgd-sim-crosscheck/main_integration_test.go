@@ -474,4 +474,38 @@ func TestRun_SeedFlowsTwentyFourRunsInBothEnvironmentsAndWritesTheSeedsReportAnd
 			t.Errorf("the compressed kube-scheduler log of %s is missing: %v", name, err)
 		}
 	}
+	laySeedsSideBySide(t, repoRoot, filepath.Join(outDir, "report", "seed-result.json"))
+}
+
+func laySeedsSideBySide(t *testing.T, repoRoot, seed42 string) {
+	t.Helper()
+	content, err := os.ReadFile(seed42)
+	if err != nil {
+		t.Fatalf("failed to read %s: %v", seed42, err)
+	}
+	copyOfSeed42 := bytes.Replace(content, []byte(`"seed": "42"`), []byte(`"seed": "43"`), 1)
+	if bytes.Equal(copyOfSeed42, content) {
+		t.Fatalf("no seed to rewrite in %s:\n%s", seed42, content)
+	}
+	dir := t.TempDir()
+	seed43 := filepath.Join(dir, "seed-43-result.json")
+	if err := os.WriteFile(seed43, copyOfSeed42, 0o644); err != nil {
+		t.Fatalf("failed to write %s: %v", seed43, err)
+	}
+	summaryDir := filepath.Join(dir, "summary")
+	cmd := exec.Command("uv", "run", filepath.Join(repoRoot, "aggregate", "aggregate.py"), "seed-summary",
+		"--seed-result", seed42, "--seed-result", seed43, "--expected-seeds", "42,43", "--output-dir", summaryDir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("aggregate.py seed-summary failed: %v (output: %s)", err, out)
+	}
+	summary, err := os.ReadFile(filepath.Join(summaryDir, "seed-summary.md"))
+	if err != nil {
+		t.Fatalf("no seed-summary.md: %v", err)
+	}
+	if !regexp.MustCompile(`\| スケジューラ \| 42 \| 43 \| 平均 \| 最小 \| 最大 \|`).Match(summary) {
+		t.Errorf("the summary has no table of seeds 42 and 43 side by side:\n%s", summary)
+	}
+	if strings.Contains(string(summary), "欠けたシード") {
+		t.Errorf("the summary names a missing seed although both were given:\n%s", summary)
+	}
 }

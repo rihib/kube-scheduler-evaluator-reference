@@ -14,6 +14,7 @@ and internal/record/record.go.
 from __future__ import annotations
 
 import csv
+import functools
 import io
 import itertools
 import json
@@ -21,7 +22,7 @@ import math
 import re
 import statistics
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -575,7 +576,8 @@ def run(
     writer_factory: Callable[[Path], object] = FileReportWriter,
 ) -> int:
     """The report command: reads every record under --records-dir and writes the report
-    under --output-dir, for any number of schedulers and iterations.
+    under --output-dir, for any number of schedulers and iterations. With seed-summary as the
+    first argument, it lays the seed-result.json files of several seeds side by side instead.
 
     read_record_texts and writer_factory are injected so tests can pass Fakes; the
     defaults are the real file-based adapters. read_record_texts is deliberately thin (it
@@ -583,6 +585,8 @@ def run(
     module's own logic and always runs for real, never behind a Fake. The path travels
     with the text so a parse failure can say which file it came from.
     """
+    if argv[:1] == ["seed-summary"]:
+        return _run_seed_summary(argv[1:], writer_factory=writer_factory)
     if read_record_texts is None:
         read_record_texts = read_record_texts_from_folder
     args = _parse_args(argv)
@@ -662,6 +666,252 @@ def run(
         # failed": a bug inside metrics computation propagates and crashes instead of being
         # relabeled as an output-directory problem with no traceback.
         print(f"error: failed to write report to {args.output_dir}: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+SEED_SUMMARY_FILE_NAME = "seed-summary.md"
+
+
+def _parse_seed_summary_args(argv: list[str]):
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Lay the results of several seeds side by side.")
+    parser.add_argument("--seed-result", action="append", required=True, help="seed-result.json of one seed. Give it once per seed.")
+    parser.add_argument("--output-dir", required=True, help="Folder to write seed-summary.md into.")
+    parser.add_argument("--report-text", default=None, help="JSON file with the title and the limitations of the experiment, as run takes it.")
+    parser.add_argument(
+        "--expected-seeds", default=None, help="Comma-separated seeds that should have a result; the ones without one are named."
+    )
+    return parser.parse_args(argv)
+
+
+def _seed_order(seed: str) -> tuple[int, str]:
+    return (0, f"{int(seed):020d}") if seed.isdigit() else (1, seed)
+
+
+def _render_series(seeds: Sequence[str], series: dict[str, dict[str, list[float | None]]], excluded: Collection[str]) -> list[str]:
+    """One table per environment: a row per name with its value in each seed and the mean, minimum and maximum of the values present in the seeds that are not excluded."""
+    lines: list[str] = []
+    for environment in sorted(series):
+        lines += [
+            f"### {environment}",
+            "",
+            f"| スケジューラ | {' | '.join(seeds)} | 平均 | 最小 | 最大 |",
+            "| --- |" + " --- |" * (len(seeds) + 3),
+        ]
+        for name in sorted(series[environment]):
+            values = series[environment][name]
+            present = [v for seed, v in zip(seeds, values, strict=True) if v is not None and seed not in excluded]
+            cells = [
+                name,
+                *(_format_optional(v) for v in values),
+                _format_optional(_mean(present) if present else None),
+                _format_optional(min(present) if present else None),
+                _format_optional(max(present) if present else None),
+            ]
+            lines.append(f"| {' | '.join(cells)} |")
+        lines.append("")
+    return lines
+
+
+def _series(
+    results: Sequence[dict], cells_of: Callable[[dict], Iterable[tuple[str, str, float | None]]]
+) -> dict[str, dict[str, list[float | None]]]:
+    """The value of each (environment, name) in each seed, from the (environment, name, value) cells cells_of reads out of a
+    seed's result; a row with no value in any seed is left out."""
+    series: dict[str, dict[str, list[float | None]]] = {}
+    for index, result in enumerate(results):
+        for environment, name, value in cells_of(result):
+            series.setdefault(environment, {}).setdefault(name, [None] * len(results))[index] = value
+    return {
+        environment: {name: values for name, values in rows.items() if any(v is not None for v in values)}
+        for environment, rows in series.items()
+        if any(any(v is not None for v in values) for values in rows.values())
+    }
+
+
+def _scheduler_cells(result: dict, read: Callable[[dict], float | None]) -> Iterator[tuple[str, str, float | None]]:
+    for environment, by_scheduler in result["environments"].items():
+        for scheduler, entry in by_scheduler.items():
+            yield environment, scheduler, read(entry)
+
+
+def _harm_cells(result: dict) -> Iterator[tuple[str, str, float | None]]:
+    for pair in result["tie_break"]["pairs"]:
+        for environment, entry in pair["environments"].items():
+            yield environment, pair["name_order"], entry["harm"]
+
+
+def _metric_keys(results: Sequence[dict]) -> list[str]:
+    """The metrics to lay side by side: the one the tie break is measured in, or every metric the results have."""
+    tie_break = results[0].get("tie_break")
+    if tie_break:
+        return [tie_break["metric"]]
+    return sorted(
+        {
+            key
+            for result in results
+            for by_scheduler in result["environments"].values()
+            for entry in by_scheduler.values()
+            for key in entry["metrics"]
+        }
+    )
+
+
+def _metric_cells(result: dict, *, key: str) -> Iterator[tuple[str, str, float | None]]:
+    return _scheduler_cells(result, lambda entry: entry["metrics"].get(key))
+
+
+def _render_section(
+    title: str, seeds: Sequence[str], series: dict[str, dict[str, list[float | None]]], excluded: Collection[str]
+) -> list[str]:
+    return [f"## {title}", "", *_render_series(seeds, series, excluded)] if series else []
+
+
+def _is_mismatch(match: dict) -> bool:
+    return match["matched"] < match["compared"]
+
+
+def _mismatched_seeds(results: Sequence[dict]) -> list[str]:
+    return [result["seed"] for result in results if any(_is_mismatch(m) for m in result["record_match"].values())]
+
+
+def _match_cell(match: dict | None) -> str:
+    if match is None:
+        return ""
+    if not _is_mismatch(match):
+        return f"{match['matched']}/{match['compared']}"
+    return f"食い違い {match['matched']}/{match['compared']}: {match['first_mismatch']}"
+
+
+def _render_record_match_by_seed(results: Sequence[dict]) -> list[str]:
+    schedulers = sorted({name for result in results for name in result["record_match"]})
+    if not schedulers:
+        return []
+    lines = ["## 記録の一致", "", f"| シード | {' | '.join(schedulers)} |", "| --- |" + " --- |" * len(schedulers)]
+    for result in results:
+        lines.append(f"| {result['seed']} | {' | '.join(_match_cell(result['record_match'].get(name)) for name in schedulers)} |")
+    return [*lines, ""]
+
+
+def _render_seed_summary(results: Sequence[dict], missing: Sequence[str], text: ReportText | None) -> str:
+    seeds = [result["seed"] for result in results]
+    lines = [f"# {text.title if text else 'シードごとの結果'}", ""]
+    if missing:
+        lines += [f"欠けたシード: {', '.join(missing)}（結果が無い。残りのシードで平均・最小・最大を出した）", ""]
+    excluded = _mismatched_seeds(results)
+    if excluded:
+        lines += [f"平均・最小・最大に入れなかったシード: {', '.join(excluded)}（記録が食い違った。値は表に並べてある）", ""]
+    lines += _render_record_match_by_seed(results)
+    tie_break = results[0].get("tie_break")
+    metric_keys = _metric_keys(results)
+    for key in metric_keys:
+        series = _series(results, functools.partial(_metric_cells, key=key))
+        lines += _render_section(key, seeds, series, excluded)
+    if tie_break:
+        lines += _render_section("同点を乱数で割ったときの悪化の幅", seeds, _series(results, _harm_cells), excluded)
+    ranks = _series(results, lambda result: _scheduler_cells(result, lambda entry: (entry["rank"] or {}).get("mean")))
+    lines += _render_section("名前の順位の平均", seeds, ranks, excluded)
+    ties = _series(results, lambda result: _scheduler_cells(result, lambda entry: entry["tie_rate"]))
+    lines += _render_section("同点の割合", seeds, ties, excluded)
+    if text and text.limitations:
+        lines += ["## 結果の限界", "", *(f"- {item}" for item in text.limitations), ""]
+    return "\n".join(lines)
+
+
+def _check_seed_result_shape(doc: dict) -> None:
+    """Raises ValueError unless doc has the parts the summary reads, in the shape it reads them."""
+    environments = doc.get("environments")
+    if not isinstance(environments, dict) or not all(
+        isinstance(by_scheduler, dict)
+        and all(
+            isinstance(entry, dict) and isinstance(entry.get("metrics"), dict) and "tie_rate" in entry and "rank" in entry
+            for entry in by_scheduler.values()
+        )
+        for by_scheduler in environments.values()
+    ):
+        raise ValueError("'environments' is not an object of schedulers with metrics, tie_rate and rank")
+    record_match = doc.get("record_match")
+    if not isinstance(record_match, dict) or not all(
+        isinstance(match, dict) and {"compared", "matched", "first_mismatch"} <= match.keys() for match in record_match.values()
+    ):
+        raise ValueError("'record_match' is not an object of matches with compared, matched and first_mismatch")
+    tie_break = doc.get("tie_break")
+    if tie_break is not None and not (
+        isinstance(tie_break, dict)
+        and isinstance(tie_break.get("metric"), str)
+        and isinstance(tie_break.get("pairs"), list)
+        and all(
+            isinstance(pair, dict)
+            and isinstance(pair.get("name_order"), str)
+            and isinstance(pair.get("environments"), dict)
+            and all(isinstance(entry, dict) and "harm" in entry for entry in pair["environments"].values())
+            for pair in tie_break["pairs"]
+        )
+    ):
+        raise ValueError("'tie_break' is not an object with a metric and pairs with name_order and the harm in each environment")
+
+
+def _read_seed_result(path: str) -> dict | None:
+    """The seed-result.json at path; None (after saying why on stderr) if it cannot be read or is not of one seed."""
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not isinstance(doc, dict) or doc.get("format") != SEED_RESULT_FORMAT:
+            raise ValueError(f"not a {SEED_RESULT_FORMAT} file")
+        if not isinstance(doc.get("seed"), str):
+            raise ValueError("the result is not of exactly one seed")  # noqa: TRY004
+        _check_seed_result_shape(doc)
+    except (OSError, UnicodeDecodeError, ValueError) as e:
+        print(f"error: failed to read the seed result from {path}: {e!r}", file=sys.stderr)
+        return None
+    return doc
+
+
+def _tie_break_measure(doc: dict) -> str | None:
+    tie_break = doc.get("tie_break")
+    return None if tie_break is None else tie_break["metric"]
+
+
+def _read_seed_results(paths: Sequence[str]) -> list[dict] | None:
+    read = [(path, _read_seed_result(path)) for path in paths]
+    if any(result is None for _, result in read):
+        return None
+    seen: set[str] = set()
+    for _, result in read:
+        if result["seed"] in seen:
+            print(f"error: two results are of seed {result['seed']}", file=sys.stderr)
+            return None
+        seen.add(result["seed"])
+    ordered = sorted(read, key=lambda item: _seed_order(item[1]["seed"]))
+    first_path, first = ordered[0]
+    for path, result in ordered[1:]:
+        if _tie_break_measure(result) != _tie_break_measure(first):
+            print(
+                f"error: {path} (seed {result['seed']}) and {first_path} (seed {first['seed']}) differ in whether and in which metric "
+                "the tie break was measured",
+                file=sys.stderr,
+            )
+            return None
+    return [result for _, result in ordered]
+
+
+def _run_seed_summary(argv: list[str], *, writer_factory: Callable[[Path], object]) -> int:
+    """The seed summary command: reads the seed-result.json of each seed given with --seed-result and writes
+    seed-summary.md under --output-dir."""
+    args = _parse_seed_summary_args(argv)
+    results = _read_seed_results(args.seed_result)
+    if results is None:
+        return 1
+    text = None if args.report_text is None else _read_report_text(args.report_text)
+    if args.report_text is not None and text is None:
+        return 1
+    expected = sorted(filter(None, (seed.strip() for seed in (args.expected_seeds or "").split(","))), key=_seed_order)
+    missing = [seed for seed in expected if seed not in {result["seed"] for result in results}]
+    try:
+        writer_factory(Path(args.output_dir)).write_text(SEED_SUMMARY_FILE_NAME, _render_seed_summary(results, missing, text))
+    except OSError as e:
+        print(f"error: failed to write the seed summary to {args.output_dir}: {e}", file=sys.stderr)
         return 1
     return 0
 

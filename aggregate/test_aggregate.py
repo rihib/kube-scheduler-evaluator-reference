@@ -2518,5 +2518,327 @@ def test_run_writes_how_much_worse_each_pair_gets_in_each_environment_and_the_re
     assert result["record_match"] == {"FGD": {"compared": 12079, "matched": 12079, "first_mismatch": ""}}
 
 
+# --- run with seed-summary: the results of several seeds side by side ---
+
+
+# --- run with seed-summary: the results of several seeds side by side ---
+
+
+def _env_result(**schedulers: dict) -> dict:
+    return {name: {"metrics": {"m": value}, "tie_rate": None, "rank": None} for name, value in schedulers.items()}
+
+
+def _seed_result_doc(seed: str | None, environments: dict, **extra) -> dict:
+    return {"format": "seed-result/1", "seed": seed, "environments": environments, "record_match": {}, **extra}
+
+
+def _write_seed_result(directory: Path, doc: dict) -> str:
+    path = directory / f"result-{doc['seed']}-{len(list(directory.iterdir()))}.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return str(path)
+
+
+def _summary_of(tmp_path: Path, docs: list[dict], *extra_args: str) -> str:
+    args = ["--output-dir", "unused", *extra_args]
+    for doc in docs:
+        args += ["--seed-result", _write_seed_result(tmp_path, doc)]
+    writer = FakeReportWriter()
+    code = aggregate.run(["seed-summary", *args], writer_factory=lambda _: writer)
+    assert code == 0
+    return writer.texts["seed-summary.md"]
+
+
+def test_run_seed_summary_lists_each_schedulers_value_in_each_seed_with_the_mean_the_minimum_and_the_maximum(tmp_path: Path) -> None:
+    docs = [
+        _seed_result_doc("43", {"evaluator": _env_result(FGD=0.07)}),
+        _seed_result_doc("42", {"evaluator": _env_result(FGD=0.05)}),
+    ]
+
+    summary = _summary_of(tmp_path, docs)
+
+    assert "| スケジューラ | 42 | 43 | 平均 | 最小 | 最大 |" in summary
+    assert "| FGD | 0.0500 | 0.0700 | 0.0600 | 0.0500 | 0.0700 |" in summary
+
+
+def _tie_break_of(metric: str, *pairs: tuple[str, str, dict[str, float]]) -> dict:
+    return {
+        "metric": metric,
+        "pairs": [
+            {"name_order": name_order, "random": random, "environments": {env: {"harm": harm} for env, harm in harms.items()}}
+            for name_order, random, harms in pairs
+        ],
+    }
+
+
+def test_run_seed_summary_lists_only_the_metric_the_tie_break_is_measured_in_and_how_much_worse_each_pair_gets_in_each_seed(
+    tmp_path: Path,
+) -> None:
+    def doc(seed: str, harm: float) -> dict:
+        environments = {"evaluator": {"FGD": {"metrics": {"m": 0.05, "other": 7.0}, "tie_rate": None, "rank": None}}}
+        return _seed_result_doc(seed, environments, tie_break=_tie_break_of("m", ("FGD", "FGDRandomTieBreak", {"evaluator": harm})))
+
+    summary = _summary_of(tmp_path, [doc("42", 0.05), doc("43", 0.03)])
+
+    assert "## other" not in summary
+    harm = summary.split("## 同点を乱数で割ったときの悪化の幅")[1]
+    assert "| スケジューラ | 42 | 43 | 平均 | 最小 | 最大 |" in harm
+    assert "| FGD | 0.0500 | 0.0300 | 0.0400 | 0.0300 | 0.0500 |" in harm
+
+
+def test_run_seed_summary_lists_the_mean_name_rank_and_the_tie_rate_of_each_scheduler_in_each_seed(tmp_path: Path) -> None:
+    def doc(seed: str, rank_mean: float | None, tie_rate: float | None) -> dict:
+        rank = None if rank_mean is None else {"placements": 10, "median": 0.0, "mean": rank_mean}
+        environments = {
+            "evaluator": {"FGD": {"metrics": {"m": 0.05}, "tie_rate": tie_rate, "rank": rank}, **_env_result(FGDRandomTieBreak=0.1)}
+        }
+        return _seed_result_doc(seed, environments)
+
+    summary = _summary_of(tmp_path, [doc("42", 0.04, 0.8), doc("43", 0.06, 0.9), doc("44", None, None)])
+
+    ranks = summary.split("## 名前の順位の平均")[1].split("\n## ")[0]
+    assert "| FGD | 0.0400 | 0.0600 | n/a | 0.0500 | 0.0400 | 0.0600 |" in ranks
+    ties = summary.split("## 同点の割合")[1].split("\n## ")[0]
+    assert "| FGD | 0.8000 | 0.9000 | n/a | 0.8500 | 0.8000 | 0.9000 |" in ties
+    assert "FGDRandomTieBreak" not in ranks
+    assert "FGDRandomTieBreak" not in ties
+
+
+def _matches(**schedulers: tuple[int, int]) -> dict:
+    return {
+        name: {"compared": c, "matched": k, "first_mismatch": "" if c == k else "record 13: node n1 != n2"}
+        for name, (c, k) in schedulers.items()
+    }
+
+
+def test_run_seed_summary_lists_the_record_match_of_each_seed_and_leaves_a_mismatched_seed_out_of_the_mean_the_minimum_and_the_maximum(
+    tmp_path: Path,
+) -> None:
+    docs = [
+        _seed_result_doc("42", {"evaluator": _env_result(FGD=0.05)}, record_match=_matches(FGD=(100, 100))),
+        _seed_result_doc("43", {"evaluator": _env_result(FGD=0.90)}, record_match=_matches(FGD=(100, 99))),
+        _seed_result_doc("44", {"evaluator": _env_result(FGD=0.07)}, record_match=_matches(FGD=(100, 100))),
+    ]
+
+    summary = _summary_of(tmp_path, docs)
+
+    match = summary.split("## 記録の一致")[1].split("\n## ")[0]
+    assert "| シード | FGD |" in match
+    assert "| 42 | 100/100 |" in match
+    assert "| 43 | 食い違い 99/100: record 13: node n1 != n2 |" in match
+    assert "| FGD | 0.0500 | 0.9000 | 0.0700 | 0.0600 | 0.0500 | 0.0700 |" in summary
+    assert "平均・最小・最大に入れなかったシード: 43" in summary
+
+
+def test_run_seed_summary_leaves_the_mean_the_minimum_and_the_maximum_empty_when_every_seed_of_a_row_is_left_out(tmp_path: Path) -> None:
+    docs = [_seed_result_doc("42", {"evaluator": _env_result(FGD=0.9)}, record_match=_matches(FGD=(100, 99)))]
+
+    summary = _summary_of(tmp_path, docs)
+
+    assert "| FGD | 0.9000 | n/a | n/a | n/a |" in summary
+
+
+def test_run_seed_summary_orders_the_seeds_by_number_not_by_text(tmp_path: Path) -> None:
+    docs = [_seed_result_doc(seed, {"evaluator": _env_result(FGD=0.05)}) for seed in ("10", "9")]
+
+    summary = _summary_of(tmp_path, docs)
+
+    assert "| スケジューラ | 9 | 10 | 平均 | 最小 | 最大 |" in summary
+
+
+_GOOD_SEED_RESULT = _seed_result_doc("42", {"evaluator": _env_result(FGD=0.05)})
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["not json", json.dumps({**_GOOD_SEED_RESULT, "format": "seed-result/2"}), json.dumps({**_GOOD_SEED_RESULT, "seed": None}), None],
+    ids=["not json", "other format", "no single seed", "no such file"],
+)
+def test_run_seed_summary_fails_without_writing_the_summary_when_a_result_is_not_one_the_summary_can_use(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str | None
+) -> None:
+    bad = tmp_path / "bad.json"
+    if content is not None:
+        bad.write_text(content, encoding="utf-8")
+    good = _write_seed_result(tmp_path, _seed_result_doc("43", {"evaluator": _env_result(FGD=0.05)}))
+    writer = FakeReportWriter()
+
+    code = aggregate.run(
+        ["seed-summary", "--output-dir", "unused", "--seed-result", good, "--seed-result", str(bad)], writer_factory=lambda _: writer
+    )
+
+    assert code == 1
+    assert "seed-summary.md" not in writer.texts
+    assert str(bad) in capsys.readouterr().err
+
+
+def test_run_seed_summary_fails_without_writing_the_summary_when_two_results_are_of_the_same_seed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    doc = _seed_result_doc("42", {"evaluator": _env_result(FGD=0.05)})
+    writer = FakeReportWriter()
+
+    code = aggregate.run(
+        [
+            "seed-summary",
+            "--output-dir",
+            "unused",
+            "--seed-result",
+            _write_seed_result(tmp_path, doc),
+            "--seed-result",
+            _write_seed_result(tmp_path, doc),
+        ],
+        writer_factory=lambda _: writer,
+    )
+
+    assert code == 1
+    assert "seed-summary.md" not in writer.texts
+    assert "42" in capsys.readouterr().err
+
+
+def _fails_naming(tmp_path: Path, capsys: pytest.CaptureFixture[str], docs: list[dict]) -> None:
+    paths = [_write_seed_result(tmp_path, doc) for doc in docs]
+    writer = FakeReportWriter()
+
+    code = aggregate.run(
+        ["seed-summary", "--output-dir", "unused", *(arg for path in paths for arg in ("--seed-result", path))],
+        writer_factory=lambda _: writer,
+    )
+
+    assert code == 1
+    assert "seed-summary.md" not in writer.texts
+    assert paths[-1] in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "remove",
+    ["environments", "record_match"],
+    ids=["no environments", "no record_match"],
+)
+def test_run_seed_summary_fails_naming_the_file_when_a_result_lacks_a_part_the_summary_reads(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], remove: str
+) -> None:
+    bad = _seed_result_doc("43", {"evaluator": _env_result(FGD=0.05)})
+    del bad[remove]
+
+    _fails_naming(tmp_path, capsys, [_seed_result_doc("42", {"evaluator": _env_result(FGD=0.05)}), bad])
+
+
+def test_run_seed_summary_fails_naming_the_file_when_the_tie_break_of_a_result_has_no_pairs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = _seed_result_doc("43", {"evaluator": _env_result(FGD=0.05)}, tie_break={"metric": "m"})
+
+    _fails_naming(tmp_path, capsys, [_seed_result_doc("42", {"evaluator": _env_result(FGD=0.05)}), bad])
+
+
+def _with_tie_break(seed: str, metric: str | None) -> dict:
+    extra = {} if metric is None else {"tie_break": _tie_break_of(metric, ("FGD", "FGDRandomTieBreak", {"evaluator": 0.05}))}
+    return _seed_result_doc(seed, {"evaluator": _env_result(FGD=0.05)}, **extra)
+
+
+@pytest.mark.parametrize(
+    ("lower", "higher"),
+    [("m", None), (None, "m"), ("m", "other")],
+    ids=["the later seed has none", "the earlier seed has none", "different metrics"],
+)
+def test_run_seed_summary_fails_naming_the_file_when_the_seeds_disagree_on_how_the_tie_break_was_measured(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], lower: str | None, higher: str | None
+) -> None:
+    _fails_naming(tmp_path, capsys, [_with_tie_break("42", lower), _with_tie_break("43", higher)])
+
+
+def test_run_seed_summary_names_the_expected_seeds_that_have_no_result_and_takes_the_mean_of_the_rest(tmp_path: Path) -> None:
+    docs = [_seed_result_doc(seed, {"evaluator": _env_result(FGD=value)}) for seed, value in (("42", 0.05), ("44", 0.07))]
+
+    summary = _summary_of(tmp_path, docs, "--expected-seeds", "42,43,44")
+
+    assert "欠けたシード: 43" in summary
+    assert "| FGD | 0.0500 | 0.0700 | 0.0600 | 0.0500 | 0.0700 |" in summary
+
+
+def test_run_seed_summary_does_not_mention_missing_seeds_when_every_expected_seed_has_a_result(tmp_path: Path) -> None:
+    docs = [_seed_result_doc(seed, {"evaluator": _env_result(FGD=0.05)}) for seed in ("42", "43")]
+
+    summary = _summary_of(tmp_path, docs, "--expected-seeds", "42,43")
+
+    assert "欠けた" not in summary
+
+
+def test_run_seed_summary_takes_the_title_and_the_limitations_from_the_report_text(tmp_path: Path) -> None:
+    report_text = tmp_path / "report.json"
+    report_text.write_text(json.dumps({"title": "10 本のシードの結果", "limitations": ["入力は 1 つの変換でできた。"]}), encoding="utf-8")
+
+    summary = _summary_of(tmp_path, [_seed_result_doc("42", {"evaluator": _env_result(FGD=0.05)})], "--report-text", str(report_text))
+
+    assert summary.startswith("# 10 本のシードの結果\n")
+    assert "## 結果の限界\n\n- 入力は 1 つの変換でできた。" in summary
+
+
+class _FailingWriter:
+    def write_text(self, relpath: str, content: str) -> None:
+        raise OSError("disk full")
+
+
+def test_run_seed_summary_fails_saying_where_it_could_not_write_when_the_summary_cannot_be_written(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    result = _write_seed_result(tmp_path, _seed_result_doc("42", {"evaluator": _env_result(FGD=0.05)}))
+
+    code = aggregate.run(["seed-summary", "--output-dir", "out-dir", "--seed-result", result], writer_factory=lambda _: _FailingWriter())
+
+    assert code == 1
+    assert "out-dir" in capsys.readouterr().err
+
+
+def test_run_seed_summary_leaves_the_record_match_cell_empty_for_a_seed_without_that_scheduler(tmp_path: Path) -> None:
+    docs = [
+        _seed_result_doc("42", {"evaluator": _env_result(FGD=0.05)}, record_match=_matches(FGD=(10, 10), BestFit=(10, 10))),
+        _seed_result_doc("43", {"evaluator": _env_result(FGD=0.05)}, record_match=_matches(FGD=(10, 10))),
+    ]
+
+    summary = _summary_of(tmp_path, docs)
+
+    assert "| 43 |  | 10/10 |" in summary
+
+
+def test_run_seed_summary_reads_the_result_run_writes_for_a_seed_with_a_tie_break(tmp_path: Path) -> None:
+    report_text = _tie_break_report_text(tmp_path)
+    texts = _environment_texts(
+        ("evaluator", "FGD", 2),
+        ("evaluator", "FGDRandomTieBreak", 5),
+        ("original-simulator", "FGD", 1),
+        ("original-simulator", "FGDRandomTieBreak", 6),
+    )
+
+    summary = _summary_of(tmp_path, [_seed_result_of(texts, "--report-text", str(report_text))])
+
+    harm = summary.split("## 同点を乱数で割ったときの悪化の幅")[1]
+    assert "| FGD | 3.0000 | 3.0000 | 3.0000 | 3.0000 |" in harm
+    assert "| FGD | 5.0000 | 5.0000 | 5.0000 | 5.0000 |" in harm
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__]))
+
+
+@pytest.mark.parametrize("content", ["not json", '{"title": 3}', None], ids=["not json", "no title text", "no such file"])
+def test_run_seed_summary_fails_without_writing_the_summary_when_the_report_text_is_not_one_the_summary_can_use(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str | None
+) -> None:
+    bad = tmp_path / "report.json"
+    if content is not None:
+        bad.write_text(content, encoding="utf-8")
+    good = _write_seed_result(tmp_path, _seed_result_doc("42", {"evaluator": _env_result(FGD=0.05)}))
+    writer = FakeReportWriter()
+
+    code = aggregate.run(
+        ["seed-summary", "--output-dir", "unused", "--seed-result", good, "--report-text", str(bad)], writer_factory=lambda _: writer
+    )
+
+    assert code == 1
+    assert "seed-summary.md" not in writer.texts
+    assert str(bad) in capsys.readouterr().err
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))

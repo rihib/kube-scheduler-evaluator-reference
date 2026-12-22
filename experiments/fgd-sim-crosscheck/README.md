@@ -38,4 +38,5 @@ xc seed --seed=<シード> --out-dir=<出力先> \
 - 同時に流す数は `--parallel`（既定 4）。1 本が失敗したら新しい run を始めず、動いている run の終わりを待って終了コード 1 を返す。出力先に前の結果があれば断る（終了コード 2）。
 - 流すスケジューラを選ぶ: `--schedulers=<名前,名前,…>`（12 のスケジューラの名前。知らない名前は何も流さずに終了コード 2）と `--only-original-simulator`（元のシミュレータの側だけ流す）。どちらかを付けると、流して元のシミュレータの出力を変換するところで止まり、比較・順位・集計には進まない（24 本が揃わないため）。フォークだけ直したあとに、同点を乱数で割る 5 本だけを流し直すときに使う。
 - 出力先: `machine.txt`（流した計算機）、`log/`、`evaluator/<名前>/`・`original/<名前>/`・`original-records/<名前>/`、`compare.txt`・`record-match.json`（乱数を使わない 6 つの 2 つの環境の記録の一致。食い違いは結果で、終了コードは変えない）、`rank/`（FGD・Random・4 つの名前の順の順位）、`tie-rates/`（スコアをログに出した 5 本の同点の割合）、`all-records/`・`all-frag/`、`report/report.md` と `report/seed-result.json`（シードを並べる集計が読む）。
+- シードを並べる: シードごとの `report/seed-result.json` を `uv run aggregate/aggregate.py seed-summary --seed-result <ファイル> …（シードごとに 1 回）--output-dir <出力先> [--expected-seeds 42,43,… --report-text <題名と結果の限界の JSON>]` で並べると、指標・悪化の幅・名前の順位の平均・同点の割合を、シードごとの値と平均・最小・最大で `seed-summary.md` に書く。記録が食い違ったシードの値は並べるが、平均・最小・最大には入れない。
 - スコアをログに出して流す evaluator の run（FGD と同点を名前順に割る 4 つ）のログは、同点を数えたあとに gzip で圧縮して残す（圧縮前は 1 本約 5 GB）。
