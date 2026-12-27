@@ -64,8 +64,7 @@ func DefaultRegistry() Registry {
 // fragmentation) is built from.
 type Arrivals func(events []definition.Event) ([]fragmentation.Request, error)
 
-// FGD assembles FGD, matched to the public implementation at the points options
-// names, with its distribution built from every Pod of the input.
+// FGD assembles FGD with its distribution built from every Pod of the input.
 func FGD(options fgd.Options) Builder {
 	return FGDWithArrivals(options, fgd.RequestsFromEvents)
 }

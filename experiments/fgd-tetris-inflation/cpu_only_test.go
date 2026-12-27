@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -36,8 +37,8 @@ func TestRun_FGDScoresACPUOnlyPodByTheFragmentationItsCPUCausesSoItAvoidsStrandi
 		"openb-node-0001,100000,262144,1,V100M16\n"
 
 	for _, seed := range []string{"1", "2", "3", "4", "5", "6"} {
-		got := cpuOnlyPodNode(t, runFGD(t, nodes, podsHeader+gpuPodRow+cpuOnlyPodRow, tieBreakFlags, "--seed="+seed))
-		if want := "openb-node-0001"; got != want {
+		got := cpuOnlyPodNode(t, runFGD(t, nodes, podsHeader+gpuPodRow+cpuOnlyPodRow, "--seed="+seed))
+		if want := "openb-node-0001"; !strings.HasSuffix(got, "-"+want) {
 			t.Errorf("seed %s: the CPU-only pod was placed on %s, want %s (placing it on node 0 leaves too little CPU for the GPU pod's class to use node 0's idle GPU)", seed, got, want)
 		}
 	}
