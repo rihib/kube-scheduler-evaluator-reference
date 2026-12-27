@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
 )
 
 type recordBuilder struct {
@@ -45,7 +43,7 @@ func (r *recordBuilder) createTask(seconds int, instance, task, request, detail 
 }
 
 func (r *recordBuilder) createAddedTask(seconds int, instance, task, request, detail string) *recordBuilder {
-	immutable := fmt.Sprintf(`"job_id":%q,"resource_request":%s`, alibaba.AddedJobUID, request)
+	immutable := fmt.Sprintf(`"job_id":"default/added-pods","resource_request":%s`, request)
 	if detail != "" {
 		immutable += fmt.Sprintf(`,"request_detail":%s`, detail)
 	}

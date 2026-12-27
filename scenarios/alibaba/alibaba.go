@@ -25,17 +25,20 @@ const (
 	ModelKey = "alibabacloud.com/gpu-card-model"
 )
 
-// AddedJobUID is the job id the record gives the tasks an experiment added to the
-// trace's own: MarkAdded makes their ReplicaSets the controller-owned tasks of one job.
-const AddedJobUID types.UID = "reference-added-pods"
+// The controller MarkAdded gives the ReplicaSets of the tasks an experiment added to the
+// trace's own. A record names their job "<namespace>/<addedJobName>".
+const (
+	addedJobName           = "added-pods"
+	addedJobUID  types.UID = "reference-added-pods"
+)
 
 // MarkAdded marks rs as a task an experiment added to the trace's own.
 func MarkAdded(rs *appsv1.ReplicaSet) {
 	rs.OwnerReferences = []metav1.OwnerReference{{
 		APIVersion: "reference/v1",
 		Kind:       "AddedPods",
-		Name:       "added-pods",
-		UID:        AddedJobUID,
+		Name:       addedJobName,
+		UID:        addedJobUID,
 		Controller: ptr.To(true),
 	}}
 }
@@ -43,7 +46,13 @@ func MarkAdded(rs *appsv1.ReplicaSet) {
 // IsAdded reports whether obj is a task an experiment added to the trace's own (MarkAdded).
 func IsAdded(obj metav1.Object) bool {
 	controller := metav1.GetControllerOf(obj)
-	return controller != nil && controller.UID == AddedJobUID
+	return controller != nil && controller.UID == addedJobUID
+}
+
+// IsAddedJobID reports whether jobID is the job_id a record gives a task an experiment
+// added to the trace's own (MarkAdded).
+func IsAddedJobID(jobID string) bool {
+	return strings.HasSuffix(jobID, "/"+addedJobName)
 }
 
 // Kind is what the adapter is for, and so the key of its request detail in a record.
