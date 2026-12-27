@@ -65,6 +65,11 @@ func podNames(events []definition.Event) []string {
 	return names
 }
 
+func inputName(node *corev1.Node) string {
+	_, name, _ := strings.Cut(node.Name, "-")
+	return name
+}
+
 func TestBuild_UsesEveryGPUNodeAndNoOther(t *testing.T) {
 	events := mustBuild(t,
 		"openb-node-cpu,64000,524288,0,\n"+
@@ -76,7 +81,7 @@ func TestBuild_UsesEveryGPUNodeAndNoOther(t *testing.T) {
 
 	var names []string
 	for _, n := range nodeCreates(events) {
-		names = append(names, n.Name)
+		names = append(names, inputName(n))
 	}
 	want := []string{"openb-node-a", "openb-node-b", "openb-node-c"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
@@ -180,7 +185,7 @@ func TestBuild_DeletesEveryNodeAfterTheLastPodWithTheFirstDeletionWaitingLongest
 		if !ok || e.EventType() != definition.EventTypeDelete {
 			t.Fatalf("last events = %v, want the deletions of the two nodes", tail)
 		}
-		got = append(got, fmt.Sprintf("%s %v", node.Name, e.Interval()))
+		got = append(got, fmt.Sprintf("%s %v", inputName(node), e.Interval()))
 	}
 	want := []string{
 		fmt.Sprintf("openb-node-a %v", clusterdata.NodeDeletionDelay),
@@ -350,6 +355,42 @@ func TestBuild_SameSeedGivesSameOrderAndAnotherSeedGivesAnother(t *testing.T) {
 	}
 	if slices.Equal(first, other) {
 		t.Errorf("seeds 1 and 2 both gave %v, want different orders", first)
+	}
+}
+
+func TestBuild_NumbersTheNodeNamesInAnOrderTheSeedDecides(t *testing.T) {
+	const nodeCount = 12
+	var nodes strings.Builder
+	for i := 0; i < nodeCount; i++ {
+		fmt.Fprintf(&nodes, "openb-node-%02d,8000,65536,2,V100M16\n", i)
+	}
+	namesFor := func(seed int64) []string {
+		params := defaultParams()
+		params.Seed = seed
+		var names []string
+		for _, n := range nodeCreates(mustBuild(t, nodes.String(), "openb-pod-0,1000,1024,1,1000,,LS,Running,0,1000,0\n", params)) {
+			names = append(names, n.Name)
+		}
+		return names
+	}
+
+	first, again, other := namesFor(1), namesFor(1), namesFor(2)
+
+	var numbers []string
+	for _, name := range first {
+		number, _, _ := strings.Cut(name, "-")
+		numbers = append(numbers, number)
+	}
+	slices.Sort(numbers)
+	want := []string{"0000", "0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011"}
+	if !slices.Equal(numbers, want) {
+		t.Errorf("numbers in front of the node names = %v, want each of %v once", numbers, want)
+	}
+	if !slices.Equal(first, again) {
+		t.Errorf("seed 1 gave %v and then %v, want the same names", first, again)
+	}
+	if slices.Equal(first, other) {
+		t.Errorf("seeds 1 and 2 both gave %v, want different names", first)
 	}
 }
 

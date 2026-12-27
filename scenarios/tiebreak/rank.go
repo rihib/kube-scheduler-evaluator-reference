@@ -32,7 +32,6 @@ type kind int
 
 const (
 	none kind = iota
-	seeded
 	named
 	random
 )
@@ -41,8 +40,6 @@ type Rule struct {
 	kind kind
 	seed int64
 }
-
-func BySeed(seed int64) Rule { return Rule{kind: seeded, seed: seed} }
 
 func ByName() Rule { return Rule{kind: named} }
 
@@ -94,7 +91,7 @@ func (r Rule) RankPlugins() []schedulerapi.Plugin {
 }
 
 func (r Rule) SchedulerOptions() []scheduler.Option {
-	if r.kind != named && r.kind != random {
+	if !r.IsSet() {
 		return nil
 	}
 	percentage := int32(100)
@@ -115,10 +112,7 @@ type podKeys struct{ keyByNode map[string]int64 }
 
 func (d *podKeys) Clone() framework.StateData { return d }
 
-func (r *rankKeys) ranks(names []string) []int {
-	if r.rule.kind == seeded {
-		return rand.New(rand.NewSource(r.rule.seed)).Perm(len(names))
-	}
+func ranksByName(names []string) []int {
 	order := make([]int, len(names))
 	for i := range order {
 		order[i] = i
@@ -191,7 +185,7 @@ func (r *rankKeys) key(handle framework.Handle, state *framework.CycleState, nod
 	if err != nil {
 		return 0, fmt.Errorf("tiebreak.rankKeys.key: %w", err)
 	}
-	ranks := r.ranks(names)
+	ranks := ranksByName(names)
 	keyByNode := keysFromRanks(names, ranks)
 	r.keyByNode = keyByNode
 	key, ok := keyByNode[nodeName]

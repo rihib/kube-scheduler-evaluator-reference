@@ -99,10 +99,8 @@ func fixedArrivals(requests ...fragmentation.Request) Arrivals {
 	return func([]definition.Event) ([]fragmentation.Request, error) { return requests, nil }
 }
 
-const rankPrefersNode0Seed = 1
-
 func TestRun_FGDWithArrivalsBuildsTheDistributionFromTheRequestsTheExperimentGives(t *testing.T) {
-	options := fgd.Options{TieBreak: tiebreak.BySeed(rankPrefersNode0Seed)}
+	options := fgd.Options{TieBreak: tiebreak.ByName()}
 	cases := []struct {
 		name     string
 		arrivals Arrivals
@@ -150,7 +148,7 @@ func addedJob(name string, cpuMilli, gpuMilli int64) definition.Event {
 }
 
 func TestRun_FGDWithArrivalsOfTheBasePodsIgnoresAPodAddedToTheTraceWhenBuildingTheDistribution(t *testing.T) {
-	options := fgd.Options{TieBreak: tiebreak.BySeed(rankPrefersNode0Seed)}
+	options := fgd.Options{TieBreak: tiebreak.ByName()}
 	events := func() []definition.Event {
 		return []definition.Event{
 			gpuNode("node-0", 3500), gpuNode("node-1", 100000),

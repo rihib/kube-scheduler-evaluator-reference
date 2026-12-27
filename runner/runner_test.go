@@ -400,7 +400,7 @@ func waitForRunToHaveCreatedTasks(t *testing.T, store *fakeRecordStore, want int
 	}
 }
 
-func TestRun_FGDMatchedToTheOriginalDoesNotPlaceAPodAfterANodeAppearsOnceTheNodesWereRanked(t *testing.T) {
+func TestRun_FGDBreakingTiesByNameDoesNotPlaceAPodAfterANodeAppearsOnceTheNodesWereRanked(t *testing.T) {
 	base := oneNodeOnePodScenario()
 	node := func(name string) definition.Event {
 		n := base.Events[0].Object().(*corev1.Node).DeepCopy()
@@ -419,7 +419,7 @@ func TestRun_FGDMatchedToTheOriginalDoesNotPlaceAPodAfterANodeAppearsOnceTheNode
 	var stderr bytes.Buffer
 	p := baseParams(store, &stderr, "fgd")
 	p.Scenario = scenario
-	p.ConfiguredSchedulers = Registry{"fgd": FGD(fgd.Options{TieBreak: tiebreak.BySeed(7)})}
+	p.ConfiguredSchedulers = Registry{"fgd": FGD(fgd.Options{TieBreak: tiebreak.ByName()})}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -436,15 +436,15 @@ func TestRun_FGDMatchedToTheOriginalDoesNotPlaceAPodAfterANodeAppearsOnceTheNode
 	}
 
 	if assigned := assignedPodCountIn(beforeCancel, ""); assigned != 1 {
-		t.Errorf("pods assigned to a node = %d, want 1: the pod after the new node appeared must not be placed, because the ranks fixed by the seed would change mid-run", assigned)
+		t.Errorf("pods assigned to a node = %d, want 1: the pod after the new node appeared must not be placed, because the ranks would change mid-run", assigned)
 	}
 }
 
-func TestRun_DoesNotRefuseFGDMatchedToTheOriginalTieBreak(t *testing.T) {
+func TestRun_DoesNotRefuseFGDBreakingTiesByName(t *testing.T) {
 	store := &fakeRecordStore{}
 	var stderr bytes.Buffer
 	p := baseParams(store, &stderr, "fgd")
-	p.ConfiguredSchedulers = Registry{"fgd": FGD(fgd.Options{TieBreak: tiebreak.BySeed(7)})}
+	p.ConfiguredSchedulers = Registry{"fgd": FGD(fgd.Options{TieBreak: tiebreak.ByName()})}
 
 	code := Run(context.Background(), p)
 

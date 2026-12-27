@@ -38,15 +38,12 @@ func Build(nodesCSV, podsCSV io.Reader, p Params) ([]definition.Event, error) {
 	pods = withoutPending(pods)
 	rng.Shuffle(len(pods), func(i, j int) { pods[i], pods[j] = pods[j], pods[i] })
 
-	var events []definition.Event
-	var nodes []*corev1.Node
+	var gpuNodes []clusterdata.NodeRecord
 	var capacityMilli int64
 	for _, n := range records {
 		if n.GPUCount > 0 {
 			capacityMilli += n.GPUCount * 1000
-			node := alibaba.NewNode(n)
-			nodes = append(nodes, node)
-			events = append(events, definition.NewEvent(definition.EventTypeCreate, node, 0))
+			gpuNodes = append(gpuNodes, n)
 		}
 	}
 
@@ -56,6 +53,16 @@ func Build(nodesCSV, podsCSV io.Reader, p Params) ([]definition.Event, error) {
 	inflated := inflate(pods, capacityMilli, p.Inflation, rng)
 	if err := checkSubmissionEndsBeforeShortestPodFinishes(inflated, p); err != nil {
 		return nil, err
+	}
+
+	var events []definition.Event
+	var nodes []*corev1.Node
+	prefixes := rng.Perm(len(gpuNodes))
+	for i, n := range gpuNodes {
+		n.Name = fmt.Sprintf("%04d-", prefixes[i]) + n.Name
+		node := alibaba.NewNode(n)
+		nodes = append(nodes, node)
+		events = append(events, definition.NewEvent(definition.EventTypeCreate, node, 0))
 	}
 	for i, pod := range inflated {
 		interval := p.Interval
