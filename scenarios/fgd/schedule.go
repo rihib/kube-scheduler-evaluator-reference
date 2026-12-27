@@ -93,7 +93,8 @@ func gpuShareRegistry(choose GPUChooser, pending *pendingGPUAllocations) framewo
 }
 
 // GPUShareProfile is kube-scheduler's default profile on schedulerName with GPUShareName
-// added and the score plugins replaced by score.
+// added, the score plugins replaced by score, and preemption turned off: no Pod is
+// evicted for another, whatever their priorities.
 func GPUShareProfile(schedulerName string, score []schedulerapi.Plugin) (schedulerapi.KubeSchedulerProfile, error) {
 	// kube-scheduler's fully-defaulted default profile (schedulerlatest.Default, the same
 	// defaulting cmd/kube-scheduler applies to a KubeSchedulerConfiguration file —
@@ -107,6 +108,9 @@ func GPUShareProfile(schedulerName string, score []schedulerapi.Plugin) (schedul
 	p.SchedulerName = schedulerName
 	p.Plugins.Filter.Enabled = append(p.Plugins.Filter.Enabled, schedulerapi.Plugin{Name: GPUShareName})
 	p.Plugins.Reserve.Enabled = append(p.Plugins.Reserve.Enabled, schedulerapi.Plugin{Name: GPUShareName})
+	p.Plugins.PostFilter = schedulerapi.PluginSet{
+		Disabled: []schedulerapi.Plugin{{Name: names.DefaultPreemption}},
+	}
 	p.Plugins.Score = schedulerapi.PluginSet{
 		Disabled: []schedulerapi.Plugin{{Name: "*"}},
 		Enabled:  score,

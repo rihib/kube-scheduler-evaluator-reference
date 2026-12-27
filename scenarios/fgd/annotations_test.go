@@ -111,7 +111,7 @@ func gpuFree(t *testing.T, node fragmentation.NodeState) []int64 {
 }
 
 func TestNodeState_CountsAPendingAllocationAgainstTheNodesFreeGPU(t *testing.T) {
-	pod := gpuPod("assumed", "uid-assumed", nil)
+	pod := gpuPod("assumed", "uid-assumed", map[string]string{alibaba.MilliKey: "400"})
 	pending := newPendingGPUAllocations()
 	pending.set("node-0", pod.UID, []int{1}, 400)
 
@@ -149,7 +149,7 @@ func TestNodeState_SumsABoundAndAnAssumedPodSharingOneGPU(t *testing.T) {
 		alibaba.IndexKey: "0",
 		alibaba.MilliKey: "300",
 	})
-	assumed := gpuPod("assumed", "uid-assumed", nil)
+	assumed := gpuPod("assumed", "uid-assumed", map[string]string{alibaba.MilliKey: "600"})
 	pending := newPendingGPUAllocations()
 	pending.set("node-0", assumed.UID, []int{0}, 600)
 
@@ -163,7 +163,7 @@ func TestNodeState_SumsABoundAndAnAssumedPodSharingOneGPU(t *testing.T) {
 }
 
 func TestSettledNodeState_KeepsCountingAnAllocationThatIsNotYetOnThePodsAnnotation(t *testing.T) {
-	pod := gpuPod("assumed", "uid-assumed", nil)
+	pod := gpuPod("assumed", "uid-assumed", map[string]string{alibaba.MilliKey: "400"})
 	pending := newPendingGPUAllocations()
 	pending.set("node-0", pod.UID, []int{1}, 400)
 
@@ -197,7 +197,7 @@ func TestSettledNodeState_CountsABoundPodsAllocationOnceOffItsAnnotation(t *test
 }
 
 func TestSettledNodeState_LeavesAnotherNodesAllocationsAlone(t *testing.T) {
-	elsewhere := gpuPod("elsewhere", "uid-elsewhere", nil)
+	elsewhere := gpuPod("elsewhere", "uid-elsewhere", map[string]string{alibaba.MilliKey: "400"})
 	pending := newPendingGPUAllocations()
 	pending.set("node-1", elsewhere.UID, []int{1}, 400)
 
@@ -232,5 +232,68 @@ func TestNodeState_ReadsGPUTypeFromTheNodesLabel(t *testing.T) {
 	}
 	if untypedState.GPUType != "" {
 		t.Errorf("GPUType = %q, want empty when the node names no model", untypedState.GPUType)
+	}
+}
+
+func TestNodeState_ASecondLookAtAnUnchangedNodeCostsTheSameHoweverManyPodsItHas(t *testing.T) {
+	allocationsOfASecondLook := func(podCount int) float64 {
+		var pods []*v1.Pod
+		for i := range podCount {
+			name := "gpu-" + strconv.Itoa(i)
+			pods = append(pods,
+				gpuPod(name, types.UID(name), map[string]string{alibaba.IndexKey: "0", alibaba.MilliKey: "10"}),
+				gpuPod("cpu-"+name, types.UID("cpu-"+name), nil),
+			)
+		}
+		pending := newPendingGPUAllocations()
+		nodeInfo := gpuNodeInfo("node-0", 2, pods...)
+		return testing.AllocsPerRun(100, func() {
+			if _, err := pending.nodeState(nodeInfo); err != nil {
+				t.Fatalf("nodeState error = %v, want nil", err)
+			}
+		})
+	}
+
+	few, many := allocationsOfASecondLook(1), allocationsOfASecondLook(20)
+
+	if many != few {
+		t.Errorf("looking again at an unchanged node made %v allocations with 40 pods and %v with 2, want the same number", many, few)
+	}
+}
+
+func TestNodeState_SeesAPodAddedToANodeItHasAlreadyLookedAt(t *testing.T) {
+	pending := newPendingGPUAllocations()
+	nodeInfo := gpuNodeInfo("node-0", 2)
+	if _, err := pending.nodeState(nodeInfo); err != nil {
+		t.Fatalf("nodeState error = %v, want nil", err)
+	}
+
+	nodeInfo.AddPod(gpuPod("bound", "uid-bound", map[string]string{alibaba.IndexKey: "1", alibaba.MilliKey: "400"}))
+
+	node, err := pending.nodeState(nodeInfo)
+	if err != nil {
+		t.Fatalf("nodeState error = %v, want nil", err)
+	}
+	if free := gpuFree(t, node); free[0] != 1000 || free[1] != 600 {
+		t.Errorf("GPUFreeMilli = %v, want [1000 600] (the pod added after the first look takes 400 milli of GPU 1)", free)
+	}
+}
+
+func TestNodeState_SeesAnAllocationMadeAfterItLookedAtANodeWithTheAssumedPod(t *testing.T) {
+	pod := gpuPod("assumed", "uid-assumed", map[string]string{alibaba.MilliKey: "400"})
+	pending := newPendingGPUAllocations()
+	nodeInfo := gpuNodeInfo("node-0", 2, pod)
+	if _, err := pending.nodeState(nodeInfo); err != nil {
+		t.Fatalf("nodeState error = %v, want nil", err)
+	}
+
+	pending.set("node-0", pod.UID, []int{1}, 400)
+
+	node, err := pending.nodeState(nodeInfo)
+	if err != nil {
+		t.Fatalf("nodeState error = %v, want nil", err)
+	}
+	if free := gpuFree(t, node); free[0] != 1000 || free[1] != 600 {
+		t.Errorf("GPUFreeMilli = %v, want [1000 600] (the pending 400 milli on GPU 1 is already spoken for)", free)
 	}
 }

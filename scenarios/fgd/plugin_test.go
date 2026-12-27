@@ -3,10 +3,12 @@ package fgd
 import (
 	"context"
 	"testing"
+
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
 )
 
 func TestUnreserve_StopsCountingTheAbandonedAllocation(t *testing.T) {
-	pod := gpuPod("abandoned", "uid-abandoned", nil)
+	pod := gpuPod("abandoned", "uid-abandoned", map[string]string{alibaba.MilliKey: "400"})
 	pending := newPendingGPUAllocations()
 	pending.set("node-0", pod.UID, []int{1}, 400)
 	plugin := &gpuSharePlugin{pending: pending}
@@ -23,8 +25,8 @@ func TestUnreserve_StopsCountingTheAbandonedAllocation(t *testing.T) {
 }
 
 func TestUnreserve_LeavesAnotherPodsAllocationAlone(t *testing.T) {
-	abandoned := gpuPod("abandoned", "uid-abandoned", nil)
-	keeping := gpuPod("keeping", "uid-keeping", nil)
+	abandoned := gpuPod("abandoned", "uid-abandoned", map[string]string{alibaba.MilliKey: "400"})
+	keeping := gpuPod("keeping", "uid-keeping", map[string]string{alibaba.MilliKey: "400"})
 	pending := newPendingGPUAllocations()
 	pending.set("node-0", abandoned.UID, []int{0}, 400)
 	pending.set("node-0", keeping.UID, []int{1}, 400)
