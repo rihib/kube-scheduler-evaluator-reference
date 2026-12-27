@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/experiments/fgd-sim-crosscheck/scenario"
-	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
 	"github.com/pfnet/kube-scheduler-evaluator/pkg/definition"
 )
 
@@ -105,7 +104,7 @@ func TestConvert_RegistersEachNodeWithItsCapacityAndLabels(t *testing.T) {
 func TestConvert_WritesAPlacedPodAsCreateAssignAndStart(t *testing.T) {
 	lines := convertSmall(t)
 
-	task := linesOfTask(lines, "openb-pod-0025")
+	task := linesOfTask(lines, "openb-pod-0025/openb-pod-0025")
 	var ops []string
 	for _, l := range task {
 		ops = append(ops, l["operation"].(string))
@@ -115,7 +114,7 @@ func TestConvert_WritesAPlacedPodAsCreateAssignAndStart(t *testing.T) {
 	}
 	instance := task[0]["component_id"]
 	wantImmutable := map[string]any{
-		"owner": "", "group": "openb-pod-0025", "job_id": "openb-pod-0025", "priority": float64(0),
+		"owner": "", "group": "openb-pod-0025", "job_id": "openb-pod-0025/openb-pod-0025", "priority": float64(0),
 		"resource_request": map[string]any{"cpu": "2", "memory": "8Gi"},
 		"resource_limit":   map[string]any{"cpu": "2", "memory": "8Gi"},
 		"request_detail":   map[string]any{"gpu": map[string]any{"shares": []any{"500"}}},
@@ -139,7 +138,7 @@ func TestConvert_WritesAPlacedPodAsCreateAssignAndStart(t *testing.T) {
 func TestConvert_TakesTheGPUIndexesOfAMultiGPUPodFromTheSnapshot(t *testing.T) {
 	lines := convertSmall(t)
 
-	task := linesOfTask(lines, "openb-pod-0020")
+	task := linesOfTask(lines, "openb-pod-0020/openb-pod-0020")
 	if len(task) != 5 {
 		t.Fatalf("lines of openb-pod-0020 = %d, want 5", len(task))
 	}
@@ -152,7 +151,7 @@ func TestConvert_TakesTheGPUIndexesOfAMultiGPUPodFromTheSnapshot(t *testing.T) {
 func TestConvert_WritesAPodTheOriginalFailedToScheduleAsReject(t *testing.T) {
 	lines := convertSmall(t)
 
-	task := linesOfTask(lines, "openb-pod-0019")
+	task := linesOfTask(lines, "openb-pod-0019/openb-pod-0019")
 	var ops []string
 	for _, l := range task {
 		ops = append(ops, l["operation"].(string))
@@ -168,13 +167,13 @@ func TestConvert_WritesAPodTheOriginalFailedToScheduleAsReject(t *testing.T) {
 func TestConvert_GivesAPodTheSimulatorAddedTheAddedJobAndOthersTheirOwn(t *testing.T) {
 	lines := convertSmall(t)
 
-	added := linesOfTask(lines, "openb-pod-0023-tuned-0")[0]["task_immutable"].(map[string]any)["job_id"]
-	own := linesOfTask(lines, "openb-pod-0025")[0]["task_immutable"].(map[string]any)["job_id"]
-	if added != string(alibaba.AddedJobUID) {
-		t.Errorf("job_id of a tuned pod = %v, want %s", added, alibaba.AddedJobUID)
+	added := linesOfTask(lines, "openb-pod-0023-tuned-0/openb-pod-0023-tuned-0")[0]["task_immutable"].(map[string]any)["job_id"]
+	own := linesOfTask(lines, "openb-pod-0025/openb-pod-0025")[0]["task_immutable"].(map[string]any)["job_id"]
+	if want := "openb-pod-0023-tuned-0/added-pods"; added != want {
+		t.Errorf("job_id of a tuned pod = %v, want %s", added, want)
 	}
-	if own == string(alibaba.AddedJobUID) {
-		t.Errorf("job_id of a trace pod = %v, want its own", own)
+	if want := "openb-pod-0025/openb-pod-0025"; own != want {
+		t.Errorf("job_id of a trace pod = %v, want its own %s", own, want)
 	}
 }
 
@@ -193,7 +192,7 @@ func TestConvert_NumbersLinesFromOneAndSpacesPodsByTheSubmissionInterval(t *test
 		}
 		return ts
 	}
-	if got := at("openb-pod-0004").Sub(at("openb-pod-0025")); got != time.Second {
+	if got := at("openb-pod-0004/openb-pod-0004").Sub(at("openb-pod-0025/openb-pod-0025")); got != time.Second {
 		t.Errorf("time between the first two pods = %v, want 1s", got)
 	}
 }

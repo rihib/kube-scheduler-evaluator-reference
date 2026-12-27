@@ -8,6 +8,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/adapter"
 	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
@@ -137,9 +138,10 @@ func (w *lineWriter) pod(rs *appsv1.ReplicaSet, outcomes logOutcomes, indexes ma
 	}
 	request := sumOf(pod.Spec.Containers, func(c corev1.Container) corev1.ResourceList { return c.Resources.Requests })
 	limit := sumOf(pod.Spec.Containers, func(c corev1.Container) corev1.ResourceList { return c.Resources.Limits })
-	jobID := name
-	if alibaba.IsAdded(rs) {
-		jobID = string(alibaba.AddedJobUID)
+	taskID := rs.Namespace + "/" + name
+	jobID := taskID
+	if controller := metav1.GetControllerOf(rs); controller != nil {
+		jobID = rs.Namespace + "/" + controller.Name
 	}
 	immutable := taskImmutable{Group: rs.Namespace, JobID: jobID, ResourceRequest: request, ResourceLimit: limit}
 	if count > 0 {
@@ -155,10 +157,10 @@ func (w *lineWriter) pod(rs *appsv1.ReplicaSet, outcomes logOutcomes, indexes ma
 	}
 
 	instance := "instance-" + name
-	w.add(Line{Operation: "create_task", ComponentID: instance, TaskID: name, State: "instance_status", After: "pending", TaskImmutable: immutable})
-	w.add(Line{Operation: "create_task", ComponentID: instance, TaskID: name, State: "assigned_node"})
+	w.add(Line{Operation: "create_task", ComponentID: instance, TaskID: taskID, State: "instance_status", After: "pending", TaskImmutable: immutable})
+	w.add(Line{Operation: "create_task", ComponentID: instance, TaskID: taskID, State: "assigned_node"})
 	if !placed {
-		w.add(Line{Operation: "reject", ComponentID: instance, TaskID: name, State: "instance_status", Before: "pending", After: "rejected"})
+		w.add(Line{Operation: "reject", ComponentID: instance, TaskID: taskID, State: "instance_status", Before: "pending", After: "rejected"})
 		return nil
 	}
 
@@ -175,9 +177,9 @@ func (w *lineWriter) pod(rs *appsv1.ReplicaSet, outcomes logOutcomes, indexes ma
 			allocation[adapter.Key(alibaba.Kind, i)] = strconv.FormatInt(milli, 10)
 		}
 	}
-	w.add(Line{Operation: "assign_node", ComponentID: instance, TaskID: name, State: "assigned_node", After: node})
-	w.add(Line{Operation: "assign_node", ComponentID: node, TaskID: name, State: "allocated_resource", StateKey: instance, After: allocation})
-	w.add(Line{Operation: "start", ComponentID: instance, TaskID: name, State: "instance_status", Before: "pending", After: "running"})
+	w.add(Line{Operation: "assign_node", ComponentID: instance, TaskID: taskID, State: "assigned_node", After: node})
+	w.add(Line{Operation: "assign_node", ComponentID: node, TaskID: taskID, State: "allocated_resource", StateKey: instance, After: allocation})
+	w.add(Line{Operation: "start", ComponentID: instance, TaskID: taskID, State: "instance_status", Before: "pending", After: "running"})
 	return nil
 }
 

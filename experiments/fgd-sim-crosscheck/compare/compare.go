@@ -6,10 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"reflect"
 	"sort"
-
-	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
 )
 
 type Record struct {
@@ -110,16 +109,7 @@ func (rec *Record) add(l line, taskIndex map[string]int) error {
 
 func taskFields(immutable map[string]any) map[string]any {
 	fields := map[string]any{"final": "pending"}
-	for k, v := range immutable {
-		if k != "job_id" {
-			fields[k] = v
-			continue
-		}
-		fields["job"] = "trace"
-		if v == string(alibaba.AddedJobUID) {
-			fields["job"] = "added"
-		}
-	}
+	maps.Copy(fields, immutable)
 	return fields
 }
 

@@ -105,17 +105,15 @@ var smallNodes = map[string]map[string]string{
 
 func smallTasks() []fakeTask {
 	return []fakeTask{
-		{id: "a", jobID: "rs-a", node: "0000-n0", allocation: map[string]string{"cpu": "2", "gpu#0": "500", "memory": "8Gi"}},
-		{id: "b", jobID: "reference-added-pods", node: "0001-n1", allocation: map[string]string{"cpu": "2", "gpu#0": "500", "memory": "8Gi"}},
-		{id: "c", jobID: "rs-c", rejected: true},
+		{id: "a", jobID: "a/a", node: "0000-n0", allocation: map[string]string{"cpu": "2", "gpu#0": "500", "memory": "8Gi"}},
+		{id: "b", jobID: "b/added-pods", node: "0001-n1", allocation: map[string]string{"cpu": "2", "gpu#0": "500", "memory": "8Gi"}},
+		{id: "c", jobID: "c/c", rejected: true},
 	}
 }
 
-func TestCompare_CountsEveryNodeAndTaskAsMatchedWhenOnlyIdentifiersTimesAndSequenceNumbersDiffer(t *testing.T) {
+func TestCompare_CountsEveryNodeAndTaskAsMatchedWhenOnlyTaskAndInstanceIDsTimesAndSequenceNumbersDiffer(t *testing.T) {
 	evaluator := parse(t, jsonl(t, "FGD", "ev", 0, smallNodes, smallTasks()))
-	other := smallTasks()
-	other[0].jobID, other[2].jobID = "another-replica-set", "yet-another"
-	original := parse(t, jsonl(t, "FGD", "orig", 5, smallNodes, other))
+	original := parse(t, jsonl(t, "FGD", "orig", 5, smallNodes, smallTasks()))
 
 	got := Compare(evaluator, original)
 
@@ -158,7 +156,7 @@ func TestCompare_ReportsAGPUIndexDifferenceAsAnAllocationMismatch(t *testing.T) 
 func TestCompare_ReportsATaskTheOneRejectedAndTheOtherRan(t *testing.T) {
 	evaluator := parse(t, jsonl(t, "FGD", "ev", 0, smallNodes, smallTasks()))
 	other := smallTasks()
-	other[2] = fakeTask{id: "c", jobID: "rs-c", node: "0000-n0", allocation: map[string]string{"cpu": "2", "memory": "8Gi"}}
+	other[2] = fakeTask{id: "c", jobID: "c/c", node: "0000-n0", allocation: map[string]string{"cpu": "2", "memory": "8Gi"}}
 	original := parse(t, jsonl(t, "FGD", "orig", 0, smallNodes, other))
 
 	got := Compare(evaluator, original)
@@ -168,10 +166,10 @@ func TestCompare_ReportsATaskTheOneRejectedAndTheOtherRan(t *testing.T) {
 	}
 }
 
-func TestCompare_ReportsAnAddedPodTreatedAsATracePod(t *testing.T) {
+func TestCompare_ReportsATaskWhoseJobDiffers(t *testing.T) {
 	evaluator := parse(t, jsonl(t, "FGD", "ev", 0, smallNodes, smallTasks()))
 	other := smallTasks()
-	other[1].jobID = "rs-b"
+	other[1].jobID = "b/b"
 	original := parse(t, jsonl(t, "FGD", "orig", 0, smallNodes, other))
 
 	got := Compare(evaluator, original)

@@ -130,8 +130,8 @@ func TestRun_JobTasksShareTheJobID(t *testing.T) {
 	if len(jobIDs) != 2 {
 		t.Fatalf("tasks created = %d, want 2", len(jobIDs))
 	}
-	if jobIDs[0] != jobOwnerUID || jobIDs[1] != jobOwnerUID {
-		t.Errorf("job_ids = %v, want both %q", jobIDs, jobOwnerUID)
+	if want := "default/smoke-job"; jobIDs[0] != want || jobIDs[1] != want {
+		t.Errorf("job_ids = %v, want both %q", jobIDs, want)
 	}
 	if taskIDs[0] == taskIDs[1] {
 		t.Errorf("task_ids = %v, want different ones", taskIDs)

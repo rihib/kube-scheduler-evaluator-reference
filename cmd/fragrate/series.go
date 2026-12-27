@@ -180,7 +180,7 @@ func requestsOf(lines []transitionlog.Line) (map[string]fragmentation.Request, [
 			return nil, nil, err
 		}
 		byTask[tr.TaskID] = request
-		if tr.TaskImmutable.JobID != string(alibaba.AddedJobUID) {
+		if !alibaba.IsAddedJobID(tr.TaskImmutable.JobID) {
 			arrivals = append(arrivals, request)
 		}
 	}

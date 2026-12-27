@@ -10,7 +10,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/alibaba"
 	"github.com/pfnet/kube-scheduler-evaluator/cmd/evaluator"
 )
 
@@ -330,7 +329,7 @@ func TestRun_RecordsWhichTasksWereAddedByInflationAsTheJobTheyBelongTo(t *testin
 		}
 		created++
 		immutable, _ := tr["task_immutable"].(map[string]any)
-		if immutable["job_id"] == string(alibaba.AddedJobUID) {
+		if immutable["job_id"] == "default/added-pods" {
 			added++
 		}
 	}
