@@ -4,6 +4,8 @@ import (
 	"sync"
 
 	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/pfnet/kube-scheduler-evaluator-reference/scenarios/fragmentation"
 )
 
 // kube-scheduler assumes a Pod (adding it to the scheduler's cache, which backs
@@ -28,6 +30,16 @@ import (
 type pendingGPUAllocations struct {
 	mu    sync.Mutex
 	byKey map[pendingAllocationKey]gpuAllocation
+
+	// settled keeps, by node name, the state of a node on which every Pod's GPU choice is
+	// on its own annotations. Such a state depends on the NodeInfo alone, and kube-scheduler
+	// gives a NodeInfo a new Generation whenever it changes.
+	settled sync.Map
+}
+
+type settledState struct {
+	generation int64
+	state      fragmentation.NodeState
 }
 
 type pendingAllocationKey struct {

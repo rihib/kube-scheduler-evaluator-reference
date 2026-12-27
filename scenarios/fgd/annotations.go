@@ -98,13 +98,13 @@ func (p *pendingGPUAllocations) nodeState(nodeInfo *framework.NodeInfo) (fragmen
 }
 
 // Only a caller holding an authoritative nodeInfo — one with every Pod kube-scheduler
-// believes is on the node — may use it, which is why Filter uses nodeState instead:
-// kube-scheduler hands Filter a modified copy of a node when DefaultPreemption asks
-// "would this Pod fit if these victims were evicted", and retiring an entry because
-// such a copy does not show its Pod would put that Pod's GPU choice out of sight while
-// its Bind is still in flight — exactly the double-booking window keeping the entry
-// past Bind exists to close (pendingGPUAllocations' doc comment). Score and Reserve are
-// called with the scheduling cycle's own snapshot, so they use this one.
+// believes is on the node — may use it: retiring an entry because a nodeInfo does not
+// show its Pod would put that Pod's GPU choice out of sight while its Bind is still in
+// flight — exactly the double-booking window keeping the entry past Bind exists to close
+// (pendingGPUAllocations' doc comment). Score and Reserve are called with the scheduling
+// cycle's own snapshot, so they use this one. Filter uses nodeState instead, because
+// kube-scheduler may hand it a modified copy of a node, with Pods added or removed to
+// ask "would this Pod fit then".
 func (p *pendingGPUAllocations) settledNodeState(nodeInfo *framework.NodeInfo) (fragmentation.NodeState, error) {
 	state, stillPending, err := p.nodeStateAndStillPending(nodeInfo)
 	if err != nil {
@@ -114,7 +114,22 @@ func (p *pendingGPUAllocations) settledNodeState(nodeInfo *framework.NodeInfo) (
 	return state, nil
 }
 
+// The returned state may be shared with other callers, so its slices must not be changed.
 func (p *pendingGPUAllocations) nodeStateAndStillPending(nodeInfo *framework.NodeInfo) (fragmentation.NodeState, map[types.UID]struct{}, error) {
+	name := nodeInfo.Node().Name
+	if v, ok := p.settled.Load(name); ok {
+		if s := v.(settledState); s.generation == nodeInfo.Generation {
+			return s.state, nil, nil
+		}
+	}
+	state, stillPending, err := p.computeNodeState(nodeInfo)
+	if err == nil && len(stillPending) == 0 {
+		p.settled.Store(name, settledState{generation: nodeInfo.Generation, state: state})
+	}
+	return state, stillPending, err
+}
+
+func (p *pendingGPUAllocations) computeNodeState(nodeInfo *framework.NodeInfo) (fragmentation.NodeState, map[types.UID]struct{}, error) {
 	node := nodeInfo.Node()
 	cpuFree := nodeInfo.Allocatable.MilliCPU - nodeInfo.Requested.MilliCPU
 
@@ -144,7 +159,7 @@ func (p *pendingGPUAllocations) nodeStateAndStillPending(nodeInfo *framework.Nod
 		if err != nil {
 			return fragmentation.NodeState{}, nil, fmt.Errorf("fgd.pendingGPUAllocations: node %s: %w", node.Name, err)
 		}
-		if indexes == nil {
+		if indexes == nil && podRequest.GPUCount > 0 {
 			stillPending[podInfo.Pod.UID] = struct{}{}
 			if a, ok := p.get(node.Name, podInfo.Pod.UID); ok {
 				indexes, milli = a.indexes, a.milli
